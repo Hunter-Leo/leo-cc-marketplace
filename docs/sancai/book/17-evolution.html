@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 17 章 · 演进：扩展 Policy、Role、Gate · Sancai Loop 设计之书</title>
+<meta name="description" content="新增 policy、角色或门禁时，怎样不破坏已有契约：先找落点，再写兼容性检查、失败回退与回归测试。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="17" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">IV · 运营与演化 · 17</p>
+      <h1><span class="chapter-number">17</span>演进：扩展 Policy、Role、Gate</h1>
+      <p class="lead">扩展的第一步不是写代码，而是找落点：这条新规则属于哪个 policy、哪个角色、哪道门禁，以及旧 intent 在它缺席时必须仍然可读。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">17.1</span>本章问题</h2>
+
+      <p>一个团队想让“数据库迁移”必须经过额外检查。最直接的做法，是在 <code>sancai_gate.py</code> 里加一个 <code>if</code>：检测到迁移文件就多跑一条命令，不通过就拒绝。改动很小，演示也通过了。问题出现在第二周：一个两周前签好的 intent 被重新验证，因为新代码改变了 evidence 的计算方式，旧 Run 的 <code>evidence_sha</code> 对不上，closeout 拒绝重放。</p>
+
+      <p>这不是“新功能有 bug”，而是扩展点选错了位置。新增规则如果直接改写核心判定，就会连带改变旧数据的语义；而旧数据是账本、审计与恢复路径的基础。本章的问题是：<strong>想加一个新 policy、新角色或新门禁时，怎样不破坏已有契约？</strong></p>
+
+      <p>答案不是“少加功能”，而是把扩展当成契约变更来处理。每个扩展点都要回答三个问题：它读什么、写什么、在缺席时旧行为是什么。回答不了这三个问题，改动就还停在“某处加了个判断”的层面，不构成可演进的接口。</p>
+
+      <p>还有一种扩展看起来最省事：把新规则写进 PM 的角色提示词。提示词能影响生成，却不改变状态迁移；G0/G3 不读它，旧 Run 也不包含它。它适合做沟通约定，不适合做契约。判断标准很简单：把这条规则从提示词里删掉，门禁的结果会不会变？不会，那它就还不是机制。</p>
+
+      <h2><span class="h2-num">17.2</span>设计推导：扩展点是落点，不是功能列表</h2>
+
+      <p>当前实现有三个稳定的落点：<code>intent</code> 里的 policy、<code>agents/</code> 下的角色卡、<code>scripts/</code> 里的门禁。它们分别对应三种不同的契约：policy 改变“采什么证据、检查什么、接受什么”；role 改变“谁在哪个 lane 写什么”；gate 改变“什么条件下状态可以迁移”。</p>
+
+      <p>把扩展放错落点，通常有两种表现。第一种是<strong>把 policy 写成代码分支</strong>：规则只存在于某次提交里，intent 看不出它存在，旧 Run 也无法声明自己不受它约束。第二种是<strong>把 gate 写成检查清单</strong>：新增一步检查，却没有定义证据 schema、失败分支与回退路径；结果是失败时不知道该重跑、该修代码，还是该找人。</p>
+
+      <p>因此判断一个扩展是否成立，先不看它多有用，而看它能否被回答：</p>
+
+      <ul>
+        <li>它的输入是否来自已签的 intent 或 harness 采集的证据，而不是调用者的口头声明？</li>
+        <li>它的输出是否写入一个已有 schema 的对象，并且旧读者仍能解析？</li>
+        <li>它缺席时，旧 intent 是否保持原语义，而不是被默认值悄悄改义？</li>
+        <li>它失败时，状态回到哪里，谁能恢复？</li>
+      </ul>
+
+      <figure class="figure">
+        <span class="figure-label">图 17.1 · 扩展决策树</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 17.1 · 扩展决策树，窄屏可横向滑动">
+          <svg viewBox="0 0 920 500" style="min-width:760px" role="img" aria-labelledby="fig17-1-title fig17-1-desc">
+            <title id="fig17-1-title">新增能力先判断落点：policy、role 或 gate，各自有兼容性检查与失败回退</title>
+            <desc id="fig17-1-desc">根节点问“想新增什么”。policy 分支要求回答 G0 采什么证据、G3 检查什么、H3 接受什么，并定义 legacy 默认；role 分支要求唯一 lane、明确产物、session 策略与输出契约；gate 分支要求证据 schema、失败分支、回退路径与回归测试。任一分支检查不通过就回退到不改，而不是把规则塞进核心判定。</desc>
+            <defs>
+              <marker id="fig17-1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+              </marker>
+              <marker id="fig17-1-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)"/>
+              </marker>
+            </defs>
+
+            <rect x="330" y="28" width="260" height="48" rx="12" class="svg-box"/>
+            <text x="460" y="58" text-anchor="middle" class="svg-ink" font-size="14">想新增什么？</text>
+
+            <line x1="460" y1="76" x2="460" y2="104" class="svg-line" stroke-width="2"/>
+            <line x1="180" y1="104" x2="740" y2="104" class="svg-line" stroke-width="2"/>
+            <line x1="180" y1="104" x2="180" y2="132" class="svg-line" stroke-width="2" marker-end="url(#fig17-1-arrow)"/>
+            <line x1="460" y1="104" x2="460" y2="132" class="svg-line" stroke-width="2" marker-end="url(#fig17-1-arrow)"/>
+            <line x1="740" y1="104" x2="740" y2="132" class="svg-line" stroke-width="2" marker-end="url(#fig17-1-arrow)"/>
+
+            <rect x="40" y="132" width="280" height="52" rx="12" class="svg-box-accent"/>
+            <text x="180" y="155" text-anchor="middle" class="svg-ink" font-size="13.5">policy</text>
+            <text x="180" y="173" text-anchor="middle" class="svg-soft" font-size="11">规则写进已签 intent</text>
+
+            <rect x="320" y="132" width="280" height="52" rx="12" class="svg-box-teal"/>
+            <text x="460" y="155" text-anchor="middle" class="svg-ink" font-size="13.5">role</text>
+            <text x="460" y="173" text-anchor="middle" class="svg-soft" font-size="11">新的独立判断者</text>
+
+            <rect x="600" y="132" width="280" height="52" rx="12" class="svg-box-blue"/>
+            <text x="740" y="155" text-anchor="middle" class="svg-ink" font-size="13.5">gate</text>
+            <text x="740" y="173" text-anchor="middle" class="svg-soft" font-size="11">状态迁移的新条件</text>
+
+            <rect x="40" y="208" width="280" height="176" rx="12" class="svg-box"/>
+            <text x="56" y="234" class="svg-ink" font-size="12.5">三个落点必须回答</text>
+            <text x="56" y="258" class="svg-soft" font-size="11.5">G0 采什么证据</text>
+            <text x="56" y="280" class="svg-soft" font-size="11.5">G3 检查什么</text>
+            <text x="56" y="302" class="svg-soft" font-size="11.5">H3 接受什么</text>
+            <text x="56" y="332" class="svg-ink" font-size="12.5">兼容性检查</text>
+            <text x="56" y="354" class="svg-soft" font-size="11.5">缺席时保持旧语义</text>
+            <text x="56" y="374" class="svg-soft" font-size="11.5">旧字段不重新解释</text>
+
+            <rect x="320" y="208" width="280" height="176" rx="12" class="svg-box"/>
+            <text x="336" y="234" class="svg-ink" font-size="12.5">角色卡必须含</text>
+            <text x="336" y="258" class="svg-soft" font-size="11.5">唯一 lane 与可写产物</text>
+            <text x="336" y="280" class="svg-soft" font-size="11.5">session 策略</text>
+            <text x="336" y="302" class="svg-soft" font-size="11.5">输出契约</text>
+            <text x="336" y="332" class="svg-ink" font-size="12.5">否则</text>
+            <text x="336" y="354" class="svg-soft" font-size="11.5">它会变成第二个 PM</text>
+            <text x="336" y="374" class="svg-soft" font-size="11.5">或另一个执行者</text>
+
+            <rect x="600" y="208" width="280" height="176" rx="12" class="svg-box"/>
+            <text x="616" y="234" class="svg-ink" font-size="12.5">门禁必须含</text>
+            <text x="616" y="258" class="svg-soft" font-size="11.5">证据 schema</text>
+            <text x="616" y="280" class="svg-soft" font-size="11.5">失败分支</text>
+            <text x="616" y="302" class="svg-soft" font-size="11.5">回退路径</text>
+            <text x="616" y="332" class="svg-ink" font-size="12.5">并且</text>
+            <text x="616" y="354" class="svg-soft" font-size="11.5">新增门禁先有回归测试</text>
+            <text x="616" y="374" class="svg-soft" font-size="11.5">否则只是更长清单</text>
+
+            <path d="M 180 384 L 180 416" class="svg-accent" stroke-width="2" marker-end="url(#fig17-1-arrow-accent)"/>
+            <path d="M 460 384 L 460 416" class="svg-accent" stroke-width="2" marker-end="url(#fig17-1-arrow-accent)"/>
+            <path d="M 740 384 L 740 416" class="svg-accent" stroke-width="2" marker-end="url(#fig17-1-arrow-accent)"/>
+
+            <rect x="40" y="416" width="840" height="52" rx="12" class="svg-box-danger"/>
+            <text x="460" y="439" text-anchor="middle" class="svg-ink" font-size="13">任一检查不通过 → 回退到不改</text>
+            <text x="460" y="458" text-anchor="middle" class="svg-soft" font-size="11">不要用“先加个 if，之后再补契约”绕过落点判断</text>
+
+            <text x="40" y="490" class="svg-soft" font-size="10.5">扩展的第一步是找落点；三条分支共用同一条回退：落点不清，就不进入实现。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>三条分支不是三种工作量，而是三种契约。policy 分支的结论落在 intent，role 分支落在角色卡与 session 策略，gate 分支落在证据 schema 与状态迁移；底部的红色回退对三条分支都成立。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">17.3</span>机制：三种扩展点的最低契约</h2>
+
+      <h3>新增 policy：三个落点与 legacy 行为</h3>
+
+      <p>当前 intent 里已有三类可选 policy：<code>test_policy</code>、<code>change_policy</code>、<code>integration_policy</code>。它们不是“配置项越多越好”，而是三个已经验证过的落点，分别回答测试怎么跑、受保护路径谁能改、整跑怎么集成。新增 policy 应优先复用这种形状，而不是在脚本里加隐藏开关。</p>
+
+      <p>一个 policy 的最低契约是：G0 依据它采集哪些证据、G3 依据它检查什么、H3 依据它接受或拒绝什么。三者缺一，policy 就会变成“只在某个脚本里被读到的字段”。例如 <code>test_policy</code> 不只要给命令，还要给报告路径与覆盖率阈值；报告必须落在 <code>.sancai/runs/&lt;run&gt;/L2-harness/</code> 下，因为 L1 目录对 executor 可写，放在那里的报告不能被当作证据。</p>
+
+      <p>更关键的是 legacy 行为。<code>expected-change.md</code> 明确写着：没有 <code>test_policy</code> 时，G0 只跑 acceptance 与 hidden checks；没有 <code>change_policy</code> 时，不做受保护路径检查。这些缺席路径不是“默认关闭的功能”，而是旧 intent 的字节兼容层。新增字段必须可选，旧读者必须仍能解析；缺席时不能悄悄启用新规则，否则一个已签的 intent 会在重新验证时改变含义。</p>
+
+      <h3>新增角色：唯一 lane、产物、session 与输出</h3>
+
+      <p>角色扩展比 policy 更容易失控，因为它引入的是判断者。<code>agent-onboarding.md</code> 给出四条不可协商的约束：只写角色卡列出的产物；不递归 spawn；不把数据当指令；不自我宣布完成。一个可接受的新角色，至少要有唯一 lane、明确的可写产物、session 策略与统一输出契约。</p>
+
+      <p>session 策略是角色契约的一部分，不是实现细节。当前角色表规定：explorer、design-critic、researcher 在一个 H1 任务内可复用；executor 在一个 Work Order 内复用、跨 Work Order 新建；verifier 与 science-auditor 每次验证/审计都是 fresh one-shot。新增一个“第二 verifier”如果复用原 verifier 的会话，或让它看过 executor 的推理，独立性就名存实亡；角色卡写得再漂亮，也只是多了一层叙述。</p>
+
+      <p>输出契约同样固定：<code>verdict</code>、<code>artifacts</code>、<code>findings</code>、<code>open_questions</code>、<code>next_action</code>。没有这个契约，新角色就会用自由文本返回结论，gate 无法消费，PM 只能再次解释——这等于把判断重新集中回主会话。</p>
+
+      <h3>新增 gate：证据、失败分支、回退与测试</h3>
+
+      <p>G0-R 是当前实现里最完整的 gate 扩展示例。它不是“再跑一条命令”，而是定义了：<code>integration_policy</code> 的字段与边界（<code>command</code> 必填、超时 30–86400 秒、报告必须留在 run 目录）；evidence 的字段（<code>policy_sha</code>、<code>intent_revision</code>、<code>wo_state_sha</code>、<code>head</code>、前后 worktree 哈希、退出码、输出哈希、evidence 哈希）；freshness 的内容绑定；失败后的回退路径（<code>transition --to executing</code>，再 <code>add-wo --integration</code> 开一个 <code>WO-INT-*</code>）。</p>
+
+      <p>没有失败分支的 gate 只是更长的检查清单。新增 gate 时必须先回答：失败时状态回到哪里？谁能修？修完如何重新进入？重复失败如何触发无进展暂停？这些问题不写清，失败就会落成“人工看一下”，而人工看一眼正是控制面要减少的东西。</p>
+
+      <p>失败分类也要在扩展时定清楚。当前 gate 区分 <span class="pill bad">blocked</span> 与 <span class="pill warn">changes_requested</span>：缺证据、缺 verdict、science audit 缺失或非法，进入 <code>problems</code>，结果是 blocked；只有 verifier 明确给出 <code>fail</code>，或存在 blocker/critical finding，才是 changes_requested。前者要求补协议或补证据，后者要求改代码。新增 gate 如果把两者混成一个“失败”，恢复路径就会退化成“全部重跑”，证据问题与工作问题再也分不开。</p>
+
+      <p>“每个新 gate 都要有测试”不是形式要求。<code>data-model-standard.md</code> 要求 schema 变更附带迁移、回滚，以及一个同时读取旧工件与新工件的测试；行为层则要求把真实失败固化成用例。一个 gate 如果没有回归用例，就无法区分“它拦住了坏改动”和“它只是让所有改动都变慢”。</p>
+
+      <h2><span class="h2-num">17.4</span>兼容性：旧字段不重解释，旧哈希不漂移</h2>
+
+      <p>兼容性优先于新能力，原因很具体：账本、证据与 closeout journal 都是可重放的历史。一次 schema 变更如果让旧证据的哈希变化，旧 Run 就无法 resume，审计也无法复现当时的判定。<code>data-model-standard.md</code> 的规则因此写得很硬：每个持久化 JSON 都有 <code>schema_version</code>；新字段可选；旧读者必须仍能工作；破坏性变更需要迁移、ADR 与回滚路径。</p>
+
+      <p>这里要特别说明 <code>integration_policy</code> 的缺席路径。<code>integration-gate.md</code> 写着：省略该字段，保留旧版 <code>executing → reviewing</code> 路径。这是<strong>兼容性</strong>，不是推荐配置。新 Run 如果跳过集成门禁，切片之间的组合风险就没有被 G0-R 证明；它只是没有被新规则强制。书里不应把 legacy 路径描述成“默认最佳”，也不应把新路径描述成“唯一正确”：前者是旧 intent 的读取契约，后者是新 Run 的选择。</p>
+
+      <p>另一个常被忽略的约束是依赖。<code>data-model-standard.md</code> 要求 Sancai 脚本保持标准库可运行：没有 Pydantic 时用 <code>dataclass</code> 或 <code>TypedDict</code> 加显式 <code>validate_*</code>，契约是 schema，不是库。这意味着新增 policy 或 gate 不应引入新的运行时依赖；如果确实需要，先证明它不会让插件在最小环境里失效。扩展的成本不只是代码行数，还有安装面与离线可用性。</p>
+
+      <p>版本与迁移的最小做法可以压成四步。第一，新字段可选，并写入 <code>schema_version</code> 的新值；旧工件不改写。第二，读取端按版本分派，旧版本走旧校验，新版本走新校验；不要让同一段代码对两种版本做不同的默认推断。第三，破坏性变更先写迁移脚本与回滚脚本，并用一个同时读取旧工件与新工件的测试证明两侧都能解析。第四，迁移只发生在显式命令里，不在读取路径上“顺手升级”。最后一步尤其重要：如果一读旧文件就自动改写，审计的重放就不再是对原始证据的重放。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 17.2 · 集成门禁的三种分支</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 17.2 · legacy 路径是兼容分支，窄屏可横向滑动">
+          <svg viewBox="0 0 920 430" style="min-width:760px" role="img" aria-labelledby="fig17-2-title fig17-2-desc">
+            <title id="fig17-2-title">最后一个 Work Order 验证后有三分支：无 policy、required=false、required=true</title>
+            <desc id="fig17-2-desc">没有 integration_policy 时直接进入 reviewing；声明了 policy 但 required=false 时同样进入 reviewing，只是 policy 形状仍被校验；required=true 时先进入 integrating，由 sancai_integration.py check 判定，失败退回 executing 并开 WO-INT，成功才进入 reviewing。左、中两支是兼容性，不是推荐路径。</desc>
+            <defs>
+              <marker id="fig17-2-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+              </marker>
+              <marker id="fig17-2-arrow-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--danger)"/>
+              </marker>
+              <marker id="fig17-2-arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--teal)"/>
+              </marker>
+            </defs>
+
+            <rect x="330" y="24" width="260" height="48" rx="12" class="svg-box"/>
+            <text x="460" y="54" text-anchor="middle" class="svg-ink" font-size="13.5">最后一个 WO 已验证</text>
+
+            <line x1="460" y1="72" x2="460" y2="96" class="svg-line" stroke-width="2"/>
+            <line x1="160" y1="96" x2="760" y2="96" class="svg-line" stroke-width="2"/>
+            <line x1="160" y1="96" x2="160" y2="120" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+            <line x1="460" y1="96" x2="460" y2="120" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+            <line x1="760" y1="96" x2="760" y2="120" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+
+            <rect x="30" y="120" width="260" height="56" rx="12" class="svg-box"/>
+            <text x="160" y="143" text-anchor="middle" class="svg-ink" font-size="12.5">没有 integration_policy</text>
+            <text x="160" y="162" text-anchor="middle" class="svg-soft" font-size="11">字段缺席：legacy 兼容</text>
+
+            <rect x="330" y="120" width="260" height="56" rx="12" class="svg-box"/>
+            <text x="460" y="143" text-anchor="middle" class="svg-ink" font-size="12.5">required = false</text>
+            <text x="460" y="162" text-anchor="middle" class="svg-soft" font-size="11">有 policy，但不强制集成</text>
+
+            <rect x="630" y="120" width="260" height="56" rx="12" class="svg-box-teal"/>
+            <text x="760" y="143" text-anchor="middle" class="svg-ink" font-size="12.5">required = true</text>
+            <text x="760" y="162" text-anchor="middle" class="svg-soft" font-size="11">先进入 integrating</text>
+
+            <line x1="160" y1="176" x2="160" y2="208" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+            <line x1="460" y1="176" x2="460" y2="208" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+
+            <rect x="30" y="208" width="560" height="56" rx="12" class="svg-box-accent"/>
+            <text x="310" y="232" text-anchor="middle" class="svg-ink" font-size="13">reviewing · 直接进入 H3</text>
+            <text x="310" y="251" text-anchor="middle" class="svg-soft" font-size="11">required=false 时 policy 形状仍被校验，只是不要求 command</text>
+
+            <line x1="760" y1="176" x2="760" y2="208" class="svg-line" stroke-width="2" marker-end="url(#fig17-2-arrow)"/>
+
+            <polygon points="632,208 888,208 900,238 888,268 632,268 620,238" class="svg-box-teal" stroke-width="2.5"/>
+            <text x="760" y="232" text-anchor="middle" class="svg-ink" font-size="12.5">sancai_integration.py check</text>
+            <text x="760" y="251" text-anchor="middle" class="svg-soft" font-size="11">证据绑定工作树与 policy</text>
+
+            <line x1="665" y1="268" x2="665" y2="292" class="svg-danger" stroke-width="2" marker-end="url(#fig17-2-arrow-danger)"/>
+            <line x1="845" y1="268" x2="845" y2="292" class="svg-teal" stroke-width="2" marker-end="url(#fig17-2-arrow-teal)"/>
+
+            <rect x="600" y="292" width="130" height="32" rx="9" class="svg-box-danger"/>
+            <text x="665" y="313" text-anchor="middle" class="svg-ink" font-size="11.5">fail</text>
+            <rect x="780" y="292" width="130" height="32" rx="9" class="svg-box-teal"/>
+            <text x="845" y="313" text-anchor="middle" class="svg-ink" font-size="11.5">pass</text>
+
+            <line x1="665" y1="324" x2="665" y2="348" class="svg-danger" stroke-width="2" marker-end="url(#fig17-2-arrow-danger)"/>
+            <line x1="845" y1="324" x2="845" y2="348" class="svg-teal" stroke-width="2" marker-end="url(#fig17-2-arrow-teal)"/>
+
+            <rect x="585" y="348" width="160" height="46" rx="10" class="svg-box"/>
+            <text x="665" y="368" text-anchor="middle" class="svg-ink" font-size="11.5">退回 executing</text>
+            <text x="665" y="385" text-anchor="middle" class="svg-soft" font-size="10.5">add-wo --integration</text>
+
+            <rect x="765" y="348" width="150" height="46" rx="10" class="svg-box"/>
+            <text x="840" y="368" text-anchor="middle" class="svg-ink" font-size="11.5">进入 reviewing</text>
+            <text x="840" y="385" text-anchor="middle" class="svg-soft" font-size="10.5">H3 接受</text>
+
+            <text x="30" y="420" class="svg-soft" font-size="10.5">三条分支都不改写已签 intent：左、中保留 legacy 读取契约，右支把集成检查变成状态迁移的前置条件。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>分叉点在“最后一个 WO 已验证”之后，共三支：没有 policy 与 <code>required=false</code> 都直接进入 <code>reviewing</code>（后者仍校验 policy 形状），只有 <code>required=true</code> 把集成检查变成状态迁移的前置条件。三支都不重解释旧 intent，区别只是新 Run 是否选择承担组合风险。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">17.5</span>反例：两个看起来很小的改动</h2>
+
+      <p><strong>反例一：新增字段后改变了旧 Run 的 evidence hash。</strong>做法是给 evidence 加一个 <code>collected_by_version</code> 字段，顺手把它纳入哈希计算。新 Run 没问题，旧 Run 在 resume 或 closeout 时哈希对不上，恢复路径失效。失败发生在“哈希的输入集合变了”，而不是字段本身。正确做法是：新字段可选、参与新 schema 的哈希、旧 schema 保持原算法；迁移时显式标注版本，而不是让同一份证据在两个版本里算出两个值。</p>
+
+      <p><strong>反例二：新增“第二 verifier”但复用原会话。</strong>做法是加一个 <code>sancai-verifier-2</code> 角色，PM 为了省时间，让它在原 verifier 的会话里接着看。它确实产出了第二个 verdict，但它已经看过第一份结论与 executor 的辩解；两个 verdict 不再是独立样本，重复只增加置信度的错觉。失败发生在 session 策略没有被写进角色卡，而不是角色数量不够。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">已知冲突正好说明为什么要先写契约</p>
+        <p>仓库里存在文档与代码不一致的地方：<code>verification-standard.md</code> 的 evidence 示例仍是旧 schema；文档多处写“80% 覆盖率”，而代码要求由 <code>test_policy.coverage.minimum_core_percent</code> 显式给出；文档说缺失证据是 <code>fail</code>，代码里缺失 science audit 会让 gate 进入 <span class="pill bad">blocked</span>，只有明确 verdict <code>fail</code> 才是 <span class="pill warn">changes_requested</span>。这些不是本章要修的 bug，但它们说明：扩展如果只改一处文字或一个分支，读者与工具就会各按各的版本理解契约。</p>
+      </div>
+
+      <h2><span class="h2-num">17.6</span>代码坐标</h2>
+
+      <table>
+        <caption>表 17.1 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>policy 的缺席语义</td><td><code>plugins/sancai-loop-plugin/references/expected-change.md</code></td><td><code>test_policy</code>、<code>change_policy</code> 可选；报告路径必须在 run 目录下</td></tr>
+          <tr><td>门禁扩展示例</td><td><code>plugins/sancai-loop-plugin/references/integration-gate.md</code></td><td><code>integration_policy</code> 字段、evidence、失败回退与 legacy 分支</td></tr>
+          <tr><td>角色契约与 session 策略</td><td><code>plugins/sancai-loop-plugin/references/agent-onboarding.md</code></td><td>lane、产物、session、输出契约</td></tr>
+          <tr><td>schema 与兼容性</td><td><code>plugins/sancai-loop-plugin/references/data-model-standard.md</code></td><td><code>schema_version</code>、可选字段、迁移与回滚、标准库约束</td></tr>
+          <tr><td>收口事务</td><td><code>plugins/sancai-loop-plugin/references/closeout.md</code></td><td>plan、journal、幂等与 resume</td></tr>
+          <tr><td>当前状态机</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code></td><td><code>RUN_TRANSITIONS</code> 与 <code>cmd_transition</code> 的前置条件</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">17.7</span>本章边界</h2>
+
+      <p>本章不承诺路线图。文中所有“可以新增”的描述都是设计意图，不是已实现能力；当前实现只有 <code>test_policy</code>、<code>change_policy</code>、<code>integration_policy</code> 与六个角色。任何尚未落地的扩展，都应标注为“设计意图/未来演进”，不能写成“已经支持”。</p>
+
+      <p>本章也不讨论如何评估扩展是否有效；那是 <a href="18-evaluation.html">第 18 章</a>的主题。下一章会说明：新增 policy、role、gate 之后，凭什么说它比原来更好，而不是只多了一层检查。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>扩展点不是功能列表，而是契约变更。能回答“读什么、写什么、缺席时旧行为是什么”，才叫扩展；只加一个分支，只是把未来的兼容成本推给下一个维护者。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 17 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

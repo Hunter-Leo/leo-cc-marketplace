@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 10 章 · G0-R 与 H3 Closeout · Sancai Loop 设计之书</title>
+<meta name="description" content="每个 Work Order 都通过 G3 后，Run 级集成门如何在真实工作树上证明组合仍可工作；H3 closeout 如何作为一次性账本事务发布项目状态。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="10" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 10</p>
+      <h1><span class="chapter-number">10</span>G0-R 与 H3 Closeout</h1>
+      <p class="lead">切片正确不等于组合正确。G0-R 在真实工作树上重跑 Run 级命令，H3 closeout 把项目账本的一次性发布做成可恢复的事务；两者都不是“再 review 一遍”。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">10.1</span>本章问题</h2>
+
+      <p>一个 Run 拆成 5 个 Work Order：鉴权中间件改签名、路由层改调用、配置加载改默认值、缓存键改格式、错误映射改返回码。每个 WO 都有自己的 acceptance、自己的 G0、自己的独立 verifier；5 个 WO 全部 <span class="pill ok">verified</span>。然后有人把整条服务启动起来，第一个请求就 500：路由层按新签名调用，但错误映射仍假设旧异常类型。</p>
+
+      <p>每一个切片在自己的证据范围内都是对的。问题在于，没有任何一个切片的 G0 跑过整条请求路径；每个 verifier 看到的 diff 也只覆盖自己的写域。组合正确性不属于任何一个 Work Order，因此它不会被任何一个 WO 的门禁证明。</p>
+
+      <p>本章的问题是：<strong>每个 WO 都过了 G3，为什么整个 Run 仍可能不可接受？</strong>以及第二个问题：如果接受，项目状态应该在什么时刻、以什么方式改变一次？</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>Run 级正确性需要一份独立于切片的证据；项目状态需要一个唯一的提交点。前者是 G0-R，后者是 H3 closeout。两者都不能由叙述替代。</p>
+      </div>
+
+      <h2><span class="h2-num">10.2</span>设计推导：组合正确性与唯一发布点</h2>
+
+      <p>为什么不让最后一个 verifier 顺手看一眼整体？因为 verifier 的输入是某个 WO 的 evidence、AC 与 diff，它的独立性建立在“只判断这一份证据”上。让它扩展到整个 Run，既超出了它的证据范围，也把“独立判断”变成了“最后一次总审”。总审在结构上仍然是一次 review，无法回答“组合后的命令是否真的退出 0”。</p>
+
+      <p>组合正确性只能用组合后的系统来测：在仓库根目录跑一条 Run 级命令，命令必须退出 0、不能超时，并且执行前后工作树不能发生变化。最后一条经常被忽略。集成命令如果顺手重写了锁文件、生成了构建产物、格式化了源码，那么它测的已经不是即将被接受的树；下一次运行可能在另一棵树上通过。Sancai 的做法是计算执行前后的 worktree 哈希，要求两者相等，否则这次集成本身失败。</p>
+
+      <p>这份证据还必须与它证明的对象绑定。同一份“通过”的输出，不能从旧 revision、旧 WO 状态、旧 HEAD 或旧工作树上搬过来复用。因此 evidence 记录 <code>policy_sha</code>、<code>intent_revision</code>、<code>wo_state_sha</code>、<code>head</code>、执行前后 worktree 哈希与报告哈希。进入 <code>reviewing</code> 前逐项核对；任何一项变了，旧 attempt 就作废，必须在当前树上重跑。这是内容绑定，不是时间绑定：一小时前跑的和一分钟前跑的，只要内容一致就等价；内容不一致，多新都不算。</p>
+
+      <p>第二个问题关于项目状态。Run 期间会不断发现新 TODO、需求状态变化、blueprint 需要更新。如果这些变化边发现边写进项目账本，那么一个最终被 abandon 的 Run 也会留下半成品；更糟的是，中途失败会让账本处于无法解释的中间态。所以账本在 <code>executing</code>、<code>integrating</code>、<code>reviewing</code> 三个阶段冻结，发现只写入 run-local 的 staging；只有在 H3 接受、accept card 被消费之后，才一次性发布。</p>
+
+      <p>一次性发布不等于一次文件写入。需求文件、backlog、blueprint 是多个文件，文件系统不提供跨文件原子性；进程可能在写到一半时崩溃。因此 closeout 被实现为一个带 journal 的事务：先冻结 plan，再按阶段推进，每个阶段落 journal；崩溃后从 journal 恢复，重复执行幂等。恢复的目标不是“重新做一遍 accept”，而是“把同一份 plan 走完”。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 10.1 · 从最后一个 WO 到 H3 的分叉与回流</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 10.1 · 从最后一个 WO 到 H3 的分叉与回流，窄屏可横向滑动">
+          <svg viewBox="0 0 920 440" style="min-width:680px" role="img" aria-labelledby="fig10-1-title fig10-1-desc">
+            <title id="fig10-1-title">无 policy 或 required=false 直接进入 reviewing；required=true 才必须经过 integrating 与 G0-R，失败则回到 executing 并创建 WO-INT</title>
+            <desc id="fig10-1-desc">最后一个 WO verified 后按 integration_policy 分叉：无 policy 或 required=false 都视为不需要集成，直接走 legacy 的 reviewing 到 H3；required=true 才进入 integrating，运行 G0-R。检查通过才进入 reviewing 与 H3；失败则 transition 回 executing，添加 kind=integration 的 WO-INT，修复后重新集成；reviewing 在存在失败 attempt 时同样可回退 executing。底部说明项目账本在三个中间状态冻结，只在 H3 消费 accept card 后发布一次。</desc>
+            <defs>
+              <marker id="fig10-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="fig10-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+              <marker id="fig10-1-m-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--teal)"/>
+              </marker>
+            </defs>
+
+            <rect x="30" y="30" width="190" height="56" rx="12" class="svg-box-teal"/>
+            <text x="125" y="54" text-anchor="middle" class="svg-label">最后一个 WO verified</text>
+            <text x="125" y="74" text-anchor="middle" class="svg-small">所有切片都过了 G3</text>
+
+            <rect x="260" y="30" width="190" height="56" rx="12" class="svg-box"/>
+            <text x="355" y="54" text-anchor="middle" class="svg-label">integration_policy</text>
+            <text x="355" y="74" text-anchor="middle" class="svg-small">required?</text>
+
+            <rect x="260" y="140" width="190" height="56" rx="12" class="svg-box-teal"/>
+            <text x="355" y="164" text-anchor="middle" class="svg-label">integrating</text>
+            <text x="355" y="184" text-anchor="middle" class="svg-small">Run 级状态，不是 review</text>
+
+            <path d="M555 136 L695 136 L710 168 L695 200 L555 200 L540 168 Z" class="svg-box-teal" stroke-width="2.5"/>
+            <text x="625" y="162" text-anchor="middle" class="svg-label">G0-R check</text>
+            <text x="625" y="184" text-anchor="middle" class="svg-ink" style="font-size:12px">命令 + worktree 不变性</text>
+
+            <rect x="760" y="140" width="140" height="56" rx="12" class="svg-box"/>
+            <text x="830" y="164" text-anchor="middle" class="svg-label">reviewing</text>
+            <text x="830" y="184" text-anchor="middle" class="svg-small">等待 H3</text>
+
+            <rect x="260" y="250" width="190" height="56" rx="12" class="svg-box-blue"/>
+            <text x="355" y="274" text-anchor="middle" class="svg-label">executing</text>
+            <text x="355" y="294" text-anchor="middle" class="svg-small">+ WO-INT-*</text>
+
+            <rect x="740" y="250" width="160" height="56" rx="12" class="svg-box-accent"/>
+            <text x="820" y="274" text-anchor="middle" class="svg-label">H3 accept</text>
+            <text x="820" y="294" text-anchor="middle" class="svg-small">接受 Run 与新基线</text>
+
+            <line x1="220" y1="58" x2="260" y2="58" class="svg-line" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <path d="M 450 58 H 820 V 136" class="svg-line svg-dash" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <text x="500" y="48" class="svg-ink" style="font-size:12px">无 policy / required=false：legacy 直接 reviewing</text>
+            <line x1="355" y1="86" x2="355" y2="140" class="svg-line" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <text x="366" y="118" class="svg-small">是（required）</text>
+
+            <line x1="450" y1="168" x2="540" y2="168" class="svg-line" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <line x1="710" y1="168" x2="760" y2="168" class="svg-teal" stroke-width="2" marker-end="url(#fig10-1-m-teal)"/>
+            <text x="722" y="158" text-anchor="middle" class="svg-small">pass</text>
+
+            <path d="M 625 200 V 222 H 450" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig10-1-m-danger)"/>
+            <text x="540" y="238" text-anchor="middle" class="svg-danger" style="font-size:12px">fail：transition 回 executing</text>
+
+            <path d="M 760 168 H 700 V 330 H 355 V 306" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig10-1-m-danger)"/>
+            <text x="520" y="322" text-anchor="middle" class="svg-danger" style="font-size:12px">reviewing → executing（同样需失败 attempt）</text>
+
+            <line x1="355" y1="250" x2="355" y2="196" class="svg-blue svg-dash" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <text x="366" y="228" class="svg-small">修复后重新集成</text>
+
+            <line x1="830" y1="196" x2="830" y2="250" class="svg-line" stroke-width="2" marker-end="url(#fig10-1-m-ink)"/>
+            <text x="840" y="228" class="svg-small">H3</text>
+
+            <rect x="30" y="360" width="860" height="60" rx="12" class="svg-box-teal svg-dash"/>
+            <text x="50" y="386" class="svg-ink" style="font-size:13px">项目账本：executing / integrating / reviewing 期间只读，发现写入 run-local staging</text>
+            <text x="50" y="408" class="svg-ink" style="font-size:13px">H3 消费 accept card 之后，closeout 事务一次性发布；这不是 git commit</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>上半部的两条路径回答“要不要集成”，下半部的回流回答“集成失败往哪走”。底部横条是第二个结论：账本在整段中间状态里没有写入口，唯一的发布边从 H3 出发。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">10.3</span>机制：G0-R、账本冻结与 closeout 事务</h2>
+
+      <p><code>integration_policy</code> 是可选的；不声明或 <code>required=false</code> 时保持旧的 <code>executing → reviewing</code> 路径。声明后，块内 <code>required</code> 默认 true；<code>required=true</code> 时 <code>command</code> 必填，<code>timeout_seconds</code> 默认 1800、范围 30–86400，<code>report</code> 可选且必须位于 <code>.sancai/runs/&lt;run&gt;/L2-harness/</code> 下（<code>integration/</code> 是约定子目录，不是强制前缀），<code>ignore_globs</code> 默认 <code>[".sancai/**"]</code> 且总是额外忽略 <code>.sancai/**</code>。一旦 policy 要求集成，<code>executing → reviewing</code> 会被拒绝，必须走 <code>executing → integrating → reviewing</code>；<code>integrating</code> 是一个真实状态，不是 UI 文案。</p>
+
+      <p>policy 块存在但 <code>required=false</code> 是一种显式降级：可以保留 <code>command</code> 作为可选检查，但不强制 Run 经过 <code>integrating</code>。它适合只想留下集成命令定义、暂不执行的迁移阶段；一旦 <code>required=true</code>，状态机就不再提供绕过路径。</p>
+
+      <p>G0-R 的 evidence 写入 <code>L2-harness/integration/evidence.json</code>，字段包括 <code>policy_sha</code>、<code>intent_revision</code>、<code>wo_state_sha</code>、<code>head</code>、<code>pre_worktree_sha</code>、<code>post_worktree_sha</code>、<code>exit_code</code>、<code>timed_out</code>、<code>success</code>、<code>output_sha</code>、<code>report_sha</code>、<code>evidence_sha</code> 与起止时间。<code>success</code> 要求退出码为 0、未超时、且执行前后 worktree 哈希相等。worktree 哈希覆盖 HEAD、<code>git diff HEAD --binary</code> 与 untracked 文件内容，排除 <code>.sancai/**</code> 与 <code>ignore_globs</code>。每次 check 都归档到 <code>integration/attempts/</code>；重复的相同尝试会走无进展租约，可能暂停 Run。</p>
+
+      <p>进入 <code>reviewing</code> 前，harness 核对：<code>schema_version</code>、run、<code>policy_sha</code>、intent revision、WO 状态哈希、HEAD 未变；<code>pre == post</code>；<code>post</code> 等于当前 worktree 哈希；<code>success=true</code>；<code>evidence_sha</code> 自洽；若 policy 有 report，报告存在且哈希未变。任何一项不满足，旧证据作废。集成命令只能在 <code>integrating</code> 或 <code>reviewing</code>、intent 已签、未 paused、无 claim、所有 WO 已 verified/merged、且 policy required 时运行。</p>
+
+      <p>这些字段各有分工。<code>policy_sha</code> 是 policy 的稳定哈希，排除起止时间与 <code>evidence_sha</code> 本身；<code>wo_state_sha</code> 固定检查时所有 WO 的状态，防止“检查之后又有 WO 被改动”；<code>head</code> 与前后 worktree 哈希固定被测试的树；<code>output_sha</code> 与 <code>report_sha</code> 固定输出与报告；<code>evidence_sha</code> 则是对整份 evidence 的自洽哈希。它们共同回答同一个问题：这份通过结果，是否仍然对应此刻这棵树、这份 policy、这组 WO 状态。</p>
+
+      <p>失败后的回流有明确条件：先由一次失败的 attempt 留下证据，才允许 <code>integrating → executing</code>；也只有 <code>executing</code> 且存在失败 attempt 时，才能 <code>add-wo --integration</code> 创建 <code>WO-INT-*</code>。这类 WO 的 <code>req</code> 为 null、<code>kind</code> 为 <code>integration</code>，走同样的 claim、executor、G0、G3 路径，但不计入已选需求的覆盖。修复完成、所有 WO 再次 verified 后，gate 把 Run 送回 <code>integrating</code>，重新跑 G0-R。</p>
+
+      <p><code>reviewing → executing</code> 也存在，条件同样是存在失败的 integration attempt；它是集成证据在 <code>reviewing</code> 阶段失效时的回退，不是常规路径。README 的状态机图没有画这条边，但 <code>sancai_state.py</code> 的 <code>RUN_TRANSITIONS</code> 允许它。</p>
+
+      <table>
+        <caption>表 10.1 · 运行状态与项目账本的可写性</caption>
+        <thead>
+          <tr><th>Run 状态</th><th>项目账本</th><th>发现写到哪里</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>planning</code></td><td><code>capture</code>、<code>promote</code>、<code>accept</code>、<code>defer</code>、<code>reject</code>、<code>blueprint</code> 允许；<code>select</code> 仅在 intent 未签时允许</td><td>项目账本</td></tr>
+          <tr><td><code>executing</code> / <code>integrating</code> / <code>reviewing</code></td><td>只读；<code>capture</code> 改为 staged TODO，其余变更拒绝</td><td><code>L2-harness/project-updates.json</code></td></tr>
+          <tr><td><code>accepted</code> / <code>abandoned</code></td><td>恢复正常项目命令</td><td>项目账本或保持 run-local</td></tr>
+        </tbody>
+      </table>
+
+      <p>账本冻结不是口头约定。进入 <code>executing</code> 时记录 <code>project-baseline.json</code>，保存 requirements、backlog、blueprint 的文件哈希；H3 接受前会检查 baseline，账本被外部改动就拒绝发布。这个 marker 只在 <code>planning → executing</code> 时记录；没有 marker 的 legacy Run 跳过该检查。staged TODO 会出现在 Run 的状态视图里，但只有 closeout 才分配最终 <code>TODO-*</code> id；abandon 的 Run 让 staged 数据留在 run-local，不发布、不升级需求。</p>
+
+      <p>Abandon 是合法终态，不是异常退出。它把 Run 置为 <code>abandoned</code>，记录 reason 与时间，清 claim 与 active；staged 项目更新留在 run-local，不升级 REQ、不写 backlog。审计线索必须保留，不能删除 <code>.sancai/runs/&lt;run&gt;/</code>。这也是为什么账本冻结要覆盖整个中间状态：一个最终被放弃的 Run 不应该在项目账本里留下半次发布。</p>
+
+      <p>H3 accept 不是 git commit。它是一次项目账本事务，顺序是：校验 accept 短语、session 与状态；校验 integration evidence、gate、verdict、findings 与 baseline；构建 closeout plan；校验 plan 的 <code>effect_sha</code> 与 accept card 的 <code>closeout_sha</code>；获取 <code>O_EXCL</code> lock；写 <code>closeout/plan.json</code>；journal 依次经过 <code>authorized</code>、<code>card_consumed</code>、<code>project_applied</code>、<code>run_accepted</code>、<code>committed</code>；期间消费 accept card、幂等写入需求状态与 TODO、重新生成 blueprint、写 Run 的 <code>accepted</code> 与 outcome、清 active、追加事件、释放 lock。</p>
+
+      <p>closeout plan 不是一句“接受”。它记录 <code>requirements_before</code> 与 <code>requirements_after</code>、<code>staged_todos</code>、integration 摘要、<code>blueprint_regenerate</code> 标志、最终 <code>todos</code>、<code>dispositions</code>、message 与两层哈希。写入账本时按 plan 执行，而不是按当下内存里的状态执行；这样 resume 读到的仍是同一个决定。<code>effect_sha</code> 覆盖与 disposition 无关的 base plan，<code>plan_sha</code> 覆盖整份 plan，两者分别服务于 accept card 校验与恢复一致性。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 10.2 · Closeout journal 的五个阶段</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 10.2 · Closeout journal 的五个阶段，窄屏可横向滑动">
+          <svg viewBox="0 0 920 320" style="min-width:680px" role="img" aria-labelledby="fig10-2-title fig10-2-desc">
+            <title id="fig10-2-title">closeout 先冻结 plan，再按 journal 推进；恢复从 journal 继续而不是重建 plan</title>
+            <desc id="fig10-2-desc">五个阶段依次为 authorized、card_consumed、project_applied、run_accepted、committed。authorized 之后 plan 与 lock 已写但 card 未消费；card_consumed 标记 accept card 已用；project_applied 幂等写入需求、TODO 与 blueprint；run_accepted 写 Run 终态并清 active；committed 追加事件并释放 lock。底部说明不同崩溃点的恢复规则，plan 不重建，因此 TODO id 不会重排。</desc>
+            <defs>
+              <marker id="fig10-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+            </defs>
+
+            <rect x="20" y="76" width="150" height="60" rx="10" class="svg-box-teal"/>
+            <text x="95" y="102" text-anchor="middle" class="svg-label">authorized</text>
+            <text x="95" y="122" text-anchor="middle" class="svg-small">plan + lock</text>
+
+            <rect x="200" y="76" width="150" height="60" rx="10" class="svg-box-teal"/>
+            <text x="275" y="102" text-anchor="middle" class="svg-label">card_consumed</text>
+            <text x="275" y="122" text-anchor="middle" class="svg-small">card 标记 used</text>
+
+            <rect x="380" y="76" width="150" height="60" rx="10" class="svg-box-teal"/>
+            <text x="455" y="102" text-anchor="middle" class="svg-label">project_applied</text>
+            <text x="455" y="122" text-anchor="middle" class="svg-small">幂等写入账本</text>
+
+            <rect x="560" y="76" width="150" height="60" rx="10" class="svg-box-teal"/>
+            <text x="635" y="102" text-anchor="middle" class="svg-label">run_accepted</text>
+            <text x="635" y="122" text-anchor="middle" class="svg-small">终态 + 清 active</text>
+
+            <rect x="740" y="76" width="150" height="60" rx="10" class="svg-box-teal"/>
+            <text x="815" y="102" text-anchor="middle" class="svg-label">committed</text>
+            <text x="815" y="122" text-anchor="middle" class="svg-small">事件 + 释放 lock</text>
+
+            <line x1="170" y1="106" x2="200" y2="106" class="svg-line" stroke-width="2" marker-end="url(#fig10-2-m-ink)"/>
+            <line x1="350" y1="106" x2="380" y2="106" class="svg-line" stroke-width="2" marker-end="url(#fig10-2-m-ink)"/>
+            <line x1="530" y1="106" x2="560" y2="106" class="svg-line" stroke-width="2" marker-end="url(#fig10-2-m-ink)"/>
+            <line x1="710" y1="106" x2="740" y2="106" class="svg-line" stroke-width="2" marker-end="url(#fig10-2-m-ink)"/>
+
+            <text x="20" y="176" class="svg-ink" style="font-size:12px">authorized 但 card 无 .used → 拒绝 resume，应重跑 accept</text>
+            <text x="20" y="200" class="svg-ink" style="font-size:12px">card_consumed / project_applied → 幂等 replay 同一份 plan</text>
+            <text x="20" y="224" class="svg-ink" style="font-size:12px">已 accepted → 只补完 journal；abandoned → 拒绝 resume</text>
+
+            <rect x="20" y="248" width="870" height="52" rx="10" class="svg-box-teal"/>
+            <text x="40" y="270" class="svg-ink" style="font-size:13px">resume 不重建 plan：plan_sha 覆盖整份 plan，TODO id 不会重新分配</text>
+            <text x="40" y="290" class="svg-ink" style="font-size:12px">effect_sha 只覆盖与 disposition 无关的 base plan，早先生成的 accept card 不会因 defer/waive 失效</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>五个阶段不是五个可重试动作，而是一条只能前进的 journal。崩溃后的正确动作是读 journal 找一个可重放的阶段；错误动作是重新执行 accept，那会试图重建 plan 并重新分配 id。</figcaption>
+      </figure>
+
+      <p>plan 里有两层哈希。<code>effect_sha</code> 只覆盖与 H3 disposition 无关的 base plan：选中的已接受 REQ、staged TODO、integration evidence、blueprint 标志；<code>plan_sha</code> 覆盖整份 plan。defer 与 waive 是人在 accept 时给出的 disposition，不会让早先生成的 card 失效。恢复时 plan 不重建，因此 TODO id 不会被重新分配。</p>
+
+      <p>H3 的 disposition 有两种：<code>defer:&lt;FOLLOWUP-ID&gt;</code> 额外生成一个 <code>finding</code> 类型、P1、<code>relation=related</code> 的 TODO，来源指向原 Run 与 WO；<code>waive:&lt;reason&gt;</code> 只记录确认，不生成 TODO。任何 finding 都需要 <code>--ack-findings</code>；major finding 另需恰好一个 disposition；blocker 与 critical 永远不能 accept。</p>
+
+      <div class="callout note">
+        <p class="callout-title">恢复规则与锁</p>
+        <p>closeout lock 用 <code>O_EXCL</code> 创建；<code>resume --force</code> 可以清理超过一小时的 stale lock。resume 要求 Run 处于 <code>reviewing</code> 或 <code>accepted</code>，plan 必须存在，且 <code>plan_sha</code> 与 authorized 记录一致；<code>abandoned</code> 一律拒绝。</p>
+      </div>
+
+      <h2><span class="h2-num">10.4</span>反例：手写证据与重跑 accept</h2>
+
+      <p>第一个反例是手写 integration evidence。PM 在报告里写“已在本地跑过全量测试，全部通过”，然后让状态进入 <code>reviewing</code>。这看起来省了一次等待，但它失去了三样东西：命令的真实退出码、执行前后的 worktree 哈希、以及证据与 policy、revision、HEAD、WO 状态的绑定。没有这些字段，G0-R 无法区分“跑过”与“说过”；而 H3 之后要接受的正是这棵树，不是报告里的那棵树。</p>
+
+      <p>第二个反例是 closeout 崩溃后重新跑 accept。崩溃可能发生在 card 已经消费、账本写了一半的位置。重跑 accept 会尝试重新构建 plan；如果实现按“当前 staged 数据”重新分配 TODO id，那么前半段已经写入的 TODO 与后半段新分配的 id 会对不上，恢复变成双重发布或悬挂引用。正确路径是 <code>sancai_closeout.py resume</code>：它读 journal，判断 card 是否已消费，然后幂等重放同一份 plan，而不是重新决定发布什么。</p>
+
+      <p>第三个反例是在 <code>executing</code> 期间直接改项目账本：发现一个后续 TODO，就打开 <code>backlog.json</code> 写进去。账本冻结会在命令层拒绝这类变更；正确路径是 <code>capture</code>，把它写成 staged TODO，等 closeout 再分配最终 id。绕过冻结不会让发现更早生效，只会让 H3 的 baseline 检查失败，或者让一次 abandon 留下无法解释的项目状态。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“H3 accept 就是最后一次 git commit”是错的。accept 写的是项目账本事务；run 分支上的 git commit 是另一件事，二者不能互相替代。把账本发布说成 git commit，会让人误以为 <code>git revert</code> 能撤销一次接受。</p>
+      </div>
+
+      <h2><span class="h2-num">10.5</span>代码坐标</h2>
+
+      <table>
+        <caption>表 10.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>G0-R 协议</td><td><code>plugins/sancai-loop-plugin/references/integration-gate.md</code></td><td>policy、evidence、回流条件</td></tr>
+          <tr><td>集成实现</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_integration.py</code></td><td>worktree 哈希、freshness、attempts</td></tr>
+          <tr><td>Closeout 协议</td><td><code>plugins/sancai-loop-plugin/references/closeout.md</code></td><td>冻结表、accept 序列、resume</td></tr>
+          <tr><td>事务实现</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_closeout.py</code></td><td>plan、journal、lock</td></tr>
+          <tr><td>账本与 baseline</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_requirements.py</code></td><td><code>ledger_frozen</code>、staging、baseline</td></tr>
+          <tr><td>需求管理</td><td><code>plugins/sancai-loop-plugin/references/requirements-management.md</code></td><td>REQ 生命周期与 selected 覆盖</td></tr>
+          <tr><td>设计文档</td><td><code>docs/sancai/design/run-closeout-design.md</code></td><td>事务阶段与已知限制</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">10.6</span>本章边界</h2>
+
+      <p>本章不讨论预算、无进展暂停与恢复授权，那是第 11 章 loop control 的内容；也不讨论状态行、卡片如何渲染、观察者看到什么，那是第 12 章。这里只回答两个结构问题：组合正确性由哪份证据证明，项目状态在哪一个点发布。</p>
+
+      <p>还要保留一条边界：G0-R 不能替代 H3。集成通过只说明组合命令在当前树上成功，不说明人愿意接受这次变更、接受新基线或接受残余发现。反方向也不成立：H3 的接受不能补一份缺失的集成证据。两者回答不同问题，任何一方都不能被另一方折叠。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 10 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

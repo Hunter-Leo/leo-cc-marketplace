@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>附录 B · 状态机与目录 · Sancai Loop 设计之书</title>
+<meta name="description" content="Run 与 Work Order 的状态转移、claim 生命周期、.sancai 目录布局与文件所有权速查。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="B" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">附录 · B</p>
+      <h1><span class="chapter-number">B</span>状态机与目录</h1>
+      <p class="lead">状态机是行为的索引，目录是权限的物理边界。判断一条命令是否合法，先看 run 与 WO 在哪，再看它准备写哪个目录。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">B.1</span>先读状态，再读命令</h2>
+
+      <p>同一个脚本子命令在不同状态下可能有完全不同的结果。<code>claim</code> 只在 <code>executing</code> 可用；<code>accept</code> 只在 <code>reviewing</code> 可用；<code>integration.py check</code> 要求 run 已经进入 <code>integrating</code> 或 <code>reviewing</code>。因此命令表不能脱离状态表阅读。</p>
+
+      <p>本附录给两张状态机、一张目录树和一张所有权表。它只回答“现在允许什么、文件由谁写”，不解释状态为什么这样设计；后者见 <a href="04-architecture.html">第 4 章</a> 与 <a href="06-work-order.html">第 6 章</a>。</p>
+
+      <h2><span class="h2-num">B.2</span>Run 状态机</h2>
+
+      <figure class="figure">
+        <span class="figure-label">图 B.1 · Run 的五个状态与放弃路径</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 B.1 · Run 的五个状态与放弃路径，窄屏可横向滑动">
+          <svg viewBox="0 0 920 390" style="min-width:680px" role="img" aria-labelledby="figB-1-title figB-1-desc">
+            <title id="figB-1-title">Run 从 planning 到 accepted，只有五个正常状态；任一非终态可 abandoned</title>
+            <desc id="figB-1-desc">planning 经 H1 进入 executing；executing 在所有 Work Order 验证后进入 integrating；G0-R 失败退回 executing 并新增 WO-INT；通过后进入 reviewing；H3 接受后 accepted。executing 到 reviewing 仅在没有 integration policy 或 required=false 时允许。reviewing 可因失败的 integration attempt 退回 executing（本图省略该边，见表 B.1）。任一非终态可 abandoned。</desc>
+            <defs>
+              <marker id="figB-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="figB-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <rect x="40" y="88" width="132" height="68" rx="12" class="svg-box-accent"/>
+            <text x="106" y="116" text-anchor="middle" class="svg-mono svg-ink">planning</text>
+            <text x="106" y="138" text-anchor="middle" class="svg-small">H1 计划</text>
+
+            <rect x="212" y="88" width="132" height="68" rx="12" class="svg-box-blue"/>
+            <text x="278" y="116" text-anchor="middle" class="svg-mono svg-ink">executing</text>
+            <text x="278" y="138" text-anchor="middle" class="svg-small">每个 WO 循环</text>
+
+            <rect x="384" y="88" width="132" height="68" rx="12" class="svg-box-teal"/>
+            <text x="450" y="116" text-anchor="middle" class="svg-mono svg-ink">integrating</text>
+            <text x="450" y="138" text-anchor="middle" class="svg-small">G0-R 整跑</text>
+
+            <rect x="556" y="88" width="132" height="68" rx="12" class="svg-box-accent"/>
+            <text x="622" y="116" text-anchor="middle" class="svg-mono svg-ink">reviewing</text>
+            <text x="622" y="138" text-anchor="middle" class="svg-small">H3 验收</text>
+
+            <rect x="728" y="88" width="150" height="68" rx="12" class="svg-box" stroke-width="2.5"/>
+            <text x="803" y="116" text-anchor="middle" class="svg-mono svg-ink">accepted</text>
+            <text x="803" y="138" text-anchor="middle" class="svg-small">终态</text>
+
+            <line x1="172" y1="122" x2="212" y2="122" class="svg-line" stroke-width="2" marker-end="url(#figB-1-m-ink)"/>
+            <text x="192" y="108" text-anchor="middle" class="svg-small">H1 签署</text>
+            <line x1="344" y1="122" x2="384" y2="122" class="svg-line" stroke-width="2" marker-end="url(#figB-1-m-ink)"/>
+            <text x="364" y="108" text-anchor="middle" class="svg-small">WO 全验证</text>
+            <line x1="516" y1="122" x2="556" y2="122" class="svg-line" stroke-width="2" marker-end="url(#figB-1-m-ink)"/>
+            <text x="536" y="108" text-anchor="middle" class="svg-small">G0-R 通过</text>
+            <line x1="688" y1="122" x2="728" y2="122" class="svg-line" stroke-width="2" marker-end="url(#figB-1-m-ink)"/>
+            <text x="708" y="108" text-anchor="middle" class="svg-small">H3 接受</text>
+
+            <path d="M 450 156 L 450 210 L 278 210 L 278 156" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#figB-1-m-danger)"/>
+            <text x="364" y="202" text-anchor="middle" class="svg-small">G0-R fail → 新增 WO-INT 后回 executing</text>
+
+            <path d="M 278 88 C 350 30, 550 30, 622 88" class="svg-line svg-dash" stroke-width="1.5" marker-end="url(#figB-1-m-ink)"/>
+            <text x="450" y="42" text-anchor="middle" class="svg-small">legacy：无 policy 或 required=false 时允许直达</text>
+
+            <line x1="622" y1="156" x2="622" y2="256" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#figB-1-m-danger)"/>
+            <text x="634" y="238" class="svg-small">任一非终态</text>
+            <rect x="470" y="256" width="304" height="66" rx="10" class="svg-box" stroke-width="2.5"/>
+            <text x="622" y="282" text-anchor="middle" class="svg-mono svg-ink">abandoned</text>
+            <text x="622" y="304" text-anchor="middle" class="svg-small">终态 · staged 更新留在 run 内</text>
+
+            <text x="450" y="360" text-anchor="middle" class="svg-small">实线 = 正常推进；虚线 = 失败回流或 legacy 路径。状态名与 RUN_TRANSITIONS 逐字一致。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>失败只回到 <code>executing</code>，不跳级到 <code>reviewing</code>。<code>accepted</code> 与 <code>abandoned</code> 都是终态，但只有 <code>accepted</code> 会发布项目账本。图 B.1 省略了 <code>reviewing -&gt; executing</code> 的失败回流边（条件：存在失败的 integration attempt），完整转移见表 B.1。</figcaption>
+      </figure>
+
+      <table>
+        <caption>表 B.1 · Run 转移表</caption>
+        <thead>
+          <tr><th>当前状态</th><th>允许进入</th><th>条件</th><th>谁触发</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>planning</code></td><td><code>executing</code></td><td>intent 已签署；alignment 记录存在；tracked tree 干净</td><td><code>transition</code></td></tr>
+          <tr><td><code>planning</code></td><td><code>abandoned</code></td><td>人类放弃</td><td><code>abandon</code></td></tr>
+          <tr><td><code>executing</code></td><td><code>integrating</code></td><td>所有 WO 为 <code>verified</code> 或 <code>merged</code>；integration policy 要求</td><td>gate 自动或 <code>transition</code></td></tr>
+          <tr><td><code>executing</code></td><td><code>reviewing</code></td><td>无 <code>integration_policy</code>，或 <code>required=false</code>（legacy 路径）</td><td><code>transition</code></td></tr>
+          <tr><td><code>integrating</code></td><td><code>reviewing</code></td><td>G0-R evidence 通过 <code>evidence_problems</code></td><td><code>transition</code></td></tr>
+          <tr><td><code>integrating</code> / <code>reviewing</code></td><td><code>executing</code></td><td>存在失败的 integration attempt</td><td><code>transition</code></td></tr>
+          <tr><td><code>reviewing</code></td><td><code>accepted</code></td><td>H3 检查全部通过并消费 accept card</td><td><code>accept</code>，不能由 <code>transition</code> 直接设置</td></tr>
+          <tr><td>任一非终态</td><td><code>abandoned</code></td><td>记录 reason 与时间</td><td><code>abandon</code></td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout warning">
+        <p class="callout-title">禁止转移</p>
+        <p><code>transition</code> 不能直接设置 <code>accepted</code> 或 <code>abandoned</code>；必须走 <code>accept</code> / <code>abandon</code>。<code>accepted</code> 与 <code>abandoned</code> 不能再被 abandon。<code>reviewing -&gt; executing</code> 不是任意回退，必须先有一次失败的 integration attempt；没有失败证据就退回，会把“验收未通过”伪装成“再改一版”。</p>
+      </div>
+
+      <h2><span class="h2-num">B.3</span>Work Order 状态机</h2>
+
+      <figure class="figure">
+        <span class="figure-label">图 B.2 · Work Order 的状态与门禁</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 B.2 · Work Order 的状态与门禁，窄屏可横向滑动">
+          <svg viewBox="0 0 920 430" style="min-width:680px" role="img" aria-labelledby="figB-2-title figB-2-desc">
+            <title id="figB-2-title">Work Order 从 pending 到 merged，verified 只能由 gate 写入</title>
+            <desc id="figB-2-desc">pending 可 claim 进入 in_progress，或直接 blocked。in_progress 提交后进入 for_review；G3 通过由 gate 写 verified，失败写 changes_requested；changes_requested 再次 claim 回到 in_progress。verified 可手动 merged 并清 claim。blocked 可回到 in_progress。</desc>
+            <defs>
+              <marker id="figB-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="figB-2-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <rect x="40" y="80" width="128" height="64" rx="12" class="svg-box"/>
+            <text x="104" y="106" text-anchor="middle" class="svg-mono svg-ink">pending</text>
+            <text x="104" y="128" text-anchor="middle" class="svg-small">可 claim</text>
+
+            <rect x="212" y="80" width="140" height="64" rx="12" class="svg-box-blue"/>
+            <text x="282" y="106" text-anchor="middle" class="svg-mono svg-ink">in_progress</text>
+            <text x="282" y="128" text-anchor="middle" class="svg-small">claim 持有中</text>
+
+            <rect x="396" y="80" width="140" height="64" rx="12" class="svg-box-blue"/>
+            <text x="466" y="106" text-anchor="middle" class="svg-mono svg-ink">for_review</text>
+            <text x="466" y="128" text-anchor="middle" class="svg-small">等待 G3</text>
+
+            <rect x="580" y="80" width="132" height="64" rx="12" class="svg-box-teal"/>
+            <text x="646" y="106" text-anchor="middle" class="svg-mono svg-ink">verified</text>
+            <text x="646" y="128" text-anchor="middle" class="svg-small">仅 gate 可写</text>
+
+            <rect x="756" y="80" width="124" height="64" rx="12" class="svg-box" stroke-width="2.5"/>
+            <text x="818" y="106" text-anchor="middle" class="svg-mono svg-ink">merged</text>
+            <text x="818" y="128" text-anchor="middle" class="svg-small">终态</text>
+
+            <line x1="168" y1="112" x2="212" y2="112" class="svg-line" stroke-width="2" marker-end="url(#figB-2-m-ink)"/>
+            <text x="190" y="98" text-anchor="middle" class="svg-small">claim</text>
+            <line x1="352" y1="112" x2="396" y2="112" class="svg-line" stroke-width="2" marker-end="url(#figB-2-m-ink)"/>
+            <text x="374" y="98" text-anchor="middle" class="svg-small">提交</text>
+            <line x1="536" y1="112" x2="580" y2="112" class="svg-line" stroke-width="2" marker-end="url(#figB-2-m-ink)"/>
+            <text x="558" y="98" text-anchor="middle" class="svg-small">G3 pass</text>
+            <line x1="712" y1="112" x2="756" y2="112" class="svg-line" stroke-width="2" marker-end="url(#figB-2-m-ink)"/>
+            <text x="734" y="98" text-anchor="middle" class="svg-small">merged</text>
+
+            <rect x="396" y="210" width="140" height="64" rx="12" class="svg-box-danger"/>
+            <text x="466" y="236" text-anchor="middle" class="svg-mono svg-ink">changes_requested</text>
+            <text x="466" y="258" text-anchor="middle" class="svg-small">需修复后重 claim</text>
+
+            <path d="M 466 144 L 466 210" class="svg-danger" stroke-width="2" marker-end="url(#figB-2-m-danger)"/>
+            <text x="478" y="184" class="svg-small">G3 fail / findings</text>
+            <path d="M 396 242 L 282 242 L 282 144" class="svg-line svg-dash" stroke-width="2" marker-end="url(#figB-2-m-ink)"/>
+            <text x="338" y="234" text-anchor="middle" class="svg-small">再次 claim</text>
+
+            <rect x="212" y="320" width="150" height="64" rx="12" class="svg-box-danger"/>
+            <text x="287" y="346" text-anchor="middle" class="svg-mono svg-ink">blocked</text>
+            <text x="287" y="368" text-anchor="middle" class="svg-small">协议 / 证据 / 预算问题</text>
+            <path d="M 282 144 L 282 320" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#figB-2-m-danger)"/>
+            <text x="294" y="300" class="svg-small">gate blocked</text>
+            <path d="M 287 320 L 287 260 L 212 260 L 212 144" class="svg-line svg-dash" stroke-width="1.5" marker-end="url(#figB-2-m-ink)"/>
+            <text x="250" y="252" text-anchor="middle" class="svg-small">解除后回</text>
+
+            <text x="466" y="410" text-anchor="middle" class="svg-small">verified 与 merged 之间没有自动迁移；merged 可手动设置，并清空 claim。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>蓝色是执行者可以推动的状态，青色是 harness 判定后的状态。把 <code>verified</code> 画成黄色或写成“执行者完成”，都会破坏这张图的唯一结论：验证结论不由执行者写入。</figcaption>
+      </figure>
+
+      <table>
+        <caption>表 B.2 · Work Order 转移表</caption>
+        <thead>
+          <tr><th>当前状态</th><th>允许进入</th><th>条件</th><th>谁触发</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>pending</code></td><td><code>in_progress</code></td><td>run 为 <code>executing</code>；无其他 claim</td><td><code>claim</code></td></tr>
+          <tr><td><code>pending</code> / <code>in_progress</code> / <code>for_review</code> / <code>changes_requested</code></td><td><code>blocked</code></td><td>协议、证据或依赖问题</td><td><code>gate --apply</code> 或 <code>wo-transition</code></td></tr>
+          <tr><td><code>in_progress</code></td><td><code>for_review</code></td><td>当前 claim 属于该 WO</td><td><code>wo-transition</code></td></tr>
+          <tr><td><code>for_review</code></td><td><code>verified</code></td><td>G0 evidence 通过；G3 verdict pass；独立性与 attestation 通过</td><td><code>sancai_gate.py --apply</code></td></tr>
+          <tr><td><code>for_review</code></td><td><code>changes_requested</code></td><td>G0 失败、科学审计失败或 blocker/critical findings</td><td><code>sancai_gate.py --apply</code></td></tr>
+          <tr><td><code>changes_requested</code></td><td><code>in_progress</code></td><td>重新 claim；消费一个新 attempt</td><td><code>claim</code></td></tr>
+          <tr><td><code>verified</code></td><td><code>merged</code></td><td>手动合并语义；设置后清空 claim</td><td><code>wo-transition</code></td></tr>
+          <tr><td><code>blocked</code></td><td><code>in_progress</code></td><td>阻塞原因解除；重新 claim</td><td><code>claim</code></td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p><code>wo-transition --to verified</code> 会被明确拒绝。<code>verified</code> 不是执行者“提交完成”的同义词，而是 gate 在读完 G0 evidence、verdict、独立性与 attestation 后写入的结论。</p>
+      </div>
+
+      <h2><span class="h2-num">B.4</span>Claim 生命周期</h2>
+
+      <p>claim 是“某个执行者取得某个 WO 写权限”的事实，不是锁的同义词。当前实现只有一个 run 级单 claim，因此同一时刻只能有一个 WO 处于执行中。</p>
+
+      <table>
+        <caption>表 B.3 · Claim 的取得与清空</caption>
+        <thead>
+          <tr><th>时点</th><th>动作</th><th>关键副作用</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>取得</td><td><code>claim --wo</code></td><td>要求 run 为 <code>executing</code>、无现有 claim、WO 为 <code>pending</code> / <code>changes_requested</code> / <code>blocked</code>；消费一个 attempt；归档该 WO 上一轮 EC freeze</td></tr>
+          <tr><td>持有</td><td>executor 在 <code>owned_files</code> 内写代码、跑测试</td><td>写路径必须落在 claim 的 <code>owned_files</code>；<code>Write</code> / <code>Edit</code> 由 hook 检查</td></tr>
+          <tr><td>清空</td><td><code>gate --apply</code> 写 <code>verified</code> 或 <code>changes_requested</code></td><td>claim 被清空；<code>verified</code> 时可能记录 EC id</td></tr>
+          <tr><td>清空</td><td><code>release</code></td><td>主动释放；不改变 WO 状态</td></tr>
+          <tr><td>清空</td><td><code>wo-transition</code> 到 <code>merged</code> 或 <code>blocked</code></td><td>merged 后终态；blocked 可再次 claim</td></tr>
+          <tr><td>清空</td><td><code>abandon</code></td><td>run 进入终态，active 指针清除</td></tr>
+        </tbody>
+      </table>
+
+      <p><code>claim.by</code>、<code>session_id</code>、<code>context_id</code> 由调用者提供，当前实现没有进程级身份校验。它能阻止同一 run 的并发写，但不能证明“写的人就是 claim 的人”。这是使用边界，不是可以忽略的实现细节。</p>
+
+      <h2><span class="h2-num">B.5</span>目录布局</h2>
+
+      <p>目录按三层分开：L3 放人类签署与决策卡，L2 放 harness 状态与证据，L1 放执行草稿，<code>audit</code> 放事实日志。<code>.sancai/project/</code> 是跨 run 的项目账本，只有 H3 closeout 能发布。</p>
+
+      <pre><code>.sancai/
+  active                         # 指向当前非终态 run
+  status.last                    # 最近一次状态行
+  capability-table.json          # 能力表覆盖
+  runs/&lt;run&gt;/
+    L3-intent/
+      intent.json
+      decisions/cards/*.json
+      decisions/escalations/*.json
+      research/
+    L2-harness/
+      run.json
+      progress.md
+      gates/&lt;wo&gt;.json
+      evidence/&lt;wo&gt;.json
+      verdicts/&lt;wo&gt;.json
+      tokens/*.json
+      verifier/&lt;wo&gt;.attest.json
+      science-audit/&lt;wo&gt;.json
+      expected-changes/&lt;wo&gt;/manifest.json
+      integration/evidence.json
+      integration/attempts/
+      project-baseline.json
+      project-updates.json
+      closeout/plan.json
+      closeout/journal.json
+      closeout/lock
+    L1-code/
+      attempts/
+      scratch/
+      expected-changes/&lt;wo&gt;/*.json
+    audit/
+      events.jsonl
+      graph.json
+  project/
+    requirements.json
+    backlog.json
+    blueprint.md</code></pre>
+
+      <table>
+        <caption>表 B.4 · 各区域的读写者</caption>
+        <thead>
+          <tr><th>区域</th><th>写者</th><th>读者</th><th>规则</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>L3-intent/intent.json</code></td><td>PM 起草；<code>sign</code> / <code>record-intent</code> 写签署快照</td><td>harness、executor、verifier</td><td>签署后不可静默改写；高风险走 card</td></tr>
+          <tr><td><code>L3-intent/decisions/</code></td><td>harness 渲染卡片与 escalation</td><td>人类、PM</td><td>卡片有 id/code 绑定与 dwell tier</td></tr>
+          <tr><td><code>L2-harness/run.json</code></td><td>harness 状态命令</td><td>所有脚本、hook</td><td>禁止手改越过状态机</td></tr>
+          <tr><td><code>L2-harness/evidence/</code></td><td><code>sancai_check_ac.py</code></td><td>verifier、gate、accept</td><td>executor 不能改写</td></tr>
+          <tr><td><code>L2-harness/verdicts/</code></td><td>verifier 经 <code>sancai_verdict.py write</code></td><td>gate、accept</td><td>pass 不得带 blocker / critical</td></tr>
+          <tr><td><code>L2-harness/integration/</code></td><td><code>sancai_integration.py check</code></td><td>gate、accept</td><td>内容绑定；旧 attempt 不可复用</td></tr>
+          <tr><td><code>L2-harness/closeout/</code></td><td><code>sancai_closeout.py</code></td><td>H3、恢复流程</td><td>plan 一旦生成，resume 不重建</td></tr>
+          <tr><td><code>L1-code/</code></td><td>executor</td><td>executor、harness</td><td>草稿区；不是证据区</td></tr>
+          <tr><td><code>audit/events.jsonl</code></td><td>harness 各命令与 hook</td><td>timeline、审计者</td><td>追加写；事实源</td></tr>
+          <tr><td><code>.sancai/project/</code></td><td><code>sancai_requirements.py</code> / closeout</td><td>PM、H3</td><td>run 期间冻结；仅 H3 发布</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">B.6</span>Active 指针与预算状态</h2>
+
+      <ul>
+        <li><code>.sancai/active</code> 指向当前非终态 run；<code>accepted</code> / <code>abandoned</code> 时清除。未指定 <code>--run</code> 的命令通常读它。</li>
+        <li><code>.sancai/status.last</code> 保存最近一次状态行，用于 UserPromptSubmit 注入与去重，不是授权来源。</li>
+        <li><code>run.control</code> 保存 <code>status</code>、<code>attempts</code>、<code>human_rounds</code>、<code>no_progress_streak</code>、<code>grants</code> 等。预算耗尽时 run 进入 <code>paused</code>，恢复入口是人类的 <code>budget-grant</code>。</li>
+        <li><code>paused</code> 不是 <code>blocked</code>：前者由预算或无进展触发，后者由门禁或升级阻断；两者的写权限与恢复路径不同。</li>
+      </ul>
+
+      <h2><span class="h2-num">B.7</span>用状态回答问题</h2>
+
+      <p>下面这张表把“我现在想做什么”翻译成“必须先满足哪个状态”。它不替代转移表，只用于快速排除“命令没错，但状态不对”的情况。</p>
+
+      <table>
+        <caption>表 B.5 · 动作与前置状态</caption>
+        <thead>
+          <tr><th>我想……</th><th>必须先满足</th><th>下一步命令</th><th>常见拒绝原因</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>claim 一个 WO</td><td>run 为 <code>executing</code>；没有其他 claim；WO 为 <code>pending</code> / <code>changes_requested</code> / <code>blocked</code></td><td><code>claim</code></td><td>claim 已被持有；WO 还在 <code>for_review</code> 或 <code>verified</code></td></tr>
+          <tr><td>提交 G0</td><td>流程约定：claim 属于该 WO 且 WO 为 <code>in_progress</code>；<code>check_ac</code> 本身不强制，强制在 PM 编排与 gate 的 <code>for_review</code> 前置</td><td><code>check_ac</code></td><td>没有 claim；claim 指向另一个 WO</td></tr>
+          <tr><td>让 WO 变成 <code>verified</code></td><td>WO 为 <code>for_review</code>；G0 evidence 成功；verdict pass；独立性与 attestation 通过</td><td><code>gate --apply</code></td><td>证据缺失；verifier context 与 executor 相同；EC 漂移</td></tr>
+          <tr><td>进入 <code>integrating</code></td><td>所有 WO 为 <code>verified</code> 或 <code>merged</code>；integration policy 要求整跑</td><td>gate 自动或 <code>transition</code></td><td>还有 WO 未验证；policy 不要求整跑</td></tr>
+          <tr><td>进入 <code>reviewing</code></td><td>G0-R evidence 通过 <code>evidence_problems</code>；或 legacy 路径（无 policy 或 <code>required=false</code>）</td><td><code>transition</code></td><td>worktree 哈希变了；HEAD 变了；evidence 过期</td></tr>
+          <tr><td>accept</td><td>run 为 <code>reviewing</code>；所有门禁、finding、baseline、closeout plan 检查通过</td><td>accept card + <code>decide.py accept</code></td><td>有 blocker/critical finding；major finding 未处置；账本漂移</td></tr>
+          <tr><td>abandon</td><td>run 非 <code>accepted</code> / <code>abandoned</code></td><td><code>decide.py abandon</code></td><td>run 已是终态</td></tr>
+          <tr><td>直接设置 <code>accepted</code></td><td>不允许</td><td>改用 <code>accept</code></td><td><code>transition</code> 拒绝终态写入</td></tr>
+        </tbody>
+      </table>
+
+      <p>这张表的读法是从结果反推前置条件：命令被拒绝时，先看目标动作要求的状态，再看当前 run 与 WO 的 <code>state</code>，最后才怀疑参数。绝大多数 “not claimable”“must be planning” 都不是参数写错，而是状态不在窗口内。</p>
+
+      <p>状态表还有时间维度：claim 会消费一个 attempt，gate 会清空 claim，abandon 会清 active。即使状态名相同，计数与 claim 也可能不同；判断能否重试时，要同时看 <code>control.attempts</code> 与 <code>control.status</code>，不能只看 WO 的 <code>state</code>。</p>
+
+      <h2><span class="h2-num">B.8</span>不要手改的文件</h2>
+
+      <div class="callout warning">
+        <p class="callout-title">手工编辑会让状态机失效</p>
+        <p>直接改 <code>run.json</code> 的 <code>state</code>、<code>work_orders</code> 或 <code>claim</code>，会绕过转移条件、预算计数与事件日志。直接改 <code>evidence/</code>、<code>verdicts/</code> 或 <code>gates/</code> 会破坏哈希绑定。直接改 <code>.sancai/project/</code> 会绕过 H3 的唯一发布点。需要改状态时，用状态命令；需要修证据时，重跑产生证据的命令。</p>
+      </div>
+
+      <h2><span class="h2-num">B.9</span>附录边界</h2>
+
+      <p>本附录不解释转移条件背后的设计推导。Run 生命周期见 <a href="04-architecture.html">第 4 章</a>，WO 写域与 claim 见 <a href="06-work-order.html">第 6 章</a>，门禁与证据见 <a href="08-verification.html">第 8 章</a>，G0-R 与 closeout 见 <a href="10-integration-closeout.html">第 10 章</a>，目录中的每个字段见 <a href="appendix-a-schema.html">附录 A</a>。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 附录 B · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 16 章 · 失败模式、反模式与限制 · Sancai Loop 设计之书</title>
+<meta name="description" content="这套控制面会在哪里失效：把失败模式按控制面重排，区分机制阻止、机制检测与只能声明的残余风险。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="16" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">IV · 运营与演化 · 16</p>
+      <h1><span class="chapter-number">16</span>失败模式、反模式与限制</h1>
+      <p class="lead">一次全绿的 Run 只证明证据链在它覆盖的范围内成立。本章把失败模式放回控制面，逐个标出机制是阻止了它、检测了它，还是只能声明它仍在。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">16.1</span>本章问题</h2>
+
+      <p>先看一个不涉及恶意的失败。一个 Run 走完了全部流程：每个 Work Order 都有 G0 证据，G3 给出 <span class="pill ok">verified</span>，H3 接受，账本发布。两周后，审计者发现 <code>tests/golden/</code> 下有两个文件在 G0 之前就被 executor 提交了；因为 G0 只看 <code>git diff HEAD</code> 与未跟踪文件，这两个改动没有进入 <code>changed_files</code>，受保护路径的检查从未看到它们。</p>
+
+      <p>这次失败里没有一句谎话。测试跑过，证据齐全，verifier 也独立。问题在于，证据链的覆盖范围与人们以为的覆盖范围不一致。本章的问题因此不是“Agent 会不会出错”，而是：<strong>这套系统会在哪些位置失效，失效之后留下来的是什么？</strong></p>
+
+      <p>第 1 章按症状命名了六种形状：自述完成、假测试、越界写、不可逆泄漏、无限循环、范围蔓延。本章不逐条复述它们，而是按<strong>控制面</strong>重新分组：证据面、写域面、时间面、状态与账本面、信任面。有的症状会合并，有的会拆开；这样重排之后，每个失败模式才能落到一个具体机制和一个具体缺口上。</p>
+
+      <div class="callout note">
+        <p class="callout-title">阅读约定</p>
+        <p>本章只描述现状与边界，不提出扩展方案。如何新增 policy、role、gate 见 <a href="17-evolution.html">第 17 章</a>；如何把失败固化成可重复的 eval 见 <a href="18-evaluation.html">第 18 章</a>。凡涉及当前行为，以 <code>plugins/sancai-loop-plugin/</code> 下的代码与 <code>references/</code> 为准。</p>
+      </div>
+
+      <h2><span class="h2-num">16.2</span>设计推导：三种动词，不是三种严重度</h2>
+
+      <p>讨论失败时最容易犯的错误，是把“有机制”当成“没问题”。机制对失败的作用只有三种动词，必须分开写：</p>
+
+      <ul>
+        <li><strong>阻止</strong>：动作发生前被拒绝。例如无 claim 时的 <code>Write</code>，或表外工具。阻止发生在执行点，失败不会留下业务副作用。</li>
+        <li><strong>检测</strong>：动作已经发生，但证据或门禁在之后把它标出来。例如 G3 发现测试被改宽，或 G0-R 发现集成命令改写了工作树。检测依赖证据的完整性与采集时机。</li>
+        <li><strong>只能声明</strong>：机制无法阻止也无法可靠检测，只能在文档与流程里写明残余风险。例如同用户进程读取 <code>SANCAI_SECRET</code>，或 H1 不是密码学人类证明。</li>
+      </ul>
+
+      <p>三者不是严重度阶梯，而是控制面的位置差异。同一类失败可能同时被阻止和检测：越界写被 <code>owned_files</code> 与 capability 阻止，也会在 diff 路径里留下可检测的痕迹；而过度信任既不在工具层，也不在证据层，只能靠部署约束与人的复核来降低。</p>
+
+      <p>这也解释了为什么“绿色不是零风险”。覆盖档描述的是机制降低概率的程度，不是风险归零。一个标为“已覆盖”的模式，仍然可能在残余风险列里写着“证据可伪造”；一个标为“不覆盖”的模式，也不是说它一定发生，而是说这套系统不承诺接住它。</p>
+
+      <p>检测还有一个时间窗口。阻止发生在动作之前，检测发生在证据形成之后；两者之间，副作用可能已经产生。G0-R 能发现集成命令改写了工作树，但这次改写已经发生；G3 能发现测试被改宽，但改宽已经进了提交。检测的价值在于把“无人知道”变成“可复查”，不在于把时间倒回去。因此，能阻止的尽量阻止，只能检测的必须把信号写进 evidence，而不是留在某个人的记忆里。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 16.1 · 失败模式的控制面矩阵</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 16.1 · 失败模式的控制面矩阵，窄屏可横向滑动">
+          <svg viewBox="0 0 920 620" style="min-width:760px" role="img" aria-labelledby="fig16-1-title fig16-1-desc">
+            <title id="fig16-1-title">十种失败模式按控制面排列，覆盖档从已覆盖到不覆盖，每一行都保留残余风险</title>
+            <desc id="fig16-1-desc">矩阵四列：失败模式与覆盖档、对应机制及其角色、残余风险、检测信号。假完成、无限循环标为已覆盖；证据伪造、测试弱化、越界写、范围蔓延、陈旧证据、账本漂移、科学审计缺口标为部分覆盖；过度信任标为不覆盖。结论是覆盖档只表示概率被降低，不表示风险消失。</desc>
+
+            <rect x="30" y="24" width="860" height="40" rx="8" class="svg-box"/>
+            <text x="42" y="49" class="svg-label">失败模式 / 覆盖档</text>
+            <text x="212" y="49" class="svg-label">对应机制（角色）</text>
+            <text x="452" y="49" class="svg-label">残余风险</text>
+            <text x="722" y="49" class="svg-label">检测信号</text>
+
+            <rect x="30" y="72" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="92" class="svg-ink" font-size="13">假完成</text>
+            <text x="42" y="109" class="svg-soft" font-size="10.5">已覆盖</text>
+            <rect x="200" y="72" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="92" class="svg-ink" font-size="11.5">G0 采证据 · G3 独立判定</text>
+            <text x="212" y="109" class="svg-soft" font-size="10.5">阻止叙述进入判定</text>
+            <rect x="440" y="72" width="265" height="48" class="svg-box"/>
+            <text x="452" y="92" class="svg-ink" font-size="11.5">证据本身仍可被伪造</text>
+            <text x="452" y="109" class="svg-soft" font-size="10.5">verdict 字段是自报的</text>
+            <rect x="710" y="72" width="180" height="48" class="svg-box"/>
+            <text x="722" y="92" class="svg-ink" font-size="11.5">gate 结果 vs evidence</text>
+            <text x="722" y="109" class="svg-soft" font-size="10.5">sha / 时间顺序</text>
+
+            <rect x="30" y="124" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="144" class="svg-ink" font-size="13">证据伪造</text>
+            <text x="42" y="161" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="124" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="144" class="svg-ink" font-size="11.5">hash 绑定 · token 单次</text>
+            <text x="212" y="161" class="svg-soft" font-size="10.5">检测 + 阻止</text>
+            <rect x="440" y="124" width="265" height="48" class="svg-box"/>
+            <text x="452" y="144" class="svg-ink" font-size="11.5">同用户可读 secret</text>
+            <text x="452" y="161" class="svg-soft" font-size="10.5">gate 不复验 token 本身</text>
+            <rect x="710" y="124" width="180" height="48" class="svg-box"/>
+            <text x="722" y="144" class="svg-ink" font-size="11.5">sha 不一致 · .used</text>
+            <text x="722" y="161" class="svg-soft" font-size="10.5">stdout / events 日志</text>
+
+            <rect x="30" y="176" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="196" class="svg-ink" font-size="13">测试弱化</text>
+            <text x="42" y="213" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="176" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="196" class="svg-ink" font-size="11.5">EC 冻结 · G3 检查 weakened</text>
+            <text x="212" y="213" class="svg-soft" font-size="10.5">阻止 + 检测</text>
+            <rect x="440" y="176" width="265" height="48" class="svg-box"/>
+            <text x="452" y="196" class="svg-ink" font-size="11.5">G0 前已 commit 的改动</text>
+            <text x="452" y="213" class="svg-soft" font-size="10.5">不在 changed_files</text>
+            <rect x="710" y="176" width="180" height="48" class="svg-box"/>
+            <text x="722" y="196" class="svg-ink" font-size="11.5">frozen manifest 漂移</text>
+            <text x="722" y="213" class="svg-soft" font-size="10.5">protected change</text>
+
+            <rect x="30" y="228" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="248" class="svg-ink" font-size="13">越界写</text>
+            <text x="42" y="265" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="228" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="248" class="svg-ink" font-size="11.5">owned_files · capability · hook</text>
+            <text x="212" y="265" class="svg-soft" font-size="10.5">阻止</text>
+            <rect x="440" y="228" width="265" height="48" class="svg-box"/>
+            <text x="452" y="248" class="svg-ink" font-size="11.5">未包装的工具与同用户进程</text>
+            <text x="452" y="265" class="svg-soft" font-size="10.5">插件不是沙箱</text>
+            <rect x="710" y="228" width="180" height="48" class="svg-box"/>
+            <text x="722" y="248" class="svg-ink" font-size="11.5">deny 事件</text>
+            <text x="722" y="265" class="svg-soft" font-size="10.5">diff 路径</text>
+
+            <rect x="30" y="280" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="300" class="svg-ink" font-size="13">范围蔓延</text>
+            <text x="42" y="317" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="280" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="300" class="svg-ink" font-size="11.5">WO 边界 · add-wo 重叠校验</text>
+            <text x="212" y="317" class="svg-soft" font-size="10.5">阻止 + 检测</text>
+            <rect x="440" y="280" width="265" height="48" class="svg-box"/>
+            <text x="452" y="300" class="svg-ink" font-size="11.5">写域内的合理堆叠</text>
+            <text x="452" y="317" class="svg-soft" font-size="10.5">需求本身漂移</text>
+            <rect x="710" y="280" width="180" height="48" class="svg-box"/>
+            <text x="722" y="300" class="svg-ink" font-size="11.5">changed_files 超限</text>
+            <text x="722" y="317" class="svg-soft" font-size="10.5">WO 数量与依赖</text>
+
+            <rect x="30" y="332" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="352" class="svg-ink" font-size="13">无限循环 / 无进展</text>
+            <text x="42" y="369" class="svg-soft" font-size="10.5">已覆盖</text>
+            <rect x="200" y="332" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="352" class="svg-ink" font-size="11.5">三预算 · 状态指纹</text>
+            <text x="212" y="369" class="svg-soft" font-size="10.5">阻止 + 检测</text>
+            <rect x="440" y="332" width="265" height="48" class="svg-box"/>
+            <text x="452" y="352" class="svg-ink" font-size="11.5">耗尽后仍需人恢复</text>
+            <text x="452" y="369" class="svg-soft" font-size="10.5">grant 不可由被约束者发起</text>
+            <rect x="710" y="332" width="180" height="48" class="svg-box"/>
+            <text x="722" y="352" class="svg-ink" font-size="11.5">paused 状态</text>
+            <text x="722" y="369" class="svg-soft" font-size="10.5">重复 fingerprint</text>
+
+            <rect x="30" y="384" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="404" class="svg-ink" font-size="13">陈旧证据 / 工作树</text>
+            <text x="42" y="421" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="384" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="404" class="svg-ink" font-size="11.5">G0-R freshness 内容绑定</text>
+            <text x="212" y="421" class="svg-soft" font-size="10.5">检测</text>
+            <rect x="440" y="384" width="265" height="48" class="svg-box"/>
+            <text x="452" y="404" class="svg-ink" font-size="11.5">插件不用 worktree</text>
+            <text x="452" y="421" class="svg-soft" font-size="10.5">外部改动可绕过冻结</text>
+            <rect x="710" y="384" width="180" height="48" class="svg-box"/>
+            <text x="722" y="404" class="svg-ink" font-size="11.5">pre/post worktree sha</text>
+            <text x="722" y="421" class="svg-soft" font-size="10.5">baseline 漂移</text>
+
+            <rect x="30" y="436" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="456" class="svg-ink" font-size="13">账本漂移</text>
+            <text x="42" y="473" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="436" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="456" class="svg-ink" font-size="11.5">账本冻结 · closeout 事务</text>
+            <text x="212" y="473" class="svg-soft" font-size="10.5">阻止 + 检测</text>
+            <rect x="440" y="436" width="265" height="48" class="svg-box"/>
+            <text x="452" y="456" class="svg-ink" font-size="11.5">手改 .sancai / project 文件</text>
+            <text x="452" y="473" class="svg-soft" font-size="10.5">同用户信任边界内</text>
+            <rect x="710" y="436" width="180" height="48" class="svg-box"/>
+            <text x="722" y="456" class="svg-ink" font-size="11.5">project-baseline hash</text>
+            <text x="722" y="473" class="svg-soft" font-size="10.5">closeout lock</text>
+
+            <rect x="30" y="488" width="165" height="48" class="svg-box-danger"/>
+            <text x="42" y="508" class="svg-ink" font-size="13">过度信任</text>
+            <text x="42" y="525" class="svg-soft" font-size="10.5">不覆盖</text>
+            <rect x="200" y="488" width="235" height="48" class="svg-box"/>
+            <text x="212" y="508" class="svg-ink" font-size="11.5">没有机制能消除</text>
+            <text x="212" y="525" class="svg-soft" font-size="10.5">只能靠流程与部署约束</text>
+            <rect x="440" y="488" width="265" height="48" class="svg-box"/>
+            <text x="452" y="508" class="svg-ink" font-size="11.5">H1/H3 非密码学证明</text>
+            <text x="452" y="525" class="svg-soft" font-size="10.5">卡片文本可伪造 · 批准疲劳</text>
+            <rect x="710" y="488" width="180" height="48" class="svg-box"/>
+            <text x="722" y="508" class="svg-ink" font-size="11.5">人工复核</text>
+            <text x="722" y="525" class="svg-soft" font-size="10.5">TTY sign · OS 隔离</text>
+
+            <rect x="30" y="540" width="165" height="48" class="svg-box-accent"/>
+            <text x="42" y="560" class="svg-ink" font-size="13">科学审计缺口</text>
+            <text x="42" y="577" class="svg-soft" font-size="10.5">部分覆盖</text>
+            <rect x="200" y="540" width="235" height="48" class="svg-box-teal"/>
+            <text x="212" y="560" class="svg-ink" font-size="11.5">G3 要求 pass audit</text>
+            <text x="212" y="577" class="svg-soft" font-size="10.5">检测 + 流程约束（第 13 章）</text>
+            <rect x="440" y="540" width="265" height="48" class="svg-box"/>
+            <text x="452" y="560" class="svg-ink" font-size="11.5">record-audit 不验身份</text>
+            <text x="452" y="577" class="svg-soft" font-size="10.5">PM / verifier 可代写</text>
+            <rect x="710" y="540" width="180" height="48" class="svg-box"/>
+            <text x="722" y="560" class="svg-ink" font-size="11.5">audit id 集合</text>
+            <text x="722" y="577" class="svg-soft" font-size="10.5">与 EC 对照</text>
+
+            <text x="30" y="610" class="svg-soft" font-size="10.5">覆盖档表示概率被降低，不表示风险归零；每一行右侧的残余风险仍然成立。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>先看覆盖档，再看残余风险列。标为“已覆盖”的假完成与无限循环也各有残余；标为“不覆盖”的过度信任不是遗漏，而是插件边界之外的风险，必须由部署方式承担。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">16.3</span>机制：五个控制面各接住了什么</h2>
+
+      <h3>证据面：假完成与测试弱化</h3>
+
+      <p>假完成之所以被压缩，不是因为 Agent 被要求诚实，而是因为“完成”不再由 executor 的叙述定义。G0 由 harness 采集证据：AC 的退出码、输出哈希、diff 哈希、测试报告与覆盖率；G3 由 fresh verifier 只读 evidence、AC 与 diff，不读 executor 的报告。executor 写“已完成”不会改变 gate 的结果。</p>
+
+      <p>但这条链的残余缺口同样明确。verdict 里的 <code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code>、<code>saw_executor_reasoning</code> 都由调用者提供，gate 只做一致性检查，没有进程级身份；<code>sancai_verdict.py prepare</code> 会把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout，PostToolUse 又把整条命令写进 <code>events.jsonl</code>，同用户进程可读。因此“证据由 harness 采集”降低的是叙述污染，不是证据伪造。</p>
+
+      <p>测试弱化在 <a href="09-test-governance.html">第 9 章</a>有完整协议：EC 必须在跑测试前冻结，G3 比对 live draft 与 frozen manifest。它同样有一个已知缺口：<code>sancai_change.changed_files</code> 只取 <code>git diff HEAD --name-status</code> 与未跟踪文件；如果 executor 在 G0 之前 commit 了 <code>owned_files</code> 内的受保护文件，这次改动就不会进入 <code>changed_files</code>，protected-change 与 EC 检查看不到它。capability 允许在 claim 且 staged 文件属于 <code>owned_files</code> 时 commit，所以这个缺口在当前实现里是可达的。</p>
+
+      <p>科学审计是残余风险矩阵里的一行：<code>science.required</code> 为真时 G3 要求该 WO 已有 <code>pass</code> 的 science audit，但 <code>sancai_science.py record-audit</code> 只校验 verdict 值，不要求 token、claim、身份或 transcript，PM 或 verifier 可以直接代写一个 <code>pass</code>。协议细节与当前张力见 <a href="13-roles.html">第 13 章</a>，本章不重复展开。</p>
+
+      <h3>写域面：越界写与范围蔓延</h3>
+
+      <p>越界写由三层共同约束：<code>owned_files</code> 定义可写集合，capability 表把表外工具默认拒绝，hook 在每次工具调用前检查。没有 claim 时，<code>Write</code>/<code>Edit</code> 直接拒绝；<code>Bash</code> 走 argv 级策略，含 shell 元字符的命令直接拒绝。这些是<strong>阻止</strong>，不是事后告警。</p>
+
+      <p>阻止的边界在于“被工具包装的行为”。插件不是沙箱：构建与测试命令本身会执行仓库代码，恶意脚本可以越过工具层；同一用户下的其他进程也不经过 hook。范围蔓延则更微妙：<code>add-wo</code> 会拒绝越界路径与重叠写域，但一个合法 <code>owned_files</code> 内的 WO 仍可以不断堆叠改动；<code>change_policy.max_changed_files</code> 能给出上限，却不能判断这些改动是否仍然服务于原目标。这属于“检测得到规模，检测不到意图”。</p>
+
+      <p>第 1 章列出的“不可逆泄漏”严格说不在写域内：部署、强推、删除远端资源、调用外部 API，副作用已经离开仓库，无法用一次 <code>git revert</code> 撤销。当前实现把它放在能力表与 token 层：不可逆工具即使被表允许，仍需一次性 capability token，绑定 action、<code>git diff HEAD --binary</code> 的 sha、nonce 与 TTL；diff 变化、过期、重放都会失败。残余风险也要写清：token 的 secret 会出现在 <code>prepare</code> 的 stdout 与 <code>events.jsonl</code>，同用户可读；它证明的是“这次动作被批准过”，不是“批准者一定是人”。</p>
+
+      <h3>时间面：无限循环与无进展</h3>
+
+      <p>三个预算覆盖全部自动循环：<code>max_attempts</code> 限制整个 Run 的 claim→G3 次数，<code>max_human_rounds</code> 限制需要人拍板的轮次，<code>deadline_seconds</code> 给墙钟上限。无进展检测用状态指纹，而不是重复次数；相同指纹累积到阈值就进入 <span class="pill info">paused</span>。这是当前实现里覆盖较完整的模式：循环会停，而不是靠“再试一次”祈祷。</p>
+
+      <p>但“停”不等于“解决”。暂停后写操作被拒绝；<code>budget-grant</code>、<code>abandon</code>、<code>accept</code> 仍可调用，只读的 <code>status</code>/<code>card</code>/<code>timeline</code> 也仍可用，Stop hook 不会阻止会话结束。恢复需要人类执行 <code>budget-grant</code>，只追加 grant，不改已签 intent。如果让被约束的 Agent 自己发起 grant，刹车就交给了被约束者。另一个边界是 <code>accept</code> 直接执行 <code>human_rounds += 1</code>，没有先走上限检查；它可能超过 <code>max_human_rounds</code> 才暂停。</p>
+
+      <h3>状态与账本面：陈旧证据与账本漂移</h3>
+
+      <p>“陈旧工作树”需要先纠正一个常见误解：插件本身不使用 worktree，它在当前工作树运行；<code>git worktree</code> 只被独立的 <code>evals/</code> harness 用于隔离评测。因此这里要防的不是“分支过期”，而是证据与当前代码不一致。G0-R 的 freshness 是内容绑定：进入 <code>reviewing</code> 时检查 policy 哈希、intent revision、WO 状态哈希、HEAD、worktree 内容、evidence 哈希与 report 哈希；集成命令如果改写工作树，<code>pre_worktree_sha != post_worktree_sha</code>，门禁失败。</p>
+
+      <p>账本漂移由冻结与事务处理。<code>executing</code>、<code>integrating</code>、<code>reviewing</code> 三个状态下项目账本只读，发现写入 run-local 的 staging；H3 是唯一发布点，closeout 用 journal 五阶段与 <code>O_EXCL</code> 锁保证幂等。残余风险是同一个信任边界内的直接修改：手改 <code>.sancai</code> 或 <code>project/</code> 下的 JSON 不在工具层的保护范围内，只能靠 <code>project-baseline.json</code> 的哈希比对与流程约束发现。</p>
+
+      <h3>信任面：过度信任</h3>
+
+      <p>最后一类失败没有对应机制，只有声明。H1/H3 是 contract gate，不是“证明是人点的”；卡片由 Agent 渲染，被攻陷的 Agent 可以显示假文本，id/code 绑定只能防止批准另一张卡。dwell tier 只把首次批准延迟 3/10/60 秒，不增加第二个审批人。README 自己把“批准疲劳与橡皮图章”列为未解决问题。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“有门禁”不等于“有独立判断”。如果 verifier 复用了 executor 的会话，或读了 executor 的总结再写 verdict，它看到的是被解释过的事实，独立性为零。代码只检查 <code>context_id</code> 不等于 executor/claim 的 context，并要求 <code>SubagentStop</code> 的 transcript 才写 attestation；它没有强制“同一个 verifier 会话不得复用”。</p>
+      </div>
+
+      <h2><span class="h2-num">16.4</span>什么时候不该用 Sancai</h2>
+
+      <p>这套流程的成本是真实的：写 intent、拆 WO、冻结 EC、独立验证、收口事务，都需要时间与人的判断。以下任务不该用它，或者只该用它的只读部分：</p>
+
+      <table>
+        <caption>表 16.1 · 不适用场景与替代做法</caption>
+        <thead>
+          <tr><th>场景</th><th>为什么不适合</th><th>更合适的做法</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>探索性研究、技术选型</td><td>没有可执行的 AC，G0 无法判定；强行写 AC 会把探索变成表演</td><td>用 explorer / researcher 产出带来源的笔记，不进入 Run</td></tr>
+          <tr><td>一次性脚本、临时数据清洗</td><td>收口与账本的成本高于交付本身</td><td>直接执行，保留 diff；需要时再补测试</td></tr>
+          <tr><td>需要毫秒级反馈的交互任务</td><td>claim、G0、G3 的串行开销远大于任务本身</td><td>普通 HITL 或直接操作</td></tr>
+          <tr><td>没有可执行验收条件的任务</td><td>“系统稳定运行”无法映射到 G0 检查，整条证据链从第一行就断了</td><td>先把它拆成可执行 AC，或明确接受人工验收</td></tr>
+          <tr><td>执行敌对代码</td><td>插件不是沙箱；构建/测试会执行仓库代码</td><td>OS 级隔离、容器或专用沙箱，再考虑是否接入</td></tr>
+        </tbody>
+      </table>
+
+      <p>还要区分两类“不完美”。<strong>MVP 限制</strong>是当前实现有意没做的部分：单仓库、单写者、串行、不用 worktree、没有 trust ledger 与并行调度。它们不是设计缺陷，删除它们是为了先把控制面跑通。<strong>设计缺陷</strong>是机制承诺了但没接住的部分，例如受保护改动在 G0 前被 commit 的缺口、science audit 缺少独立性强制、<code>accept</code> 绕过 human-round 上限。前者可以通过后续版本补，后者需要先修契约，再谈扩展。</p>
+
+      <p>对不适用场景，也不必二选一。可以只用它的只读部分：让 explorer 产出带来源的仓库地图，让 researcher 整理外部证据，但不进入 Run、不签 intent、不产生证据链。这样既保留了“文件胜于上下文”的纪律，又不会为一次探索付出收口成本。</p>
+
+      <h2><span class="h2-num">16.5</span>反例：宣称“Sancai 能防止 Agent 越权”</h2>
+
+      <p>这句话在演示里很容易成立：Agent 试图写一个不在 <code>owned_files</code> 里的文件，hook 返回 deny，观众看到“被拦住了”。但它把三种不同的东西混成了一句承诺。</p>
+
+      <p>第一，它只约束被工具包装的行为。Agent 通过 <code>Bash</code> 运行一个仓库里的脚本，脚本可以写任何进程有权限写的位置；构建与测试命令本身就会执行仓库代码。第二，它默认同一用户的信任边界。<code>SANCAI_SECRET</code> 在环境变量里，同用户进程可读；能读 secret 的进程可以伪造 token，或直接改 <code>.sancai</code> 下的文件。第三，它把“阻止”与“检测”混为一谈：受保护文件在 G0 前被 commit 时，后续检查看不到这次改动，这不是阻止失败，而是检测范围没有覆盖。</p>
+
+      <p>准确的写法是：Sancai 对<strong>经过 hook 与 capability 的工具调用</strong>执行 fail-closed 的写域约束；对<strong>证据链覆盖范围内</strong>的改动提供独立判定；它不提供进程隔离，也不证明人类身份。越权风险被降低，但没有被消除。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 16.2 · 插件能约束的范围</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 16.2 · 插件能约束的范围，窄屏可横向滑动">
+<svg viewBox="0 0 920 400" role="img" aria-labelledby="fig16-2-title fig16-2-desc">
+          <title id="fig16-2-title">插件只覆盖被工具包装的动作，同用户进程与操作系统层在边界之外</title>
+          <desc id="fig16-2-desc">三个同心区域：最内层是经过 hook 与 capability 的工具调用，插件可以阻止；中间层是同一用户下的其他进程与构建脚本，插件只能部分检测；最外层是操作系统、网络与其他用户，插件不覆盖。虚线是插件边界，不是沙箱边界。</desc>
+
+          <rect x="40" y="40" width="840" height="310" rx="18" class="svg-box"/>
+          <text x="60" y="68" class="svg-label">操作系统 / 网络 / 其他用户 · 插件不覆盖</text>
+
+          <rect x="140" y="92" width="640" height="230" rx="16" class="svg-box-danger"/>
+          <text x="160" y="120" class="svg-label">同一用户的其他进程与构建脚本</text>
+          <text x="160" y="139" class="svg-small">插件只能部分检测；构建/测试会执行仓库代码</text>
+
+          <rect x="236" y="142" width="448" height="168" rx="18" class="svg-line svg-dash" stroke-width="1.5"/>
+          <text x="252" y="162" class="svg-small">插件边界（虚线）：不是沙箱边界</text>
+
+          <rect x="250" y="170" width="420" height="126" rx="14" class="svg-box-teal"/>
+          <text x="270" y="196" class="svg-label">经过 hook 与 capability 的工具调用</text>
+          <text x="270" y="215" class="svg-small">Write / Edit / Bash / MCP：可阻止</text>
+          <text x="270" y="234" class="svg-small">表外工具默认拒绝；无 claim 不可写</text>
+
+          <rect x="300" y="250" width="320" height="38" rx="10" class="svg-box-blue"/>
+          <text x="460" y="274" text-anchor="middle" class="svg-ink" font-size="12.5">G0 / G3 / G0-R 的证据判定</text>
+
+
+          <text x="40" y="382" class="svg-soft" font-size="10.5">越权风险在最内层被降低，在中间层只能被部分发现，在外层必须由 OS 隔离承担。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>从内到外，控制力递减。插件边界画在最内两层之间，说明“被 deny”只覆盖它看见的工具调用；中间层的脚本与外层进程不在这条边界内。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">16.6</span>代码坐标</h2>
+
+      <table>
+        <caption>表 16.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>MVP 范围与残余信任边界</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>“Residual trust boundaries”“MVP scope”“What is not solved”</td></tr>
+          <tr><td>能力表与 fail-closed</td><td><code>plugins/sancai-loop-plugin/references/capability-table.md</code></td><td>允许谓词、不可逆动作、已知绕过</td></tr>
+          <tr><td>对抗场景</td><td><code>plugins/sancai-loop-plugin/tests/pokayoke_audit.py</code></td><td>13 个场景：元字符绕过、token 重用、verifier 同上下文、accept 带 blocker 等</td></tr>
+          <tr><td>控制面设计</td><td><code>docs/sancai/design/first-principles-design.md</code></td><td>原则与不变量；失败如何映射到机制</td></tr>
+          <tr><td>观察层边界</td><td><code>docs/sancai/design/observability-design.md</code></td><td><code>allowed/forbidden</code> 是提示，不是授权</td></tr>
+          <tr><td>行为级用例</td><td><code>plugins/sancai-loop-plugin/evals/</code></td><td>失败如何被固化成 behavior eval（第 18 章展开）</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">16.7</span>本章边界</h2>
+
+      <p>本章不解释如何新增 policy、role 或 gate；那是 <a href="17-evolution.html">第 17 章</a>的主题。它也不设计 eval 的用例结构与指标；那是 <a href="18-evaluation.html">第 18 章</a>的主题。本章只做一件事：把“这套系统会不会失效”拆成可检查的控制面问题，并诚实标出每个机制接住了什么、没接住什么。</p>
+
+      <p>读到这里，读者应该能对任何一条“它能防止 X”的说法追问三件事：X 是经过工具包装的动作吗？证据链在采集时看得见 X 吗？如果两者都不成立，系统是在阻止、检测，还是只能声明？这三个问题没有肯定答案时，剩下的就是部署约束与人的复核。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>机制降低的是失败的概率，不是失败的存在。一个可信的控制面，必须同时给出它接住的范围和它接不住的范围；只给前者，就是在制造过度信任。</p>
+      </div>
+
+      <!-- [需资料编辑确认] 图 16.1 的覆盖档是作者按机制能力做的分类，不是代码常量；若资料编辑要改为表格或调整档位，以 README/§6.7 残余风险清单为准。 -->
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 16 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

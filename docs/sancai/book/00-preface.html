@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>序 · 为什么写这本书 · Sancai Loop 设计之书</title>
+<meta name="description" content="从让 Agent 多干活到让委托可验证：本书的问题、样本、边界与阅读路径。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="00" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">序 · 为什么写这本书 · 00</p>
+      <h1><span class="chapter-number">00</span>为什么写这本书</h1>
+      <p class="lead">从让 Agent 多干活，到让委托可验证。本书关心的不是 Agent 能做什么，而是做完之后，凭什么算数。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">0.1</span>本章问题</h2>
+
+      <p>周五下午的发布评审，屏幕上通常只有三样东西：一个绿色的勾、一段“已完成”的总结、一份被整理过的 diff。有人问：这个改动覆盖了哪些入口？验收条件真的跑过吗？如果三天后出问题，谁能还原当时的判断？会议室安静几秒，然后有人说“先上吧，有问题再回滚”。</p>
+
+      <p>这里没有人撒谎。测试可能真的跑过，diff 也真的看过，总结也确实是模型认为的完成。问题在于，这三样东西没有把“完成”绑定到可检查的事实上：没有退出码、没有输出哈希、没有验收条件与 diff 的对应关系，也没有一个独立的人或程序对这些关系做过判断。团队能交付，却不能说明交付凭什么成立。</p>
+
+      <p>这不是某个团队的疏忽，而是人在环中（HITL）在速度差下的结构性结果。本书从这个尴尬处开始：<strong>为什么 Agent 越自主，评审反而越容易失效？</strong></p>
+
+      <div class="callout note">
+        <p class="callout-title">阅读约定</p>
+        <p>本书对应 <code>feat/sancai-loop</code> 分支上的 <code>0.12.0-rc.1</code>。Sancai 仍是 MVP：单仓库、单写者、串行执行、当前 worktree，明确不是沙箱。书里会严格区分<strong>当前实现</strong>、<strong>设计意图</strong>与<strong>未来演进</strong>；读到与代码不一致的地方，以当前代码与 <code>references/</code> 为准。</p>
+      </div>
+
+      <h2><span class="h2-num">0.2</span>设计推导：稀缺资源从生成转向验证</h2>
+
+      <p>Agent 降低的是生成成本。代码、测试、文档、迁移脚本，都可以在几分钟内出现；但验证成本没有同步下降。人仍然要读、要判断、要承担后果。当动作数量按机器速度增长、审查带宽按人的速度增长，逐审批必然退化为抽样；抽样如果缺少证据，就只剩下叙述。</p>
+
+      <p>所以真正的瓶颈不是“Agent 能不能做”，而是“做完凭什么算数”。本书把这个追问拆成五件事：</p>
+
+      <ol>
+        <li><strong>可授权</strong>：谁在什么范围内可以做什么，授权何时失效；</li>
+        <li><strong>可执行</strong>：在边界内迭代，而不是无限扩散；</li>
+        <li><strong>可验证</strong>：证据由被委托方之外的角色收集和判断；</li>
+        <li><strong>可回滚</strong>：失败有暂停、重试、放弃与恢复路径；</li>
+        <li><strong>可记账</strong>：运行结束后只在一个提交点更新项目账本。</li>
+      </ol>
+
+      <p>这五件事不是五个功能，而是五个必须被机制接住的失败点。后面的每一章都会指出：其中一个失败点由哪个状态、哪条证据、哪个门禁接住；如果接不住，也会说明残余风险在哪里。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本书的中心命题</p>
+        <p>Agent 的能力越强，瓶颈越不在“能不能做”，而在“做完凭什么算数”。Sancai 的设计不是给 Agent 加更多提示词，而是把一次委托拆成可授权、可执行、可验证、可回滚、可记账的五件事。</p>
+      </div>
+
+      <p>把人在环中（HITL）与 Agent-in-the-Loop（AITL）放在一起看，差别不是人出现了几次，而是控制被放在哪里。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 0.1 · 控制面迁移</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 0.1 · 控制面迁移，窄屏可横向滑动">
+          <svg viewBox="0 0 920 470" style="min-width:680px" role="img" aria-labelledby="fig0-1-title fig0-1-desc">
+            <title id="fig0-1-title">从人盯每一步，到人只出现在三个边界</title>
+            <desc id="fig0-1-desc">左图是 HITL：人在计划、修改、测试、汇报四步旁逐一出现。右图是 AITL：人只在签意图、处理升级、做验收三个边界出现；授权、证据、判定、记账由控制面承接，执行者在写域内工作。人的出现次数减少，但每次判断的信息量增加。</desc>
+            <defs>
+              <marker id="fig0-1-arrow-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)"/>
+              </marker>
+              <marker id="fig0-1-arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--teal)"/>
+              </marker>
+            </defs>
+
+            <rect x="30" y="36" width="400" height="398" rx="18" class="svg-box-accent"/>
+            <text x="52" y="68" class="svg-label" font-size="15">HITL · 人嵌在每一步</text>
+            <text x="52" y="90" class="svg-small">每个动作旁都有一个审查者</text>
+
+            <rect x="105" y="110" width="250" height="38" rx="9" class="svg-box"/>
+            <text x="230" y="134" text-anchor="middle" class="svg-ink" font-size="13">计划</text>
+            <rect x="105" y="164" width="250" height="38" rx="9" class="svg-box"/>
+            <text x="230" y="188" text-anchor="middle" class="svg-ink" font-size="13">修改</text>
+            <rect x="105" y="218" width="250" height="38" rx="9" class="svg-box"/>
+            <text x="230" y="242" text-anchor="middle" class="svg-ink" font-size="13">测试</text>
+            <rect x="105" y="272" width="250" height="38" rx="9" class="svg-box"/>
+            <text x="230" y="296" text-anchor="middle" class="svg-ink" font-size="13">汇报</text>
+
+            <circle cx="72" cy="129" r="15" class="svg-box-accent"/>
+            <text x="72" y="134" text-anchor="middle" class="svg-ink" font-size="11">人</text>
+            <circle cx="72" cy="183" r="15" class="svg-box-accent"/>
+            <text x="72" y="188" text-anchor="middle" class="svg-ink" font-size="11">人</text>
+            <circle cx="72" cy="237" r="15" class="svg-box-accent"/>
+            <text x="72" y="242" text-anchor="middle" class="svg-ink" font-size="11">人</text>
+            <circle cx="72" cy="291" r="15" class="svg-box-accent"/>
+            <text x="72" y="296" text-anchor="middle" class="svg-ink" font-size="11">人</text>
+
+            <line x1="230" y1="148" x2="230" y2="164" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+            <line x1="230" y1="202" x2="230" y2="218" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+            <line x1="230" y1="256" x2="230" y2="272" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+
+            <text x="52" y="370" class="svg-ink" font-size="12">人的出现：4 次</text>
+            <text x="52" y="392" class="svg-small">每次只看局部；信息由被审查者组织</text>
+
+            <line x1="460" y1="60" x2="460" y2="410" class="svg-line svg-dash"/>
+            <text x="470" y="240" text-anchor="middle" transform="rotate(-90 470 240)" class="svg-small">次数 ↓ · 信息量 ↑</text>
+
+            <rect x="490" y="36" width="400" height="398" rx="18" class="svg-box-teal"/>
+            <text x="512" y="68" class="svg-label" font-size="15">AITL · 人只在三个边界</text>
+            <text x="512" y="90" class="svg-small">其余时间由控制面维持秩序</text>
+
+            <rect x="510" y="110" width="110" height="46" rx="9" class="svg-box-accent"/>
+            <text x="565" y="138" text-anchor="middle" class="svg-ink" font-size="12">签意图</text>
+            <rect x="635" y="110" width="110" height="46" rx="9" class="svg-box-accent"/>
+            <text x="690" y="138" text-anchor="middle" class="svg-ink" font-size="12">处理升级</text>
+            <rect x="760" y="110" width="110" height="46" rx="9" class="svg-box-accent"/>
+            <text x="815" y="138" text-anchor="middle" class="svg-ink" font-size="12">做验收</text>
+
+            <rect x="510" y="190" width="360" height="120" rx="12" class="svg-box-teal"/>
+            <text x="530" y="216" class="svg-ink" font-size="14" font-weight="650">控制面 · 承接被移走的控制</text>
+
+            <rect x="525" y="232" width="78" height="34" rx="8" class="svg-box"/>
+            <text x="564" y="254" text-anchor="middle" class="svg-ink" font-size="11">授权</text>
+            <rect x="615" y="232" width="78" height="34" rx="8" class="svg-box"/>
+            <text x="654" y="254" text-anchor="middle" class="svg-ink" font-size="11">收集</text>
+            <rect x="705" y="232" width="78" height="34" rx="8" class="svg-box"/>
+            <text x="744" y="254" text-anchor="middle" class="svg-ink" font-size="11">判定</text>
+            <rect x="795" y="232" width="60" height="34" rx="8" class="svg-box"/>
+            <text x="825" y="254" text-anchor="middle" class="svg-ink" font-size="11">记账</text>
+            <text x="530" y="292" class="svg-small">Work Order · 证据 · 门禁 · 账本</text>
+
+            <rect x="560" y="345" width="260" height="46" rx="9" class="svg-box-blue"/>
+            <text x="690" y="373" text-anchor="middle" class="svg-ink" font-size="12">Executor · 在写域内执行</text>
+
+            <line x1="565" y1="156" x2="565" y2="190" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+            <line x1="690" y1="156" x2="690" y2="190" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+            <line x1="815" y1="156" x2="815" y2="190" class="svg-accent" stroke-width="2" marker-end="url(#fig0-1-arrow-accent)"/>
+            <text x="700" y="180" text-anchor="middle" class="svg-small">三个边界</text>
+
+            <line x1="720" y1="310" x2="720" y2="345" class="svg-teal" stroke-width="2" marker-end="url(#fig0-1-arrow-teal)"/>
+            <text x="732" y="332" class="svg-small">派发 WO</text>
+            <line x1="620" y1="345" x2="620" y2="310" class="svg-teal" stroke-width="2" marker-end="url(#fig0-1-arrow-teal)"/>
+            <text x="632" y="332" class="svg-small">证据回流</text>
+
+            <text x="512" y="410" class="svg-ink" font-size="12">人的出现：3 次；每次判断一个边界</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>左图的人出现在每个动作旁，但每次只看到局部；右图的人只出现三次，却分别决定目标、例外与验收。被移走的授权、证据、判定、记账由中间的控制面承接，而不是消失；执行者仍在写域内工作。图要说明的是控制的位置变了，不是控制变少了。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">0.3</span>本书的样本与边界</h2>
+
+      <p>本书用一个具体实现作为样本：Sancai Loop，一个面向 Claude Code 的 Agent-in-the-Loop 控制面。它不是本书的主角，只是一个可检查的样本：它有真实的文件、状态、门禁和失败分支，读者可以从书跳到仓库，验证每一句话。</p>
+
+      <p>结论面向任何 AITL 设计。你可以不采用这个插件，但仍然要回答同样的问题：谁授权？证据由谁采集？判定由谁做？失败在哪里停？账本在哪里提交？</p>
+
+      <p>书里会严格区分三类陈述。<strong>当前实现</strong>是本分支代码与 <code>references/</code> 中可验证的行为，通常给出路径；<strong>设计意图</strong>是设计文档中的目标与取舍，可能尚未完全落地；<strong>未来演进</strong>是尚未实现的方向，不构成路线图承诺。三者混写，视为事实错误。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">边界声明</p>
+        <p>Sancai 约束的是被工具包装的行为，不约束同一用户下的任意进程。它不能替代操作系统沙箱、容器或最小权限账号；构建与测试命令本身会执行仓库代码。书里不会把它写成生产级多租户平台，也不会使用“防止一切越权”这类无法验证的承诺。</p>
+      </div>
+
+      <h2><span class="h2-num">0.4</span>反例：把“已完成”当验收</h2>
+
+      <p>一个常见做法，是把 Agent 的自述完成加上人扫一眼 diff，当作验收。它看起来合理：总结有了，diff 也看了，人确实“在环里”。</p>
+
+      <p>失败发生在第一步：自述不是证据，diff 只显示改了什么，不显示没跑的命令、没写的测试、没覆盖的入口和仓库外的副作用。人扫一眼，看到的是一份被整理过的结果，而不是产生结果的过程。只要“完成”的声明被接受时没有采集者，后面的每一步都只是在这个缺口上叠加解释。</p>
+
+      <h2><span class="h2-num">0.5</span>怎么读这本书</h2>
+
+      <p>全书分四部分。第一部分（第 1–3 章）命名问题、推出第一性原理、建立信任模型；第二部分（第 4–10 章）把契约落到一次 Run 的状态、Intent、Work Order、执行、验证、测试治理与收口；第三部分（第 11–14 章）讲控制与观察：预算、状态、角色、安全边界；第四部分（第 15–18 章）回到运营、失败、演进与评估。附录 A–E 是 schema、状态机、命令、术语与设计文档考古。</p>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="card-kicker">路径 A · 第一次接触</span>
+          <h3>约 90 分钟</h3>
+          <p><a href="01-control-crisis.html">第 1 章</a> → <a href="04-architecture.html">第 4 章</a> → <a href="05-intent.html">第 5 章</a> → <a href="08-verification.html">第 8 章</a> → <a href="11-loop-control.html">第 11 章</a>。先建立骨架：问题、状态机、意图、证据、预算。</p>
+        </div>
+        <div class="card">
+          <span class="card-kicker">路径 B · 设计与实现</span>
+          <h3>约 4 小时</h3>
+          <p>第 2–3 章 → 第 6–7 章 → 第 9–10 章 → 第 12–14 章。适合要自己实现或评审一套 AITL 的读者。</p>
+        </div>
+        <div class="card">
+          <span class="card-kicker">路径 C · 运维与扩展</span>
+          <h3>约 2 小时</h3>
+          <p><a href="15-operations.html">第 15 章</a> → 第 16–18 章 → 附录 A–C。适合要跑起来、排故障、加 policy 的读者。</p>
+        </div>
+      </div>
+
+      <p>每一章都可以独立阅读；第一次读，建议按 1 → 4 → 5 → 8 → 10 → 11 建立骨架，再回到自己关心的部分。</p>
+
+      <h2><span class="h2-num">0.6</span>代码坐标</h2>
+
+      <p>序章不要求读者读脚本。下面四个坐标用于把“这本书在说什么”与仓库里的真实文件对上。</p>
+
+      <table>
+        <caption>表 0.1 · 本书的四个锚点</caption>
+        <thead>
+          <tr><th>锚点</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>当前实现与边界</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>五个命令、状态机、门禁、残余风险</td></tr>
+          <tr><td>编辑与写作约定</td><td><code>docs/sancai/book/EDITORIAL-TEAM.md</code></td><td>角色、门禁、章节契约</td></tr>
+          <tr><td>全书地图</td><td><code>docs/sancai/book/index.html</code></td><td>章节列表与三条阅读路径</td></tr>
+          <tr><td>第一性原理</td><td><code>docs/sancai/design/first-principles-design.md</code></td><td>九原则、六契约、三平面</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">0.7</span>本章边界</h2>
+
+      <p>序章只做三件事：说明为什么写、用什么样本、怎么读。它不解释任何门禁字段、状态机或脚本；这些从第 4 章开始。它也不重复第 1 章的失败案例细节：第 1 章会把“控制危机”拆成可命名的缺口，第 2 章再从缺口推出最小内核，第 3 章定义什么样的证据才算证据。</p>
+
+      <p>如果你只读一章，读第 1 章；如果你想看机制，从第 4 章开始；如果你要运行一个 Run，直接去第 15 章，再回查附录 C。下一章从 <a href="01-control-crisis.html">Agent 工程的控制危机</a> 开始。</p>
+
+      
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 序章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

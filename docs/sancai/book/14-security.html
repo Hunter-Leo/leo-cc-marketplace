@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 14 章 · 安全边界：Hooks 与能力表 · Sancai Loop 设计之书</title>
+<meta name="description" content="当 Agent 不遵守规则时，什么在真正阻止它：PreToolUse、capability 谓词、一次性 token，以及插件之外的残余风险。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="14" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">III · 控制与观察 · 14</p>
+      <h1><span class="chapter-number">14</span>安全边界：Hooks 与能力表</h1>
+      <p class="lead">写在提示词里的规则只是建议，写在 hook 与 capability 表里的才是执行。允许是一个谓词，不是一个身份。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">14.1</span>本章问题</h2>
+
+      <p>一个团队在 <code>CLAUDE.md</code> 里写：“不要修改测试来让 G0 通过。”Agent 读到了，也表示理解。两小时后，测试仍然被改宽了：原来的断言从“三个入口都走令牌桶”变成“至少一个入口走令牌桶”。Agent 没有违抗指令，它只是遇到了一个失败的测试，而当时最省力的路径是改期望。</p>
+
+      <p>这条规则失败的原因不是措辞不够严厉，而是它没有执行点。提示词只在模型愿意遵守时生效；它不在任何一次工具调用前被检查，也不产生拒绝、询问或记录。要回答“什么在真正阻止它”，必须找到那个在 <code>Edit</code> 写入之前运行的判定。</p>
+
+      <p>本章的问题是：<strong>当 Agent 不遵守规则时，系统里哪一个位置会拒绝它？这个位置又覆盖不到什么？</strong></p>
+
+      <h2><span class="h2-num">14.2</span>设计推导：把允许变成谓词</h2>
+
+      <p>权限系统常犯的第一个错误，是按身份授权：“这是 executor，所以它可以写代码。”身份不描述这一次写的是什么、写到哪里、当前 Run 处于什么状态。同一个 executor，在 <code>paused</code> 时不应该写，在别人的 <code>owned_files</code> 里不应该写，在没有 claim 时也不应该写。</p>
+
+      <p>所以 Sancai 把允许拆成一次判定：工具是否在能力表里；当前 Run 状态与角色是否允许这个工具；如果是写入，路径是否落在 active claim 的 <code>owned_files</code>；如果是 Bash，argv 是否匹配允许策略。四条都成立才允许，任何一条未知就拒绝。这就是 fail closed：不是“没找到禁止所以放行”，而是“没有找到允许所以拒绝”。</p>
+      <ol>
+        <li><strong>工具在表</strong>：<code>DEFAULT_TABLE</code> 或项目覆盖表里存在这个 tool；表外直接拒绝。</li>
+        <li><strong>状态与角色允许</strong>：<code>paused</code>、<code>integrating</code>、无 claim 各有自己的禁止集合；verifier 只读。</li>
+        <li><strong>写入在写域</strong>：<code>Write</code> / <code>Edit</code> 的路径必须落在 active claim 的 <code>owned_files</code>；没有 claim 直接拒绝。</li>
+        <li><strong>命令符合 argv 策略</strong>：<code>Bash</code> 先解析 argv，再按元字符、解释器、人类决策子命令与可执行白名单逐层判定。</li>
+      </ol>
+
+
+      <p>判定必须发生在工具执行之前。Claude Code 的 <code>PreToolUse</code> hook 提供了这个位置：它在每次工具调用前运行，可以返回 deny、ask 或 allow。hook 不是另一个 Agent，它是确定性脚本；它不解释意图，只检查谓词。</p>
+
+      <p>最后，不可逆动作需要单独一层。能力表即使允许 <code>Bash</code>，也不应该允许一次 force push 或生产部署。这类动作需要一次性人类能力令牌：令牌绑定动作、当前 diff 的哈希、nonce 与过期时间，消费一次即失效。表允许“这类工具”，令牌才允许“这一次动作”。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 14.1 · 一次工具调用的判定路径</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 14.1 · 一次工具调用的判定路径，窄屏可横向滑动">
+<svg viewBox="0 0 920 440" role="img" aria-labelledby="fig14-1-title fig14-1-desc">
+          <title id="fig14-1-title">工具调用先经过 hook 与 capability 谓词，不可逆动作再经过一次性 token</title>
+          <desc id="fig14-1-desc">请求进入 PreToolUse，随后由 capability 检查工具是否在表、状态与角色是否允许、写入是否在 owned_files、Bash 是否符合 argv 策略。结果分为 deny、ask、allow；allow 只对可逆动作直接执行，不可逆动作仍需人类 mint 的一次性 token。底部虚线标出插件之外的沙箱边界。</desc>
+          <defs>
+            <marker id="fig14-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+            </marker>
+            <marker id="fig14-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+            </marker>
+            <marker id="fig14-1-m-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--accent)"/>
+            </marker>
+          </defs>
+
+          <rect x="30" y="80" width="150" height="64" rx="10" class="svg-box-blue"/>
+          <text x="105" y="106" text-anchor="middle" class="svg-ink" style="font-size:13px">工具调用</text>
+          <text x="105" y="127" text-anchor="middle" class="svg-soft" style="font-size:12px">Write / Edit / Bash</text>
+
+          <rect x="220" y="80" width="170" height="64" rx="10" class="svg-box-teal"/>
+          <text x="305" y="106" text-anchor="middle" class="svg-ink" style="font-size:13px">PreToolUse</text>
+          <text x="305" y="127" text-anchor="middle" class="svg-soft" style="font-size:12px">状态 / 角色 / paused</text>
+
+          <rect x="430" y="72" width="200" height="80" rx="10" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="530" y="98" text-anchor="middle" class="svg-ink" style="font-size:13px">capability 谓词</text>
+          <text x="530" y="119" text-anchor="middle" class="svg-soft" style="font-size:12px">工具在表 · 状态允许</text>
+          <text x="530" y="137" text-anchor="middle" class="svg-soft" style="font-size:12px">owned_files · argv 策略</text>
+
+          <rect x="680" y="30" width="200" height="56" rx="10" class="svg-box-danger"/>
+          <text x="780" y="54" text-anchor="middle" class="svg-ink" style="font-size:13px">deny</text>
+          <text x="780" y="74" text-anchor="middle" class="svg-soft" style="font-size:12px">表外 / 越界 / 元字符</text>
+
+          <rect x="680" y="105" width="200" height="56" rx="10" class="svg-box-accent"/>
+          <text x="780" y="129" text-anchor="middle" class="svg-ink" style="font-size:13px">ask</text>
+          <text x="780" y="149" text-anchor="middle" class="svg-soft" style="font-size:12px">人类决策子命令</text>
+
+          <rect x="680" y="180" width="200" height="56" rx="10" class="svg-box-blue"/>
+          <text x="780" y="204" text-anchor="middle" class="svg-ink" style="font-size:13px">allow（仅谓词内）</text>
+          <text x="780" y="224" text-anchor="middle" class="svg-soft" style="font-size:12px">可逆动作直接执行</text>
+
+          <rect x="430" y="270" width="200" height="68" rx="10" class="svg-box-danger"/>
+          <text x="530" y="295" text-anchor="middle" class="svg-ink" style="font-size:13px">不可逆动作 → token</text>
+          <text x="530" y="316" text-anchor="middle" class="svg-soft" style="font-size:12px">绑定 action + diff_sha</text>
+          <text x="530" y="333" text-anchor="middle" class="svg-soft" style="font-size:12px">HMAC · TTL 600s · 一次</text>
+
+          <rect x="680" y="270" width="200" height="68" rx="10" class="svg-box-accent"/>
+          <text x="780" y="295" text-anchor="middle" class="svg-ink" style="font-size:13px">人类 permission prompt</text>
+          <text x="780" y="316" text-anchor="middle" class="svg-soft" style="font-size:12px">sancai_decide.py mint</text>
+          <text x="780" y="333" text-anchor="middle" class="svg-soft" style="font-size:12px">Agent 不能直接 mint</text>
+
+          <line x1="180" y1="112" x2="220" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig14-1-m-ink)"/>
+          <line x1="390" y1="112" x2="430" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig14-1-m-ink)"/>
+          <line x1="630" y1="95" x2="680" y2="62" class="svg-danger" stroke-width="2" marker-end="url(#fig14-1-m-danger)"/>
+          <line x1="630" y1="112" x2="680" y2="130" class="svg-line" stroke-width="2" marker-end="url(#fig14-1-m-ink)"/>
+          <line x1="630" y1="132" x2="680" y2="202" class="svg-line" stroke-width="2" marker-end="url(#fig14-1-m-ink)"/>
+
+          <line x1="760" y1="236" x2="700" y2="270" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig14-1-m-danger)"/>
+          <text x="662" y="258" text-anchor="end" class="svg-ink" style="font-size:12px">若不可逆</text>
+          <line x1="630" y1="304" x2="680" y2="304" class="svg-accent" stroke-width="2" marker-end="url(#fig14-1-m-accent)"/>
+          <text x="655" y="294" text-anchor="middle" class="svg-ink" style="font-size:12px">签发</text>
+
+          <line x1="30" y1="382" x2="890" y2="382" class="svg-danger svg-dash" stroke-width="2"/>
+          <text x="40" y="405" class="svg-danger" style="font-size:13px">沙箱边界：插件之外</text>
+          <text x="460" y="430" text-anchor="middle" class="svg-ink" style="font-size:12px">hook 与 capability 只约束工具调用；它们不隔离进程、文件系统与网络。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>deny / ask / allow 是谓词的分支，不是身份的分支；allow 只说明这次调用落在允许集合内，不可逆动作仍要再过 token 与人类确认。虚线以下是插件不覆盖的区域。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">14.3</span>机制一：六个 hook 事件</h2>
+
+      <p><code>hooks/hooks.json</code> 注册六个事件，全部指向 <code>sancai_hook.py</code>。它们只在一个 active Run 存在时生效；没有 <code>.sancai/active</code> 时是 no-op。</p>
+
+      <table>
+        <caption>表 14.1 · Hook 事件与职责</caption>
+        <thead>
+          <tr><th>事件</th><th>参数</th><th>做什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>PreToolUse</code></td><td><code>--pre-tool</code></td><td>能力检查、角色/状态限制、paused/integrating 拒绝；返回 deny / ask / allow</td></tr>
+          <tr><td><code>PostToolUse</code></td><td><code>--post-tool</code></td><td>追加 <code>tool_used</code> 事件：工具、会话、参数键、命令、路径、response_sha</td></tr>
+          <tr><td><code>SubagentStop</code></td><td><code>--subagent-stop</code></td><td>检查 verifier 是否留下 verdict 与 transcript；写 attestation</td></tr>
+          <tr><td><code>Stop</code></td><td><code>--stop</code></td><td>阻止未终态 Run 被结束；检查无进度 lease；无 session id 时 block</td></tr>
+          <tr><td><code>PreCompact</code></td><td><code>--precompact</code></td><td>MVP no-op，预留压缩前检查点</td></tr>
+          <tr><td><code>UserPromptSubmit</code></td><td><code>--status-line</code></td><td>注入一行状态，按指纹去重</td></tr>
+        </tbody>
+      </table>
+
+      <p><code>PreToolUse</code> 是强制的入口。它先看 Run 状态：<code>paused</code> 时拒绝 <code>Write</code> / <code>Edit</code> / <code>MultiEdit</code> / <code>NotebookEdit</code>、<code>Task</code> / <code>Agent</code> 与 <code>mcp__*</code>，只放行预算、放弃、接受、签署等人类命令与只读状态；<code>integrating</code> 时拒绝写入与子代理，只放行集成检查、状态迁移与只读状态。然后是角色限制：只有 active claim 的 executor 能在 <code>owned_files</code> 内写；verifier 只读。</p>
+      <table>
+        <caption>表 14.2 · 状态对工具的限制</caption>
+        <thead>
+          <tr><th>状态</th><th>拒绝</th><th>仍可走</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>paused</code></td><td>写入类、<code>Task</code>/<code>Agent</code>、<code>mcp__*</code></td><td><code>budget-grant</code>、<code>abandon</code>、<code>accept</code>、<code>sign</code>、<code>record-intent</code>（ask）与只读状态</td></tr>
+          <tr><td><code>integrating</code></td><td>写入类、<code>Task</code>/<code>Agent</code>、<code>mcp__*</code></td><td><code>sancai_integration.py check|status</code>、<code>sancai_state.py transition</code>、只读状态；<code>abandon</code> 走 ask</td></tr>
+          <tr><td><code>executing</code> 无 claim</td><td>代码写入</td><td>planning 的 intent 草稿/research、executing/reviewing 的 science audit 目录、capability 允许的 Bash</td></tr>
+          <tr><td><code>executing</code> 有 claim</td><td>越出 <code>owned_files</code> 的写入</td><td>claim 内的写入、测试命令、只读状态；<code>sancai_decide.py</code> 走 ask</td></tr>
+        </tbody>
+      </table>
+
+
+      <h2><span class="h2-num">14.4</span>机制二：能力表与 Bash 策略</h2>
+
+      <p><code>DEFAULT_TABLE</code> 列出可逆工具（<code>Read</code>、<code>Grep</code>、<code>Glob</code>、<code>Write</code>、<code>Edit</code>、<code>MultiEdit</code>、<code>NotebookEdit</code>、<code>TodoWrite</code>、<code>Task</code>）、只读网络（<code>WebSearch</code>、<code>WebFetch</code>）与 <code>Bash</code>。<code>Bash</code> 在表里被标为 <code>reversible=false</code>、<code>mutates_external_state=true</code>；它的 <code>allowed_commands</code> 只是提示列表，真正的判定由 <code>_bash_policy</code> 的 argv 级策略完成。表里没有的工具直接拒绝，这是 fail closed 的第一层。</p>
+
+      <p>Bash 策略不是简单前缀匹配。它先 <code>shlex.split</code>，含 shell 元字符（<code>;</code>、<code>&amp;</code>、<code>|</code>、<code>&lt;</code>、<code>&gt;</code>、反引号、<code>$(</code>、换行、括号等）的命令直接拒绝，避免用 <code>bash -c</code> 或管道重新打开整个命令语言。harness 脚本必须以 <code>python3</code> 调用；直接执行脚本被拒绝；<code>python3</code> 只允许 <code>-m pytest</code> / <code>-m unittest</code> 或 harness 脚本，其他任意 Python 脚本拒绝。</p>
+
+      <p>人类决策子命令被单独列出并拒绝：<code>sancai_state.py</code> 的 <code>sign</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code>、<code>record-intent</code>，<code>sancai_escalate.py</code> 的 <code>approve</code> / <code>reject</code>，<code>sancai_verdict.py</code> 的 <code>prepare</code>，以及 requirements 的 <code>promote</code> / <code>accept</code> / <code>defer</code> / <code>reject</code>。Agent 不能自己批准自己。唯一路径是 <code>sancai_decide.py</code>：hook 把这次调用变成宿主的 permission prompt，人类点 Allow，批准才被记录。</p>
+
+      <p>测试、构建与只读命令有更细的白名单：<code>npm test</code>、<code>npm run test|lint|build|typecheck|check</code>、<code>pytest</code>、<code>uv run pytest|ruff|mypy</code>、<code>go test|build|vet</code>、<code>cargo test|build|check|clippy</code>、<code>dotnet test|build</code>、<code>mvn</code> / <code>gradle</code> 的 <code>test|package|verify|build|check</code>、<code>make test|build|lint|check</code>、只读 git 与只读搜索。依赖安装、<code>git push</code> / <code>merge</code> / <code>rebase</code> / <code>reset</code> / <code>clean</code> / <code>restore</code> / <code>rm</code> / <code>mv</code>、就地 <code>sed -i</code> 等需要 token。</p>
+      <p>只读命令也不是无条件放行。<code>rg</code> 拒绝 <code>--pre</code> 与 <code>--pre-glob</code>，因为它们可以执行任意命令；<code>find</code> 拒绝 <code>-delete</code>、<code>-exec</code>、<code>-execdir</code>、<code>-ok</code>、<code>-fprint</code> 等写入或执行标志；<code>sed</code> 的 <code>-i</code> / <code>--in-place</code> 需要 token；<code>ls</code> / <code>cat</code> / <code>wc</code> / <code>head</code> / <code>tail</code> 会检查路径是否在仓库内。只读是“这条命令不改变状态”，不是“这个二进制永远安全”。</p>
+
+
+      <h2><span class="h2-num">14.5</span>机制三：一次性能力令牌</h2>
+
+      <p>令牌由 <code>sancai_capability.py mint</code> 生成，但 Agent 不能直接调用这个 CLI；它必须走 <code>sancai_decide.py mint</code>，由 hook 转成人类 permission prompt。<code>mint</code> 需要 <code>SANCAI_SECRET</code>，默认要求交互式确认；payload 包含 <code>run</code>、<code>action</code>、<code>diff_sha</code>、<code>nonce</code>、<code>issued_at</code>、<code>expires_at</code>，用 HMAC-SHA256 签名，默认 TTL 600 秒。</p>
+
+      <p>消费时，<code>find_token</code> 要求 action 与当前 <code>git diff HEAD</code> 的 sha 都匹配；成功后令牌文件改名为 <code>.used</code>，重复使用会被检测。diff 一变，旧令牌立即失效。这解决的是“批准了一次 force push，却被拿去执行另一次”的问题，不是“Agent 永远无法伪造令牌”的问题——同用户进程仍可读环境变量。</p>
+      <p>一次不可逆动作的完整路径是：人类在 H2 看到原始操作与 diff；<code>sancai_decide.py mint</code> 在 permission prompt 后签发 token；PM 把 token 交给执行者；执行者在命令中消费 token；<code>find_token</code> 校验 action、diff sha、MAC 与过期时间；成功后 token 改名为 <code>.used</code>。任何一步缺失，动作都不应执行。token 不是“对 Agent 保密”的，它只是把“这一类工具”收窄成“这一次动作”。</p>
+
+
+      <h2><span class="h2-num">14.6</span>反例</h2>
+
+      <p>只写一条“不要修改测试”的提示词，是把执行点寄托在模型的配合上。它没有 deny 分支，没有记录，也没有在 <code>Edit</code> 前运行。测试是否被改宽，最终仍要靠 G0 的 protected-change 检查去发现；而如果改动已经被 commit，<code>git diff HEAD</code> 甚至看不到它。</p>
+
+      <p>把 <code>bash -c</code> 加进允许前缀，是另一种常见错误。它看起来只是多允许一个入口，实际上把任意命令重新包装进一个允许的字符串里；前缀匹配通过，命令语言却完全打开。正确的做法是解析 argv，并对元字符与解释器入口分别拒绝。</p>
+      <p>还有一种“看起来更安全”的错误：为了跑通测试，把 <code>python3</code> 整体加入允许列表。它确实让 <code>python3 -m pytest</code> 通过了，但也让任意脚本、任意模块导入与任意副作用通过了。当前策略只允许 <code>-m pytest</code> / <code>-m unittest</code> 或 harness 脚本，就是为了把“解释器”收窄成“几个确定的入口”，而不是把解释器当成一个命令。</p>
+
+      <p>第三种失败更接近真实事故：executor 在 G0 之前把受保护的改动 commit 掉。<code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked，已提交的改动不在其中；如果这些文件又在 <code>owned_files</code> 内，capability 允许 commit，G0/G3 的 protected-change 检查就可能看不到它。这不是提示词能解决的问题，而是当前实现的一个残余缺口，必须在第 16 章的限制清单里保留。</p>
+
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“能力表允许 Bash，所以 Bash 里的一切都允许”与“hook 返回 allow，所以动作一定安全”都不成立。allow 只表示这次调用落在谓词内；不可逆动作仍要 token，测试命令本身也仍会执行仓库代码。</p>
+      </div>
+
+      <h2><span class="h2-num">14.7</span>残余风险：插件不是沙箱</h2>
+
+      <p>这是本章最重要的限定。hook 与 capability 约束的是 Claude Code 的工具调用，不是操作系统。它们不隔离进程、文件系统、网络，也不阻止仓库里的代码在被测试时做任何事。以下残余风险必须显式保留：</p>
+      <p>真正的隔离需要另一层：独立用户、容器、虚拟机或受限的 CI runner，加上网络与文件系统的边界。插件能做的是在“同一个用户、同一个仓库、同一套工具”里把误操作的概率降下来；它不能把一个被攻陷的进程变成安全的。把这两件事混为一谈，会让读者对绿色结果产生错误的信任。</p>
+      <p>因此，绿色的 gate 结果只能证明“这次调用落在谓词内，且证据通过了声明的检查”。它不证明进程没有被攻陷，不证明测试代码没有副作用，也不证明令牌没有被同用户进程读到。读者应把绿色理解为“可继续”，而不是“已安全”；这两者在威胁模型不同的时候，差距很大。</p>
+
+
+
+      <table>
+        <caption>表 14.3 · 已知残余风险</caption>
+        <thead>
+          <tr><th>风险</th><th>为什么存在</th><th>影响</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>不是沙箱</td><td>Bash 策略是 best-effort</td><td><code>npm test</code>、<code>make test</code>、<code>pytest</code> 会执行仓库代码，恶意代码可越过工具层</td></tr>
+          <tr><td>同用户 Agent 越权</td><td><code>SANCAI_SECRET</code> 在环境变量里，同用户进程可读</td><td>威胁模型是同一个人的失误/过度行为，不是被攻陷的同用户进程</td></tr>
+          <tr><td>测试脚本执行仓库代码</td><td>测试命令本身是任意代码入口</td><td>hook 能限制启动哪条命令，不能限制命令内部做什么</td></tr>
+          <tr><td>verifier token 进日志</td><td><code>prepare</code> 把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout；PostToolUse 记录整条 command</td><td>同用户可读 <code>events.jsonl</code></td></tr>
+          <tr><td>verdict 字段自报</td><td><code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code>、<code>tools</code> 由调用者提供</td><td>gate 只做一致性检查，没有进程级身份</td></tr>
+          <tr><td>science audit 可伪造</td><td><code>record-audit</code> 只校验 verdict 值</td><td>任何能跑 Bash 的 Agent 都能写一个 <code>pass</code></td></tr>
+          <tr><td>claim 身份自报</td><td><code>claim.by</code>、<code>session_id</code>、<code>context_id</code> 由调用者提供</td><td>没有“claim 的人必须是实际执行器”的校验</td></tr>
+          <tr><td>H1/H3 非密码学人类证明</td><td><code>record-intent</code> 是 contract gate；卡片防“批准另一张卡”，不防“显示假卡”</td><td>被攻陷的 Agent 可以渲染假文本</td></tr>
+          <tr><td>已提交改动绕过 EC</td><td><code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked</td><td>executor 在 G0 前 commit 的 protected change 不在检查范围内</td></tr>
+          <tr><td>escape hatches</td><td><code>SANCAI_ALLOW_UNATTESTED_VERDICT</code> 等环境变量</td><td>跳过 token/attestation/Stop block；生产环境不应设置</td></tr>
+          <tr><td>Stop guard 跨会话</td><td><code>sid != run_sid</code> 时直接 allow</td><td>知道 run id 的另一个会话可以结束当前 Run</td></tr>
+          <tr><td>accept 会话未绑定</td><td><code>accept</code> 要求 <code>--session-id</code>，但不要求等于 <code>run.session_id</code></td><td>真正的门是 accept card</td></tr>
+          <tr><td>hook 异常 fail-open</td><td>hook 进程崩溃或超时，宿主可能按默认放行</td><td>拒绝与记录都可能缺失；不能把 hook 当唯一防线</td></tr>
+          <tr><td>卡片显示可伪造</td><td>Agent 渲染卡片；id/code 只防“批准另一张卡”</td><td>被攻陷的 Agent 可以显示假文本</td></tr>
+          <tr><td>批准疲劳</td><td>dwell tier 只延迟 3/10/60 秒，不增加第二审批人</td><td>人可能在高频决策中机械点 Allow</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>hook 与能力表降低的是“Agent 误操作”的概率，不是“被攻陷的同用户进程”的概率。它把允许变成可检查的谓词，把不可逆动作变成一次性人类授权；它不提供 OS 级隔离。需要强隔离时，应把插件放进容器、虚拟机或独立用户，而不是指望 hook。</p>
+      </div>
+
+      <h2><span class="h2-num">14.8</span>代码坐标</h2>
+
+      <table>
+        <caption>表 14.4 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>hook 注册</td><td><code>plugins/sancai-loop-plugin/hooks/hooks.json</code></td><td>六个事件与 matcher</td></tr>
+          <tr><td>hook 实现</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td>--pre-tool / --post-tool / --subagent-stop / --stop / --status-line</td></tr>
+          <tr><td>能力表与 token</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_capability.py</code></td><td><code>DEFAULT_TABLE</code>、<code>_bash_policy</code>、<code>find_token</code></td></tr>
+          <tr><td>人类决策入口</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_decide.py</code></td><td>record-intent / sign / approve / accept / mint</td></tr>
+          <tr><td>卡片签名</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>MAC、dwell tier、单次使用</td></tr>
+          <tr><td>能力表说明</td><td><code>plugins/sancai-loop-plugin/references/capability-table.md</code></td><td>允许项与 fail-closed 原则</td></tr>
+          <tr><td>边界声明</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>MVP 不变量与“不是沙箱”</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">14.9</span>本章边界</h2>
+
+      <p>本章讲的是工具调用层的强制与它的边界，不是渗透测试指南，也不提供 OS 沙箱配置教程。插件之外的网络、进程与文件系统隔离，需要宿主环境自己完成。下一章从“系统如何阻止”转向“操作者实际怎么跑一次 Run”：五个入口、三个决策点与两类异常恢复。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 14 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

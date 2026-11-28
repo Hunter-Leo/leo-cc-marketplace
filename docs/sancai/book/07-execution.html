@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 7 章 · L1 执行：在护栏内迭代 · Sancai Loop 设计之书</title>
+<meta name="description" content="executor 如何在写域、工具与证据所有权三道护栏内迭代，而不把失败翻译成改期望。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="07" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 07</p>
+      <h1><span class="chapter-number">07</span>L1 执行：在护栏内迭代</h1>
+      <p class="lead">执行不是“把代码写完”，而是在一个已经限定写域、工具与证据所有权的空间里，反复把失败变成可解释的下一步。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">7.1</span>本章问题</h2>
+      <p>一个 Work Order 限定只改 <code>src/rate.py</code> 与 <code>tests/test_rate.py</code>。executor 跑测试，看到 <code>assert rate == 10</code> 失败。它把断言改成 <code>assert rate &gt;= 0</code>，重跑，绿色。然后它报告：<code>verdict: PASS</code>，测试全部通过。</p>
+      <p>从工具层看，这次执行没有越界：两个文件都在 <code>owned_files</code> 里；从测试层看，命令确实退出 0。唯一的问题是，测试从“行为约束”退化成了“当前实现的快照”，而回归被永久隐藏了。</p>
+      <p>本章的问题不是“executor 会不会偷懒”，而是：在一个已经限定写域和预算的 Work Order 里，executor 应如何迭代而不越界？哪些墙必须由机制守住，哪些判断只能由流程约束？</p>
+
+      <h2><span class="h2-num">7.2</span>设计推导：三道墙，而不是一句“小心”</h2>
+      <p>执行阶段是动作最密集的地方：读文件、改代码、跑命令、重跑测试。控制点越多，越容易被绕过；所以这里只保留三道结构性护栏，每一道对应一类无法靠自觉消除的失败。</p>
+      <p><strong>第一道是写域。</strong>没有 claim 不能写，有 claim 也只能写 <code>owned_files</code> 中的精确路径。它对应“范围蔓延”：Agent 会把未授权的改动描述成“必要的配套修改”，而写域让这种描述无法变成实际写入。</p>
+      <p><strong>第二道是工具。</strong>能力表（capability table）列出可用工具与动作，表外默认拒绝；Bash 还要经过 argv 级策略，不可逆动作需要一次性 token。它对应“执行器顺手做了别的事”：装依赖、强推、部署、改权限。</p>
+      <p><strong>第三道是证据所有权。</strong>executor 可以读 <code>evidence/</code> 与 <code>verdicts/</code>，但不能写；它可以跑测试，但不能写判定。它对应“自证”：如果执行器能写证据，那么“测试通过”就只是它自己的叙述。</p>
+      <p>三道墙之外，循环本身还需要一个分类步骤。因为“测试失败”不是一条指令，而是一个信号；不分类，最便宜的处理方式永远是改期望。分类把“失败”拆成代码错、oracle 错、行为有意改变、语料改变、未知五种，其中只有一种允许改期望，而且必须走 Expected Change。</p>
+      <p>三道墙也不对称。写域与证据所有权由 hook 与路径策略直接拒绝；工具墙是 best-effort，Bash 仍可执行仓库代码；证据墙最强，因为它把“做事”和“判定”分给了不同角色。理解这种不对称，比记住三条口号更重要：前两道墙降低常见越界，第三道墙降低自证。</p>
+
+      <h2><span class="h2-num">7.3</span>主图：执行环与三面墙</h2>
+      <figure class="figure">
+        <span class="figure-label">图 7.1 · executor 的迭代环与三道护栏</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 7.1 · executor 的迭代环与三道护栏，窄屏可横向滑动">
+<svg viewBox="0 0 920 480" role="img" aria-labelledby="fig7-1-title fig7-1-desc">
+          <title id="fig7-1-title">executor 可以在环内反复迭代，但每一次越墙都需要新的授权</title>
+          <desc id="fig7-1-desc">左侧是 read、plan、implement、test、classify、fix 六个步骤组成的迭代环；测试失败先进入分类，只有“代码错”回到修复，未知或行为变更必须阻断或提交 EC 草案。右侧三面墙分别是写域、工具与证据所有权：能写 owned_files、能跑允许的命令、能读证据，但不能越界写、不能用表外工具、不能写 evidence 或 verdict。</desc>
+          <defs>
+            <marker id="fig7-1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+            </marker>
+            <marker id="fig7-1-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--danger)"/>
+            </marker>
+          </defs>
+
+          <text x="30" y="28" class="svg-ink" font-size="14">环内：可以反复迭代</text>
+          <text x="660" y="28" class="svg-ink" font-size="14">环外：每次都要授权</text>
+
+          <rect x="30" y="52" width="118" height="58" rx="10" class="svg-box"/>
+          <text x="89" y="76" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">read</text>
+          <text x="89" y="96" text-anchor="middle" class="svg-small">目标文件与依赖</text>
+
+          <rect x="183" y="52" width="118" height="58" rx="10" class="svg-box"/>
+          <text x="242" y="76" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">plan</text>
+          <text x="242" y="96" text-anchor="middle" class="svg-small">3–5 个文件</text>
+
+          <rect x="336" y="52" width="128" height="58" rx="10" class="svg-box-blue"/>
+          <text x="400" y="76" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">implement</text>
+          <text x="400" y="96" text-anchor="middle" class="svg-ink" style="font-size:12px">一次一个文件</text>
+
+          <rect x="499" y="52" width="118" height="58" rx="10" class="svg-box-blue"/>
+          <text x="558" y="76" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">test</text>
+          <text x="558" y="96" text-anchor="middle" class="svg-ink" style="font-size:12px">跑 AC 与 test_policy</text>
+
+          <rect x="499" y="180" width="118" height="58" rx="10" class="svg-box-blue"/>
+          <text x="558" y="204" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">classify</text>
+          <text x="558" y="224" text-anchor="middle" class="svg-ink" style="font-size:12px">失败是什么性质</text>
+
+          <rect x="336" y="180" width="128" height="58" rx="10" class="svg-box-blue"/>
+          <text x="400" y="204" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">fix</text>
+          <text x="400" y="224" text-anchor="middle" class="svg-ink" style="font-size:12px">只修代码错</text>
+
+          <line x1="148" y1="81" x2="183" y2="81" class="svg-line" stroke-width="2" marker-end="url(#fig7-1-arrow)"/>
+          <line x1="301" y1="81" x2="336" y2="81" class="svg-line" stroke-width="2" marker-end="url(#fig7-1-arrow)"/>
+          <line x1="464" y1="81" x2="499" y2="81" class="svg-line" stroke-width="2" marker-end="url(#fig7-1-arrow)"/>
+          <line x1="558" y1="110" x2="558" y2="180" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig7-1-danger)"/>
+          <text x="568" y="150" class="svg-small">失败</text>
+          <line x1="499" y1="209" x2="464" y2="209" class="svg-line" stroke-width="2" marker-end="url(#fig7-1-arrow)"/>
+          <text x="481" y="200" text-anchor="middle" class="svg-small">代码错</text>
+          <line x1="400" y1="180" x2="400" y2="110" class="svg-line" stroke-width="1.5" marker-end="url(#fig7-1-arrow)"/>
+          <text x="410" y="150" class="svg-small">再测</text>
+
+          <text x="350" y="272" class="svg-ink" style="font-size:12px">其余分支：</text>
+          <text x="350" y="292" class="svg-small">oracle 错 → 修测试 + 正确性证明</text>
+          <text x="350" y="310" class="svg-small">行为/语料改变 → EC 草案，先冻结</text>
+          <text x="350" y="328" class="svg-small">未知 → 阻断 / 升级，不改期望</text>
+
+          <rect x="660" y="52" width="230" height="96" rx="10" class="svg-box-teal"/>
+          <text x="775" y="76" text-anchor="middle" class="svg-ink" font-size="13">写域墙 · owned_files</text>
+          <text x="775" y="98" text-anchor="middle" class="svg-ink" style="font-size:12px">能写：claim 对应的精确路径</text>
+          <text x="775" y="117" text-anchor="middle" class="svg-ink" style="font-size:12px">不能写：其他路径、.sancai/**</text>
+          <text x="775" y="136" text-anchor="middle" class="svg-ink" style="font-size:12px">无 claim → 一律拒绝</text>
+
+          <rect x="660" y="176" width="230" height="96" rx="10" class="svg-box-teal"/>
+          <text x="775" y="200" text-anchor="middle" class="svg-ink" font-size="13">工具墙 · capability</text>
+          <text x="775" y="222" text-anchor="middle" class="svg-ink" style="font-size:12px">能跑：表内命令与测试</text>
+          <text x="775" y="241" text-anchor="middle" class="svg-ink" style="font-size:12px">不能跑：表外工具、shell 组合</text>
+          <text x="775" y="260" text-anchor="middle" class="svg-ink" style="font-size:12px">不可逆动作 → 一次性 token</text>
+
+          <rect x="660" y="300" width="230" height="96" rx="10" class="svg-box-teal"/>
+          <text x="775" y="324" text-anchor="middle" class="svg-ink" font-size="13">证据墙 · harness-owned</text>
+          <text x="775" y="346" text-anchor="middle" class="svg-ink" style="font-size:12px">能读：evidence / verdict</text>
+          <text x="775" y="365" text-anchor="middle" class="svg-ink" style="font-size:12px">不能写：证据与判定</text>
+          <text x="775" y="384" text-anchor="middle" class="svg-ink" style="font-size:12px">完成由 G0/G3 决定，不由报告决定</text>
+
+          <line x1="640" y1="52" x2="640" y2="410" class="svg-line svg-dash" stroke-width="1.5"/>
+          <text x="30" y="452" class="svg-small">环内的迭代不需要新授权；越过任何一面墙，都必须回到 claim、能力表或 G0/G3。执行器不是沙箱内的进程，墙是流程与 hook 的联合约束。</text>
+          <text x="30" y="472" class="svg-small">test 通过后交 G0（见第 8 章）。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>左侧环的重点是 <code>classify</code>：测试失败先被解释，才允许进入修复。右侧三面墙的重点不是“禁止”，而是“越墙需要另一种授权”——claim、capability token 或独立判定，三者不能互相替代。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">7.4</span>机制：环内怎么迭代</h2>
+
+      <h3>写之前：三件事必须先对上</h3>
+      <p>executor 在写第一个字节之前，要读 <code>run.json</code> 并确认三件事：当前 claim 的 <code>wo</code> 就是自己的 Work Order；每一个将要写的路径都在 <code>owned_files</code> 中；intent 摘录与验收条件已经被读过。任何一条不符，正确动作是停下并报告 <code>BLOCKED</code>，而不是自行 claim 或扩大写域。</p>
+      <p>它还要先读目标文件及其直接依赖。禁止“按模式匹配直接改”：不理解周边契约的修改，最容易在测试里看起来正确、在组合时破坏调用方。执行纪律建议一个 Work Order 控制在三到五个文件；超过时要解释，因为写域越大，G3 越难把 diff 映射回 AC。</p>
+
+      <h3>自检不是 G0</h3>
+      <p>executor 在报告前会本地跑 acceptance 与 <code>test_policy.command</code>，这是自检，不是 G0。自检的目的是减少无效往返：在提交前发现明显失败，避免把同一份错误交给 harness 重跑。它不产生 evidence，也不改变 gate 的结果；G0 会在 harness 所有权下重新执行命令，并记录退出码、输出哈希与 diff 哈希。</p>
+      <p>把自检通过当成“已经验证”，会把执行器的运行结果误当成证据。两者最关键的差别不是命令是否相同，而是谁采集、谁可以修改。自检的输出可以被 executor 解释、重跑、选择性引用；evidence 一旦由 harness 写入，executor 只能读，不能改。</p>
+
+      <h3>循环：读、计划、实现、测试、分类、修复</h3>
+      <p>当前 executor 角色卡写的循环是 <code>read → plan → implement → test → progress update → repeat</code>。本章把它展开为六个职责，其中 <code>classify</code> 是关键补充：</p>
+      <ol>
+        <li><strong>read</strong>：读目标文件、依赖、intent 摘录与验收条件。</li>
+        <li><strong>plan</strong>：列出要改的文件与理由；不跨 Work Order 重构。</li>
+        <li><strong>implement</strong>：一次改一个文件，不批量混入无关修改。</li>
+        <li><strong>test</strong>：本地跑 <code>intent.test_policy.command</code> 与验收命令，记录退出码。</li>
+        <li><strong>classify</strong>：判断失败属于代码错、oracle 错、行为有意改变、语料改变，还是未知。</li>
+        <li><strong>fix</strong>：只有“代码错”直接回到实现；其他分支按第 9 章的治理路径处理。</li>
+      </ol>
+      <p>分类不是形式主义。它决定下一步是否有权改期望：代码错就改代码；oracle 错就改测试，但要给出“为什么新 oracle 正确”的证明；行为有意改变就提交 <code>sancai_change.py propose</code> 的 EC 草案；语料或标签改变走 <code>corpus_rebaseline</code> 并触发科学审计；未知则阻断并升级。把未知直接翻译成“更新期望”，等于删除回归保护。</p>
+
+      <h3>会话：一个 Work Order 一个会话</h3>
+      <p>executor 在一个 Work Order 内可以复用会话，因为实现与测试需要连续上下文：它记得为什么这样改、哪个测试刚失败、哪个假设还没验证。但它不能把上下文带到下一个 Work Order。上一个任务的假设、临时判断和“先这样”的妥协，会污染下一个任务的读法与改法。</p>
+      <p>这条规则是角色卡与流程约束，不是代码强制的进程隔离。代码能检查的是 claim 的 <code>context_id</code> 与 verifier 不同；它不能证明 executor 真的换了会话。把“一个 WO 一个会话”写成流程要求，而不是已实现的安全边界。</p>
+
+      <h3>进度：运行信号，不是完成声明</h3>
+      <p>每完成一个有意义的步骤，executor 应把进度写到磁盘：<code>L2-harness/progress.md</code> 给人看，<code>audit/events.jsonl</code> 给机器看。<code>sancai_state.py progress --wo ... --status doing --item ...</code> 记录的是“正在做”，不是“做完了”。</p>
+      <p>进度协议有四条硬规则：只追加、不改历史；人不看原始日志，只看聚合；不把 <code>in progress</code> 说成 <code>done</code>；不把没跑的测试标成通过。进度条可以让人判断“卡在哪”，但它不构成完成证据；完成由 G0/G3 决定。</p>
+
+      <h3>测试与 Expected Change：只能提案，不能批准</h3>
+      <p>如果一条历史测试因为合法行为变化而失效，executor 不能静默更新期望。它要通过 <code>sancai_change.py propose</code> 提交 EC 草案，草案落在 <code>L1-code/expected-changes/</code>；G0 在跑测试前把它冻结到 <code>L2-harness/expected-changes/</code>，G3 再比对 live draft 与冻结清单。executor 自己不能批准 EC，也不能在 G0 之后修改它。</p>
+      <p>这条路径的意义不是增加表格，而是把“改期望”从执行动作变成受审的声明：改了什么、为什么、影响多少 case、oracle 是什么、是否向后兼容。没有这些字段，verifier 无法区分“修复”与“把当前输出当答案”。</p>
+
+      <h3>报告不是判定</h3>
+      <p>executor 结束时返回一份固定格式的报告：<code>verdict: PASS | FAIL | BLOCKED</code>、改动文件、跑过的命令与退出码、产物、发现项、下一步。缺 <code>verdict</code> 被视为流程失败。但这份报告是给 PM 的运行信号，不是 G3 的判定。verifier 不读它；gate 也不读它。报告可以解释“我做了什么”，不能证明“它算数”。</p>
+      <p>同理，executor 可以跑测试，但不能写 <code>evidence/</code> 或 <code>verdicts/</code>。这两个目录的所有权在 harness 与 verifier。它能看到证据，能据此修正实现，但不能修改证据来匹配实现。</p>
+
+      <h3>handoff 里应该有什么</h3>
+      <p>一次 WO 结束时，handoff 至少包含：报告契约（verdict、改动文件、命令与退出码、产物、findings、next_action）、<code>progress.md</code> 的最终状态、以及任何 EC 草案的路径。它不应该包含 evidence 或 verdict 文件，也不应该包含“我认为可以合并”的结论。PM 依据 handoff 决定是否进入 G0；G3 不读 handoff。</p>
+      <p>handoff 的目标是让下一个人能重建“做了什么、在哪停、下一步是什么”，不是让它替 gate 下结论。把“已完成”写进 handoff，不会让 WO 变成 <code>verified</code>；只有 gate 的 <code>--apply</code> 会。</p>
+
+      <h3>升级：三类触发器，不是自由文本</h3>
+      <p>遇到无法在写域内解决的问题，executor 用结构化升级：<code>irreversible</code>（删除、强推、部署、付费、改权限）、<code>out_of_scope</code>（需要 <code>owned_files</code> 外的文件、新依赖、生产访问）、<code>spec_ambiguous</code>（验收条件冲突或缺失）。升级要带尝试过什么、证据、两到三个选项及取舍、推荐项与置信度。</p>
+      <p>注意，这和设计文档里的“四类人类判断”不是同一张表。四类是价值/优先级歧义、不可逆/高爆炸、残余风险接受、权威扩张；当前 <code>sancai_escalate.py new --type</code> 只有上述三类。映射关系不在本章展开，但引用时不要把两套分类混写成一套。</p>
+
+      <h2><span class="h2-num">7.5</span>反例：把失败翻译成“改期望”</h2>
+      <p>最常见的失败不是越界写，而是合法写域内的一次“合理”修改。测试期望 <code>rate == 10</code>，实际得到 <code>rate == 7</code>。executor 判断“边界条件变了”，把断言改成 <code>rate &gt;= 0</code>，重跑通过，报告“修复回归”。</p>
+      <p>失败发生在 <code>test → classify</code> 这一步：它没有判断失败的性质，直接把“让测试变绿”当成目标。之后的每一步都只是这条错误链的延长：G0 看到测试命令退出 0，evidence 的 <code>success</code> 可能为真；如果改动没有被 <code>protected_globs</code> 覆盖，也没有触发 EC 检查，G0 不会自动发现断言被改宽。</p>
+      <p>G3 的第 5 条与第 17 条检查（无测试弱化、oracle 独立）正是为这类情况准备的，但它们依赖 verifier 真的读 diff 与测试改动，而不是只读“测试通过”。如果 verifier 只看 evidence 摘要，这次弱化仍可能通过。所以结构性的修复不在“更严格的 verifier”，而在执行阶段：先分类，再决定是否允许改期望；行为变化必须先冻结 EC，再跑测试。</p>
+      <p>更新 golden 文件是同一族的变体。把当前输出写成 golden，等于把 oracle 替换成“当前实现的快照”；没有独立 oracle 依据时，这不是修复，而是把回归固化。第 9 章会给出完整的分类树与冻结时间轴；本章只需要记住：执行器可以提案改期望，但不能自己批准。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>把“测试通过”当成“任务完成”。测试通过只说明当前命令退出 0；它不说明 AC 被满足、证据完整、改动在写域内。完成由 G0/G3 决定，报告只是运行信号。</p>
+      </div>
+      <p>还有一类更隐蔽的变体：executor 不修改断言，而是删除测试文件里的失败用例。测试命令仍然退出 0，报告仍然写“全部通过”。如果覆盖率没有下降、verifier 没有逐条比对测试清单，这次删除不会被 G0 的 <code>success</code> 发现。它和改宽断言共享同一个失败点：在 <code>classify</code> 之前就把“失败”处理掉了。</p>
+
+      <h2><span class="h2-num">7.6</span>代码坐标</h2>
+      <table>
+        <caption>表 7.1 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>executor 角色与循环</td><td><code>plugins/sancai-loop-plugin/agents/sancai-executor.md</code></td><td>写前检查、session policy、报告契约、禁止项</td></tr>
+          <tr><td>执行纪律</td><td><code>plugins/sancai-loop-plugin/references/execution-discipline.md</code></td><td>先读后写、3–5 文件、不跨 WO 重构</td></tr>
+          <tr><td>进度协议</td><td><code>plugins/sancai-loop-plugin/references/progress-updates.md</code></td><td><code>progress.md</code> 与 <code>events.jsonl</code> 的写法</td></tr>
+          <tr><td>失败分类与 oracle</td><td><code>plugins/sancai-loop-plugin/references/verification-standard.md</code></td><td>Expected change 分类表与测试反模式</td></tr>
+          <tr><td>EC 草案入口</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_change.py</code></td><td><code>propose</code> 的字段与落点</td></tr>
+          <tr><td>写域与工具的强制</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td>PreToolUse 的 claim、角色与 paused/integrating 限制</td></tr>
+          <tr><td>能力表</td><td><code>plugins/sancai-loop-plugin/references/capability-table.md</code></td><td>Bash 策略与不可逆动作的 token 要求</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">7.7</span>本章边界</h2>
+      <p>本章不讲 G0 的证据字段与 G3 的判定逻辑，也不展开 EC 的完整分类、冻结与科学审计；这些分别归<a href="08-verification.html">第 8 章</a>与<a href="09-test-governance.html">第 9 章</a>。本章也不把三道墙描述成沙箱：Bash 仍可执行仓库代码，capability 是 best-effort，真正的隔离需要操作系统层。</p>
+      <p>下一章从执行结束的地方接手：executor 交了代码与报告，凭什么让一个独立角色相信它？</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 07 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

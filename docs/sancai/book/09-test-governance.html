@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 9 章 · 测试治理：Expected Change 与 Oracle · Sancai Loop 设计之书</title>
+<meta name="description" content="当历史测试失败时，如何区分代码错、oracle 错与行为有意改变；Expected Change 如何被冻结、覆盖和独立判定。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="09" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 09</p>
+      <h1><span class="chapter-number">09</span>测试治理：Expected Change 与 Oracle</h1>
+      <p class="lead">失败是问题，不是指令。Expected Change 把“行为有意改变”变成一份必须冻结、计算影响范围、并由独立判定者检查的提案；它不授权任何人把红灯改成绿灯。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">9.1</span>本章问题</h2>
+
+      <p>一个仓库里有一条三年前写下的测试：旧格式的序列化结果必须与 golden 文件逐字节一致。一个 Work Order 按新需求删掉了旧分隔符。G0 跑测试，这条历史测试红了。executor 面临一个看起来只有三步的选择：改代码、改测试、或者宣布行为本来就该变。</p>
+
+      <p>三步都可能正确，也都可能灾难。代码可能确实写错了；测试可能从一开始就把错误的期望固化了下来；行为也可能真的被需求改变了。三种情况在终端输出里长得一模一样：一条 failed 记录，一个非零退出码。如果处理方式也是同一个——把期望值改到测试变绿——那么这条测试从此不再保护任何东西，只是把当下的实现抄了一遍。</p>
+
+      <p>本章的问题是：<strong>当一条历史测试失败时，系统凭什么判断是代码错了、测试错了，还是行为本来就该变？</strong>答案不能是“让 executor 说明一下”，因为 executor 正是那个希望测试变绿的人。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>改期望不是修复手段，而是一次基线变更声明。它必须说明依据（oracle）、影响范围（scope 与 affected_cases）、以及为什么旧期望不再成立；并且必须在跑测试之前冻结。</p>
+      </div>
+
+      <h2><span class="h2-num">9.2</span>设计推导：先分类，再决定谁能改什么</h2>
+
+      <p>测试失败提供的是一个反例，不是一个结论。反例至少对应四种不同的世界：实现偏离了规格；测试的 oracle 本身写错了；规格被有意修改；语料或标签发生了迁移。第四种还常常伴随科学主张的变化。把这四种世界压成一种处置，等于让最省事的那条路径——改期望——吞掉其余三种。</p>
+
+      <p>因此第一步不是改任何文件，而是分类。代码错，就改代码，不需要 Expected Change（EC）。oracle 错，就以 <code>oracle_fix</code> 类型提交 EC，修测试并给出正确性证明；这条分支改的是“判断依据”，不是“被判断的行为”，但仍是受冻结与比对约束的基线变更。行为有意改变，提交 <code>behavior_change</code> 类型的 EC。语料、标签或 golden 数据改变，提交 <code>corpus_rebaseline</code> 类型的 EC，并触发科学审计。因此 EC 共有三种类型：<code>oracle_fix</code>、<code>behavior_change</code>、<code>corpus_rebaseline</code>。无法判定时阻断，不允许“先改绿再说”。</p>
+
+      <p>为什么 EC 要单独成为一份协议，而不是在 diff 里写句注释？因为注释无法被门禁计算。门禁需要知道：这次基线变更覆盖哪些受保护路径、预计影响多少个 case、依据哪种 oracle、哪些失败是被这次变更解释的。这些信息必须结构化，才能和实际 diff、实际测试报告做比对。EC 因此有固定字段，且 <code>affected_cases</code> 由 harness 按 scope 与实际改动计算，不采信自报。</p>
+
+      <p>还有一个时序问题：如果先跑测试、看到哪些红了，再补一份 EC 解释这些失败，那么 EC 就变成了“对既成事实的追认”。所以 G0 在跑测试之前先冻结 EC 草稿；冻结之后任何修改都视为篡改。这样，“先跑再补”不是一条潜规则，而是一个可检测的违规。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 9.1 · 失败分类与五条处置</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 9.1 · 失败分类与五条处置，窄屏可横向滑动">
+          <svg viewBox="0 0 920 400" style="min-width:680px" role="img" aria-labelledby="fig9-1-title fig9-1-desc">
+            <title id="fig9-1-title">历史测试失败先被分类，只有行为或语料改变才允许提交 Expected Change</title>
+            <desc id="fig9-1-desc">失败节点向下分出五条分支：代码错改代码、oracle 错以 oracle_fix 类型提交 EC 修测试并给证明、行为有意改变提交 behavior_change、语料改变提交 corpus_rebaseline 并强制科学审计、无法判定则阻断。第二、三、四条都是 EC 类型（oracle_fix / behavior_change / corpus_rebaseline），都必须先冻结再跑测试，最终基线由 H3 接受。</desc>
+            <defs>
+              <marker id="fig9-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+            </defs>
+
+            <rect x="330" y="22" width="260" height="54" rx="12" class="svg-box"/>
+            <text x="460" y="46" text-anchor="middle" class="svg-label" style="font-size:14px">历史测试失败</text>
+            <text x="460" y="64" text-anchor="middle" class="svg-ink" style="font-size:12px">一个反例，不是一条指令</text>
+
+            <line x1="460" y1="76" x2="460" y2="100" class="svg-line" stroke-width="2"/>
+            <line x1="100" y1="100" x2="820" y2="100" class="svg-line" stroke-width="2"/>
+            <line x1="100" y1="100" x2="100" y2="126" class="svg-line" stroke-width="2" marker-end="url(#fig9-1-m-ink)"/>
+            <line x1="280" y1="100" x2="280" y2="126" class="svg-line" stroke-width="2" marker-end="url(#fig9-1-m-ink)"/>
+            <line x1="460" y1="100" x2="460" y2="126" class="svg-line" stroke-width="2" marker-end="url(#fig9-1-m-ink)"/>
+            <line x1="640" y1="100" x2="640" y2="126" class="svg-line" stroke-width="2" marker-end="url(#fig9-1-m-ink)"/>
+            <line x1="820" y1="100" x2="820" y2="126" class="svg-line" stroke-width="2" marker-end="url(#fig9-1-m-ink)"/>
+
+            <rect x="20" y="126" width="160" height="104" rx="12" class="svg-box-blue"/>
+            <text x="100" y="152" text-anchor="middle" class="svg-label">代码错</text>
+            <text x="100" y="176" text-anchor="middle" class="svg-ink" style="font-size:12px">改代码</text>
+            <text x="100" y="196" text-anchor="middle" class="svg-ink" style="font-size:12px">不需要 EC</text>
+            <text x="100" y="216" text-anchor="middle" class="svg-ink" style="font-size:12px">测试保持原样</text>
+
+            <rect x="200" y="126" width="160" height="104" rx="12" class="svg-box-blue"/>
+            <text x="280" y="152" text-anchor="middle" class="svg-label">oracle 错</text>
+            <text x="280" y="176" text-anchor="middle" class="svg-ink" style="font-size:12px">oracle_fix EC</text>
+            <text x="280" y="196" text-anchor="middle" class="svg-ink" style="font-size:12px">修测试 + 正确性证明</text>
+            <text x="280" y="216" text-anchor="middle" class="svg-ink" style="font-size:12px">改的是判断依据</text>
+
+            <rect x="380" y="126" width="160" height="104" rx="12" class="svg-box-accent"/>
+            <text x="460" y="152" text-anchor="middle" class="svg-label">行为有意改变</text>
+            <text x="460" y="176" text-anchor="middle" class="svg-ink" style="font-size:12px">behavior_change EC</text>
+            <text x="460" y="196" text-anchor="middle" class="svg-ink" style="font-size:12px">冻结 + 独立判定</text>
+            <text x="460" y="216" text-anchor="middle" class="svg-ink" style="font-size:12px">H3 接受新基线</text>
+
+            <rect x="560" y="126" width="160" height="104" rx="12" class="svg-box-teal"/>
+            <text x="640" y="152" text-anchor="middle" class="svg-label">语料/标签改变</text>
+            <text x="640" y="176" text-anchor="middle" class="svg-ink" style="font-size:12px">corpus_rebaseline EC</text>
+            <text x="640" y="196" text-anchor="middle" class="svg-ink" style="font-size:12px">强制科学审计</text>
+            <text x="640" y="216" text-anchor="middle" class="svg-ink" style="font-size:12px">审计须列出 EC id</text>
+
+            <rect x="740" y="126" width="160" height="104" rx="12" class="svg-box-danger"/>
+            <text x="820" y="152" text-anchor="middle" class="svg-label">无法判定</text>
+            <text x="820" y="176" text-anchor="middle" class="svg-ink" style="font-size:12px">阻断，不猜</text>
+            <text x="820" y="196" text-anchor="middle" class="svg-ink" style="font-size:12px">不提交 EC</text>
+            <text x="820" y="216" text-anchor="middle" class="svg-ink" style="font-size:12px">先补证据或升级</text>
+
+            <text x="460" y="278" text-anchor="middle" class="svg-ink" style="font-size:13px">第 2、3、4 条分支走 EC：oracle_fix / behavior_change / corpus_rebaseline</text>
+            <text x="460" y="306" text-anchor="middle" class="svg-soft" style="font-size:12px">三条都必须在跑测试前冻结</text>
+            <text x="460" y="332" text-anchor="middle" class="svg-soft" style="font-size:12px">EC 是提案：approved 由 change_policy 推导，executor 不能写入批准字段</text>
+            <text x="460" y="358" text-anchor="middle" class="svg-soft" style="font-size:12px">受保护路径发生变化但没有对应 EC → integrity violation → blocked</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>树的宽度就是问题的宽度；把五种世界压成“改期望”一条路径，等于删掉其余四种判断。最右侧的阻断分支不是失败处理，而是拒绝在没有依据时做选择。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">9.3</span>机制：策略、冻结与分类</h2>
+
+      <p>两段策略都在 H1 写入 intent，且都可选。没有它们时，系统保持旧行为：G0 只跑 acceptance 与 hidden checks，不做受保护路径检查。这正是“没有 <code>change_policy</code> 就是 legacy 行为”的含义——不是默认开启治理，而是默认不改变旧 intent 的语义。</p>
+
+      <p><code>test_policy</code> 的 <code>command</code> 必填，<code>timeout_seconds</code> 默认 1800、取值 30–86400；<code>report</code> 可选，但必须位于 <code>.sancai/runs/&lt;run&gt;/L2-harness/</code> 下，不能放在 executor 可写的 L1 目录。<code>coverage</code> 是可选的子对象：只有显式声明时才会测量覆盖率；<code>enforce</code> 默认 true，此时 <code>report</code>、<code>core_globs</code>、<code>minimum_core_percent</code> 都必填。覆盖率按 <code>core_globs</code> 匹配到的文件做语句加权，缺失的 core 文件按 0% 计。低于阈值是 coverage failure，走 <code>changes_requested</code>；<code>enforce=false</code> 时该项恒真。需要强调：覆盖率不是自动测量项，没有声明就没有这项证据。</p>
+
+      <p>结构化报告是分类的前提。<code>test_policy.report</code> 是 JSON：<code>tests[]</code> 每项至少有 <code>id</code> 或 <code>nodeid</code>，以及 <code>outcome</code> 或 <code>result</code>；outcome 支持 <code>passed</code>、<code>failed</code>、<code>error</code>、<code>skipped</code>、<code>xfail</code>，summary 可以省略。harness 在运行前会删除旧报告，避免上一轮的绿色报告被误读成本轮结果；报告缺失或格式错误时，只要 policy 声明了它，G0 就 fail closed。没有报告，<code>expected_failures</code> 无法与真实失败对齐，EC 分类也就失去依据。</p>
+
+      <p><code>change_policy</code> 才有 <code>protected_globs</code>、<code>expected_change_allowed</code>（默认 false）、<code>max_changed_files</code>（默认 50）、<code>science_audit_above</code>、<code>baseline_id</code> 与 <code>require_rollback_plan</code>。<code>max_changed_files</code> 统计的是所有 EC 的 scope 匹配到的受保护文件并集，而不是全部改动文件，也不是各 EC 自报数字之和。没有 <code>change_policy</code> 时，分类函数直接返回空，不做受保护路径检查；此时如果仍提交 EC，反而会被记为违规。</p>
+
+      <p>覆盖有一条必须说清的边界：<code>changed_files</code> 由 <code>git diff HEAD</code> 与 untracked 文件组成；如果 executor 在 G0 之前把受保护改动 commit 掉，这些改动不再出现在 diff 中，EC 检查就看不到它们。因此 EC 覆盖的是工作树中尚未提交的受保护改动，不是历史上发生过的所有改动。这是一条残余缺口，不是可以忽略的实现细节。</p>
+
+      <p>EC 的必填字段包括 <code>id</code>、<code>wo</code>、<code>type</code>、<code>reason</code>、<code>ac</code>、<code>scope</code>、<code>affected_cases</code>、<code>oracle</code>、<code>oracle_ref</code>、<code>expected_failures</code> 与 <code>backward_compatible</code>。EC 不能自带 <code>approved</code>、<code>approved_by</code>、<code>approved_at</code>；evidence 里的批准状态由 <code>change_policy.expected_change_allowed</code> 推导，来源标为 <code>intent-policy</code>。换句话说，批准是策略的产物，不是 executor 的签名；最终接受新基线的是 H3。</p>
+
+      <p><code>scope</code> 是 glob 列表，必须落在 <code>change_policy.protected_globs</code> 的覆盖范围内；它既用于计算 <code>affected_cases</code>，也用于判断哪个 EC 解释了哪次改动。一个受保护文件发生变化却没有任何 EC 的 scope 命中它，就是未声明的基线变更。重命名会同时计入旧路径与新路径，二进制文件按一个文件计。若 policy 设置 <code>require_rollback_plan</code>，EC 还必须给出 <code>rollback</code>；这不是形式要求，而是把“如何退回旧基线”提前到变更被批准之前。</p>
+
+      <table>
+        <caption>表 9.1 · oracle 类型与证据强度</caption>
+        <thead>
+          <tr><th>类型</th><th>判断依据</th><th>适用场景</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>exact</code></td><td>字节或字符串完全相等</td><td>稳定的快照、序列化格式</td></tr>
+          <tr><td><code>semantic</code></td><td>归一化或结构等价</td><td>AST、排序后的输出</td></tr>
+          <tr><td><code>property</code></td><td>对所有输入成立的不变量</td><td>编解码往返、幂等性</td></tr>
+          <tr><td><code>statistical</code></td><td>分布或阈值</td><td>固定集合上的精度下限</td></tr>
+          <tr><td><code>human</code></td><td>具名的人类决定</td><td>产品规格、评审记录</td></tr>
+        </tbody>
+      </table>
+
+      <p>oracle 类型决定的是“改动被什么证明”。用 <code>exact</code> 去描述一个只稳定到语义层的输出，会把无关的格式抖动变成假回归；用 <code>semantic</code> 去掩盖真正的字节契约变化，则会放过兼容性破坏。EC 的 <code>oracle_ref</code> 必须指向可查的依据，不能只写“按新需求”。</p>
+
+      <p>时序上，G0 第一次运行时先把 EC 草稿冻结到 <code>L2-harness/expected-changes/&lt;WO&gt;/manifest.json</code>，然后才跑测试、分类失败。rework claim 会把旧 freeze 归档，开始新一轮。G3 不只读 evidence，还会把 evidence 里的 EC 快照与冻结清单逐项比对；任何漂移都按篡改拒绝。冻结之后修改 EC，不会得到“更新后的批准”，只会得到 blocked。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 9.2 · 冻结时间轴与失败分类</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 9.2 · 冻结时间轴与失败分类，窄屏可横向滑动">
+          <svg viewBox="0 0 920 360" style="min-width:680px" role="img" aria-labelledby="fig9-2-title fig9-2-desc">
+            <title id="fig9-2-title">EC 在测试之前冻结，G3 用冻结清单约束 live 草稿，H3 才接受新基线</title>
+            <desc id="fig9-2-desc">时间轴依次是 propose、G0 freeze、run tests、classify、G3 比对、H3 accept。freeze 之后有一条竖线，线后修改 EC 即视为篡改。轴下方列出四类观测对应的结果：受保护改动无 EC 为 blocked，未声明失败为 regression，声明失败未出现为 stale，覆盖率不足为 changes_requested。</desc>
+            <defs>
+              <marker id="fig9-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="fig9-2-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <line x1="60" y1="92" x2="815" y2="92" class="svg-line" stroke-width="2" marker-end="url(#fig9-2-m-ink)"/>
+
+            <rect x="40" y="58" width="130" height="68" rx="10" class="svg-box-blue"/>
+            <text x="105" y="84" text-anchor="middle" class="svg-label">propose</text>
+            <text x="105" y="104" text-anchor="middle" class="svg-ink" style="font-size:12px">EC 草稿</text>
+            <text x="105" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">L1-code/.../EC-*.json</text>
+
+            <rect x="200" y="58" width="130" height="68" rx="10" class="svg-box-teal"/>
+            <text x="265" y="84" text-anchor="middle" class="svg-label">freeze</text>
+            <text x="265" y="104" text-anchor="middle" class="svg-ink" style="font-size:12px">G0，跑测试之前</text>
+            <text x="265" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">写入 manifest</text>
+
+            <rect x="360" y="58" width="130" height="68" rx="10" class="svg-box"/>
+            <text x="425" y="84" text-anchor="middle" class="svg-label">run tests</text>
+            <text x="425" y="104" text-anchor="middle" class="svg-ink" style="font-size:12px">结构化的报告</text>
+            <text x="425" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">失败 id 可枚举</text>
+
+            <rect x="520" y="58" width="130" height="68" rx="10" class="svg-box"/>
+            <text x="585" y="84" text-anchor="middle" class="svg-label">classify</text>
+            <text x="585" y="104" text-anchor="middle" class="svg-ink" style="font-size:12px">declared / undeclared</text>
+            <text x="585" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">stale / regression</text>
+
+            <path d="M695 60 L795 60 L810 92 L795 124 L695 124 L680 92 Z" class="svg-box-teal" stroke-width="2.5"/>
+            <text x="745" y="84" text-anchor="middle" class="svg-label">G3</text>
+            <text x="745" y="104" text-anchor="middle" class="svg-ink" style="font-size:12px">live 对 frozen</text>
+            <text x="745" y="119" text-anchor="middle" class="svg-ink" style="font-size:12px">漂移即篡改</text>
+
+            <line x1="330" y1="34" x2="330" y2="150" class="svg-danger svg-dash" stroke-width="2"/>
+            <text x="340" y="44" class="svg-danger" style="font-size:12px">冻结线：此后修改 EC = 篡改</text>
+
+            <text x="60" y="180" class="svg-ink" style="font-size:13px">冻结之后的观测如何分流：</text>
+            <text x="60" y="208" class="svg-ink" style="font-size:12px">受保护路径改动但没有 EC　→　integrity violation　→　blocked</text>
+            <text x="60" y="232" class="svg-ink" style="font-size:12px">失败未被任何 EC 声明　→　regression　→　changes_requested</text>
+            <text x="60" y="256" class="svg-ink" style="font-size:12px">声明的失败没有出现　→　stale expectation　→　changes_requested</text>
+            <text x="60" y="280" class="svg-ink" style="font-size:12px">覆盖率低于阈值　→　coverage failure　→　changes_requested</text>
+
+            <rect x="650" y="196" width="220" height="96" rx="10" class="svg-box-accent"/>
+            <text x="760" y="222" text-anchor="middle" class="svg-label">H3 accept</text>
+            <text x="760" y="244" text-anchor="middle" class="svg-ink" style="font-size:12px">人接受新基线</text>
+            <text x="760" y="264" text-anchor="middle" class="svg-ink" style="font-size:12px">账本在 closeout 发布</text>
+            <text x="760" y="282" text-anchor="middle" class="svg-ink" style="font-size:12px">见第 10 章</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>竖线是这张图的主角：它把“解释失败”与“观察失败”隔开。线左边的 EC 是预测，线右边的修改是事后追认；G3 只承认前者。H3 在轴的末端，表示基线变更最终仍是人的决定。</figcaption>
+      </figure>
+
+      <p>分类结果直接映射到门禁动作。受保护路径有改动却没有 EC、EC 的 scope 漏掉某个受保护路径、<code>affected_cases</code> 少报、超过 <code>max_changed_files</code>、live 草稿与冻结清单不一致，都属于完整性违规，结果是 <code>blocked</code>。声明过的失败没有出现是 stale expectation，未声明的失败是 regression，报告格式错误或命令超时是无效证据，覆盖率不达标是 coverage failure；这四类结果是 <code>changes_requested</code>，要求重新处理，而不是直接放行。</p>
+
+      <p><code>expected_failures</code> 的语义是“这次变更预期会让这些测试失败”。声明了却没有失败，记为 stale expectation——说明要么变更没有真正发生，要么 scope 写错了。没有声明却失败了，记为 regression。测试命令非零退出但报告里没有任何 failure，也算 unclassified：这通常意味着命令在测试框架启动前就失败了，不能当作“没有回归”。</p>
+
+      <p>科学路由是 EC 之上的一层。<code>corpus_rebaseline</code> 一律需要科学审计；所有 EC 的 <code>affected_cases</code> 之和达到 <code>science_audit_above</code> 时也触发。审计文件必须列出被冻结的 EC id 集合，gate 会用集合比较；审计说的是另一组 EC，等于没有覆盖这次变更。</p>
+
+      <p>这里有一条当前实现的张力必须写明：science-required 的 Work Order 在 <code>executing</code> 阶段无法派生 <code>sancai-science-auditor</code>，而 G3 又要求通过的科学审计；实际路径可能由 PM 或 verifier 直接调用 <code>record-audit</code>。因此这里的“审计”是流程要求，不是代码强制的独立角色闭环；<code>record-audit</code> 也没有 token、claim 或身份校验。把它写成“自动派生独立审计”会超出当前实现。</p>
+
+      <div class="callout note">
+        <p class="callout-title">旧行为的边界</p>
+        <p>没有 <code>change_policy</code> 的 intent 不会突然获得受保护路径检查。兼容旧 intent 是刻意取舍：治理强度由 H1 声明，而不是由升级插件偷偷提高。代价是，legacy run 的测试治理只剩 acceptance 与 test_policy 本身。</p>
+      </div>
+
+      <h2><span class="h2-num">9.4</span>反例：把红灯改成绿灯</h2>
+
+      <p>最常见的做法是：测试失败，打开 golden 文件，把期望值改成当前输出，重跑，绿了，然后在报告里写“行为已按新需求更新”。这个做法在三种情况下都会出错，而它自己无法区分是哪一种。</p>
+
+      <p>如果代码其实写错了，它把缺陷固化成了新基线；如果 oracle 其实写错了，它没有留下任何正确性证明；如果行为确实该变，它也没有声明 scope、影响范围和 oracle 依据。更关键的是，如果这次修改发生在 G0 冻结之后，G3 会把 live EC 与冻结清单的差异识别为篡改，直接 blocked。即使修改发生在冻结之前，只要受保护路径发生变化而没有对应 EC，完整性检查仍然会阻断。</p>
+
+      <p>另一个变体是“少报影响范围”：目录级改动只声明 <code>affected_cases: 1</code>。这个数字不是自报指标，harness 会用 scope 去匹配实际改动的受保护文件；对不上就是 integrity violation。把范围写小不会降低审查成本，只会把违规从“范围过大”换成“数字不实”。</p>
+
+      <p>还有一种更安静的误用：用错 oracle 类型。把一个只保证语义等价的输出声明成 <code>exact</code>，任何格式抖动都会变成 regression；反过来，把真正的字节契约声明成 <code>semantic</code>，兼容性破坏会被归一化掉。oracle 不是给 EC 增加一行说明，而是决定这次变更用什么证据成立；类型选错，后面的分类再准确也没有意义。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“测试失败 → 更新期望”不是一条合法捷径。更新期望只属于 <code>oracle_fix</code>、<code>behavior_change</code> 或 <code>corpus_rebaseline</code> 三条分支，而且必须先有 oracle 依据、先冻结、再由独立判定与 H3 接受。代码错不走 EC；oracle 错虽然修的是测试，但要按 <code>oracle_fix</code> EC 走同一套冻结与比对。</p>
+      </div>
+
+      <h2><span class="h2-num">9.5</span>代码坐标</h2>
+
+      <table>
+        <caption>表 9.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>EC 协议与分类</td><td><code>plugins/sancai-loop-plugin/references/expected-change.md</code></td><td>流程、schema、反模式</td></tr>
+          <tr><td>策略校验与分类</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_change.py</code></td><td><code>validate_test_policy</code>、<code>validate_change_policy</code>、<code>classify</code>、<code>freeze_expected_changes</code></td></tr>
+          <tr><td>测试与覆盖率报告</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_tests.py</code></td><td>报告解析、超时、覆盖率加权</td></tr>
+          <tr><td>G0 evidence</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_check_ac.py</code></td><td><code>tests</code>、<code>coverage</code>、<code>integrity_violations</code> 字段</td></tr>
+          <tr><td>门禁合成</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_gate.py</code></td><td>blocked 与 changes_requested 的优先级</td></tr>
+          <tr><td>设计文档</td><td><code>docs/sancai/design/test-governance-design.md</code></td><td>取舍与已知缺口（状态头为 0.11.0-rc.1，内容需按当前代码复核）</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">9.6</span>本章边界</h2>
+
+      <p>本章只处理单个 Work Order 内部的测试治理：失败如何分类、EC 如何冻结与覆盖。它不回答“每个 WO 都过了 G3，组合起来还对不对”，也不回答“Run 结束时项目账本如何一次性发布”；这两个问题属于第 10 章的 G0-R 与 H3 closeout。它也不提供通用测试写作教程，只描述治理结构：谁提出、谁冻结、谁判定、谁接受。</p>
+
+      <p>下一章从最后一个 Work Order 通过 G3 的时刻开始：此时所有切片都 green，但 Run 仍可能不可接受。集成门与收口事务要解决的，正是切片正确与组合正确之间的那道缝。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 09 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

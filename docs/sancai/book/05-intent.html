@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 5 章 · H1 Intent：把意图变成合同 · Sancai Loop 设计之书</title>
+<meta name="description" content="H1 如何把模糊意图变成可签署、可执行、可验证的合同：对齐信号、候选方案、快照与 fail-closed 前置条件。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="05" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 05</p>
+      <h1><span class="chapter-number">05</span>H1 Intent：把意图变成合同</h1>
+      <p class="lead">Intent 不是愿望清单，而是一份可被门禁执行的合同。签署发生在一串可检查的前置条件之后，而不是一个确认弹窗。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">5.1</span>本章问题</h2>
+
+      <p>一份 intent 的验收条件写着：“系统稳定运行，核心流程不出现明显退化。”写的人觉得很清楚：稳定、核心、明显退化，都是团队日常在说的词。PM 把 intent 交给 harness 跑 G0，问题立刻出现：<code>acceptance[].expect</code> 只识别三种模式——输出行数为 0、退出码非 0、以及“否则退出码为 0”；“稳定运行”不对应任何命令。G3 也无法把这条 AC 映射到 evidence 里的某一条 check。H3 更无法判断：什么叫“明显退化”？</p>
+
+      <p>这不是执行阶段的问题。证据链在第一行就断了：验收条件不可执行，后面的采集、判定与验收都失去锚点。执行者可以写一份很漂亮的报告，verifier 可以写一段很审慎的 review，但它们都无法回答“这条 AC 到底过没过”。</p>
+
+      <p>本章的问题是：<strong>一份“意图”要写到什么程度，才配被人签署？</strong>答案不是“写得更详细”，而是让意图的每一部分都能落到一个可检查的对象：目标能推出测试，非目标能界定范围，验收能被执行，风险与预算能约束循环。</p>
+
+      <h2><span class="h2-num">5.2</span>设计推导：意图是可执行合同</h2>
+
+      <p>先把“意图”与“愿望”分开。愿望只需要表达想要什么；合同必须同时说明不想要什么、怎么证明做到、在什么约束下做到。对 AITL 来说，这四件事分别对应四类下游消费者：目标对应 executor 的计划，非目标对应 Work Order 的边界，验收条件对应 G0 与 G3，风险与预算对应 capability、escalation 与 loop control。</p>
+
+      <p>如果验收条件不可执行，G0 只能跳过或猜测；如果非目标为空，范围蔓延就没有可引用的拒绝理由；如果风险与不可逆动作没有声明，capability 无法判断哪些动作需要人类 token；如果预算缺失，循环只能靠人喊停。四类信息缺任何一类，都会让下游某个机制失去输入。</p>
+
+      <p>所以 H1 不是“填一张表”，而是一个澄清循环。它先对草稿做确定性评估，找出歧义信号；再要求 agent 基于仓库上下文提出 2–3 个候选方案；然后由人通过原生问题界面逐条选择，或者明确延期。候选方案必须说明后果，推荐只能有一个；agent 不能替人回答，也不能把“我觉得可以”记成 aligned。</p>
+
+      <p>歧义只有两种合法归宿：被解决，或被显式延期。前者写入 <code>resolutions</code>，且必须覆盖当前全部信号；后者写入 <code>deferred</code> 与理由，作为显式债务进入卡片。没有第三种“先这样，后面再说”的静默通过。</p>
+
+      <p>为什么不能让 agent 自问自答？因为歧义的本质是价值或范围选择，不是信息检索。agent 可以读仓库、提出候选、解释后果，但它不能用同一套上下文替人决定“哪个后果可以接受”。一旦允许自答，alignment 就退化成一段更长的系统提示，H1 也就退回确认弹窗。</p>
+
+      <p>最后，人签的不是一份浮动文档，而是一个快照。<code>intent_snapshot</code> 包含目标、AC、策略与 alignment 记录；卡片渲染后如果 intent 又被编辑，旧卡就失效。签署之后、进入 <code>executing</code> 之前，还要确认 tracked tree 干净并创建 run 分支，让这份快照落在一个可隔离、可回滚的分支上。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 5.1 · H1 流水线</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 5.1 · H1 流水线，窄屏可横向滑动">
+          <svg viewBox="0 0 920 500" style="min-width:680px" role="img" aria-labelledby="fig5-1-title fig5-1-desc">
+            <title id="fig5-1-title">签署是一串可检查前置条件的结果；任一条件失败就停在 fail closed，不进入 executing</title>
+            <desc id="fig5-1-desc">assess 检测歧义信号，agent 基于仓库提出候选，人通过 AskUserQuestion 逐条选择，resolutions 记录选择或延期，随后生成 intent 卡。人选择 Start 后，record-intent 或 sign 绑定快照，再检查工作区干净、创建 run 分支，最后 transition 到 executing。歧义未解、风险未知或工作区脏都会进入 fail closed。</desc>
+            <defs>
+              <marker id="fig5-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="fig5-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <rect x="30" y="80" width="150" height="64" rx="10" class="svg-box"/>
+            <text x="105" y="106" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">assess</text>
+            <text x="105" y="128" text-anchor="middle" class="svg-ink" style="font-size:12px">检测歧义信号</text>
+
+            <rect x="215" y="80" width="150" height="64" rx="10" class="svg-box-blue"/>
+            <text x="290" y="106" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">candidates</text>
+            <text x="290" y="128" text-anchor="middle" class="svg-ink" style="font-size:12px">2–3 个仓库候选</text>
+
+            <rect x="400" y="80" width="170" height="64" rx="12" class="svg-box-accent"/>
+            <text x="485" y="106" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">AskUserQuestion</text>
+            <text x="485" y="128" text-anchor="middle" class="svg-ink" style="font-size:12px">人逐条选择 / 自写</text>
+
+            <rect x="605" y="80" width="140" height="64" rx="10" class="svg-box-teal"/>
+            <text x="675" y="106" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">resolutions</text>
+            <text x="675" y="128" text-anchor="middle" class="svg-ink" style="font-size:12px">aligned / deferred</text>
+
+            <rect x="780" y="80" width="120" height="64" rx="10" class="svg-box-teal"/>
+            <text x="840" y="106" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">intent card</text>
+            <text x="840" y="128" text-anchor="middle" class="svg-ink" style="font-size:12px">Start / Edit</text>
+
+            <line x1="180" y1="112" x2="215" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="197" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">signals</text>
+            <line x1="365" y1="112" x2="400" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="382" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">候选</text>
+            <line x1="570" y1="112" x2="605" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="587" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">选择</text>
+            <line x1="745" y1="112" x2="780" y2="112" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="762" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">覆盖</text>
+
+            <rect x="30" y="220" width="170" height="64" rx="12" class="svg-box-accent"/>
+            <text x="115" y="246" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">record-intent / sign</text>
+            <text x="115" y="268" text-anchor="middle" class="svg-ink" style="font-size:12px">绑定 intent 快照</text>
+
+            <rect x="240" y="220" width="210" height="64" rx="10" class="svg-box-teal"/>
+            <text x="345" y="246" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">clean tree + branch</text>
+            <text x="345" y="268" text-anchor="middle" class="svg-ink" style="font-size:12px">git switch -c sancai/&lt;run&gt;</text>
+
+            <rect x="490" y="220" width="140" height="64" rx="10" class="svg-box-blue"/>
+            <text x="560" y="246" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">executing</text>
+            <text x="560" y="268" text-anchor="middle" class="svg-ink" style="font-size:12px">transition</text>
+
+            <path d="M840 144 V190 H115 V220" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="500" y="183" text-anchor="middle" class="svg-ink" style="font-size:12px">人点 Start</text>
+
+            <line x1="200" y1="252" x2="240" y2="252" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="220" y="240" text-anchor="middle" class="svg-soft" style="font-size:12px">签快照</text>
+            <line x1="450" y1="252" x2="490" y2="252" class="svg-line" stroke-width="2" marker-end="url(#fig5-1-m-ink)"/>
+            <text x="470" y="240" text-anchor="middle" class="svg-soft" style="font-size:12px">干净</text>
+
+            <path d="M485 144 V300 H700 V340" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig5-1-m-danger)"/>
+            <text x="500" y="286" class="svg-ink" style="font-size:12px">歧义未解 / 风险未知</text>
+            <path d="M345 284 V320 H600 V340" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig5-1-m-danger)"/>
+            <text x="360" y="306" class="svg-ink" style="font-size:12px">工作区脏</text>
+
+            <rect x="560" y="340" width="330" height="80" rx="12" class="svg-box-danger"/>
+            <text x="580" y="370" class="svg-ink" style="font-size:14px;font-weight:650">fail closed</text>
+            <text x="580" y="394" class="svg-ink" style="font-size:13px">不签署，不进入 executing；先解决或显式延期。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>先沿上排看信号如何变成人的选择，再沿下排看选择如何变成快照、分支与状态迁移；两条红色虚线是本章最重要的部分——它们说明签署不是一个按钮，而是一串前置条件。任何一条不成立，流程停在这里，而不是“先签了再补”。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">5.3</span>机制：字段、对齐、签署</h2>
+
+      <h3>Intent 的字段组</h3>
+
+      <p>当前实现把 intent 当作 JSON 合同。不同字段的强制程度不同：有的由 <code>validate_intent</code> 逐项校验，有的只是设计意图声明，还有的在运行时才被消费。作者与读者都不应把“字段存在”当成“schema 已强制”。</p>
+
+      <table>
+        <caption>表 5.1 · Intent 字段组与当前校验程度</caption>
+        <thead>
+          <tr><th>字段组</th><th>作用</th><th>当前校验</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>goal</code></td><td>一句话目标，供 executor 推导计划</td><td>非空字符串</td></tr>
+          <tr><td><code>non_goals</code></td><td>明确不做什么，供范围拒绝引用</td><td>不 schema 校验；为空会触发对齐信号</td></tr>
+          <tr><td><code>acceptance[]</code></td><td>可执行验收条件，G0/G3 的锚点</td><td>非空 list；每项 <code>id</code>/<code>run</code>/<code>expect</code> 非空</td></tr>
+          <tr><td><code>hidden_checks[]</code></td><td>harness 侧兜底检查</td><td>不 schema 校验；会与 AC 一起执行，但不对 agent 保密</td></tr>
+          <tr><td><code>risk_tier</code> / <code>irreversible_actions</code></td><td>声明风险与不可逆动作，供 capability/escalation 使用</td><td>设计意图声明；当前不逐项 schema 校验</td></tr>
+          <tr><td><code>budget</code></td><td>三个硬边界，截断重试循环</td><td>只允许三个字段，带类型与下限</td></tr>
+          <tr><td><code>test_policy</code></td><td>测试命令、超时、覆盖率门槛</td><td>必填 command；范围与报告路径校验</td></tr>
+          <tr><td><code>change_policy</code></td><td>是否允许预期变更、protected globs、最大改动数</td><td>类型、相对路径与默认值校验</td></tr>
+          <tr><td><code>integration_policy</code></td><td>是否要求 Run 级集成检查与命令</td><td>块存在时 <code>required</code> 默认 true</td></tr>
+          <tr><td><code>science</code></td><td>是否要求研究与科学审计</td><td>required/confidence/signals/reasons/agents 校验</td></tr>
+          <tr><td><code>requirements[]</code></td><td>本次 Run 覆盖的项目需求快照</td><td>REQ 必须存在、已 accepted、至少一条 acceptance、revision ≥ 1</td></tr>
+        </tbody>
+      </table>
+
+      <h3>验收：三种可执行模式与 20% 上限</h3>
+
+      <p><code>acceptance[]</code> 是整份合同最硬的部分。每条 AC 至少要有 <code>id</code>、<code>run</code>、<code>expect</code>；<code>run</code> 是 harness 要执行的命令，<code>expect</code> 不是一个通用表达式求值器，只识别三种模式：输出中匹配 <code>matches == 0</code> 时要求非空行数为 0；含 <code>exit_code != 0</code> 时要求退出码非 0；其余情况要求退出码为 0。超时默认 1800 秒，可用环境变量覆盖；超时一律失败。</p>
+
+      <p>验收条件的写法决定了证据的形状。写成“命令退出码为 0”，G0 采到的是退出码与输出哈希；写成“输出与基线一致”，G0 采到的是 diff 与 report。前者便宜，后者更强；选择哪种，取决于这条 AC 要防的是崩溃还是行为漂移。</p>
+
+      <p>manual AC 的比例按 acceptance 条目计算：<code>check == "manual"</code> 或 <code>type == "manual"</code> 的条目超过 20% 时，<code>validate_intent</code> 直接拒绝。示例 intent 里的 <code>manual_ac_ratio</code> 字段不参与计算，它只是一个容易误导人的旧字段。</p>
+
+      <p>20% 上限的理由不是审美。manual AC 不产生可执行证据，只能由人在 H3 凭印象判断；比例过高时，证据链的大部分重量又回到人的注意力上，而这正是第 1 章说的稀缺资源。上限迫使团队把“稳定”“好用”这类判断转成可观察输出，至少转成一部分。</p>
+
+      <p><code>hidden_checks</code> 经常被误解为“对执行者隐藏的检查”。当前实现里，它和 acceptance 一起由 <code>sancai_check_ac.py</code> 执行，evidence 中有 <code>hidden_passed</code> 与 <code>hidden_total</code>；但 <code>validate_intent</code> 不校验它的结构，它也存在 <code>intent.json</code> 里，agent 有 Read 权限。它是 harness 侧兜底，不是密码学隐藏。</p>
+
+      <h3>三类策略：测试、变更、集成</h3>
+
+      <table>
+        <caption>表 5.2 · 三类策略的必填项与默认值</caption>
+        <thead>
+          <tr><th>策略</th><th>关键字段</th><th>默认 / 约束</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>test_policy</code></td><td><code>command</code>、<code>timeout_seconds</code>、<code>report</code>、<code>coverage</code></td><td>command 必填；超时 30–86400，默认 1800；coverage.enforce 默认 true 时 report/core_globs/minimum_core_percent 必填</td></tr>
+          <tr><td><code>change_policy</code></td><td><code>expected_change_allowed</code>、<code>protected_globs</code>、<code>max_changed_files</code>、<code>require_rollback_plan</code></td><td>允许 EC 默认 false；最大改动默认 50；protected globs 必须相对且不含 <code>..</code></td></tr>
+          <tr><td><code>integration_policy</code></td><td><code>required</code>、<code>command</code>、<code>timeout_seconds</code>、<code>report</code>、<code>ignore_globs</code></td><td>块存在时 required 默认 true；required 为真时 command 必填；ignore 默认 <code>.sancai/**</code></td></tr>
+        </tbody>
+      </table>
+
+      <p>预算只有三个字段：<code>max_attempts</code> 默认 10、最小 1；<code>max_human_rounds</code> 默认 6、最小 1；<code>deadline_seconds</code> 默认 172800、最小 60。它们不是建议值，而是 <code>sancai_control.py</code> 用来截断循环的硬边界；恢复只能通过 <code>budget-grant</code> 追加 grants，不能改写已签 intent。</p>
+
+      <h3>对齐：七个信号与一份记录</h3>
+
+      <p><code>sancai_intent.py assess</code> 是确定性的，不发明需求，只检测七类信号。退出码 0 表示已对齐，2 表示需要对齐。</p>
+
+      <table>
+        <caption>表 5.3 · H1 的七个对齐信号</caption>
+        <thead>
+          <tr><th>信号</th><th>触发条件</th><th>要回答的问题</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>goal_short</code></td><td>goal 少于 30 字符</td><td>什么具体结果应当为真？</td></tr>
+          <tr><td><code>vague_term:&lt;term&gt;</code></td><td>出现 robust / scalable / better 等词</td><td>把这个词定义成可测量的条件</td></tr>
+          <tr><td><code>non_goals_missing</code></td><td><code>non_goals</code> 为空</td><td>什么明确不在范围内？</td></tr>
+          <tr><td><code>acceptance_weak:&lt;id&gt;</code></td><td><code>expect</code> 没有可观察检查</td><td>哪条检查能证明它通过？</td></tr>
+          <tr><td><code>manual_ratio_high</code></td><td>manual AC 超过 20%</td><td>哪些条件可以自动化？</td></tr>
+          <tr><td><code>owned_files_missing</code></td><td><code>owned_files</code> 为空</td><td>允许修改哪些文件？</td></tr>
+          <tr><td><code>open_question</code></td><td><code>open_questions</code> 非空</td><td>逐条解决或显式延期</td></tr>
+        </tbody>
+      </table>
+
+      <p>每个信号都要变成一个人能在一次点击里做出的决定。agent 先读 README、文档、最近的 <code>git log</code>、<code>owned_files</code> 下的代码与测试，再提出 2–3 个有仓库依据的候选；每个候选要写清具体意图、后果与唯一推荐。人通过 <code>AskUserQuestion</code> 逐条选择，保留“Other = 自己写”的选项；agent 不能替人回答，也不能把“ok”记成 aligned。</p>
+
+      <div class="callout note">
+        <p class="callout-title">一个候选协议的例子</p>
+        <p>假设 assess 报出 <code>vague_term:fast</code>。agent 读了限流模块的 README、最近的性能 issue 与 <code>owned_files</code> 下的负载测试，提出三个候选：① 结账负载测试 p95 &lt; 300ms（可测量，需要现有 fixture）；② 首屏 &lt; 1s（范围较窄，不覆盖结账）；③ 其他，由人自己写。每个候选都要写后果，推荐只能有一个；人选择后，结果以 <code>source: proposed</code> 或 <code>source: user</code> 写入 resolutions。</p>
+      </div>
+
+      <p>选择写入 <code>resolutions</code>：每条有 <code>code</code>、<code>choice</code>、<code>source</code>（<code>proposed</code> 或 <code>user</code>）。<code>record --status aligned</code> 只有在 resolutions 覆盖当前全部信号时才会成功；无法在执行前解决的，用 <code>deferred</code> 加理由记录，理由会进入卡片，作为显式债务而不是静默批准。</p>
+
+      <p>alignment 块本身是 intent 快照的一部分，字段包括 <code>schema_version</code>、<code>status</code>、<code>recorded_at</code>、<code>session_id</code>、<code>answers</code>、<code>reason</code>、<code>signals</code>、<code>questions</code>、<code>questions_sha</code>、<code>signals_sha</code> 与 <code>resolutions</code>。卡片渲染后再编辑 alignment，旧卡会因快照变化而失效。</p>
+
+      <p>当歧义涉及术语或难以回退的决定时，H1 还有两个辅助产物：<code>glossary --write</code> 生成 <code>L3-intent/CONTEXT.md</code>，列出候选术语与 open/defined 状态；<code>adr --title</code> 生成 <code>L3-intent/decisions/adr/ADR-NNN-&lt;slug&gt;.md</code>。ADR 初始状态是 <code>Proposed</code>，H1 接受不会自动把它改成 <code>Accepted</code>；人接受决定时要在 ADR 里记录。它们不是必填，但只要术语会改变行为，就应在 record alignment 前定义。</p>
+
+      <h3>签署：卡片、快照与分支</h3>
+
+      <p>intent 卡始终列出 Start、Edit、Cancel 三个选项。Start 不是卡片级禁用；真正拒绝未对齐 intent 的是 <code>record-intent</code> / <code>sign</code> 里的 <code>require_alignment</code> 检查——alignment 既非 <code>aligned</code> 也未显式 <code>deferred</code> 时，命令直接失败，而不是把按钮置灰。Edit 回到 <code>assess</code>，不记录批准；Cancel 放弃 run。默认路径是 <code>record-intent</code>；高风险 run 走 <code>sign</code>，需要卡片 id 与确认码。</p>
+
+      <p>如果项目账本里已有 REQ，intent 还要在签署前选中本次覆盖的需求。<code>requirements[]</code> 不是自由文本：每个 REQ 必须已在账本中存在、状态为 <code>accepted</code>、至少有一条 acceptance，<code>revision</code> 是大于等于 1 的整数。intent 快照会记住 revision；H3 接受时再检查每个被选中的 REQ 是否都有对应的 verified WO，没覆盖就不能收口。选 REQ 发生在 <code>planning</code>，发布与升级发生在第 10 章的 closeout，二者不能混。</p>
+
+      <p>AC 还要能被 Work Order 覆盖。H3 接受时会检查每个被选中的 REQ 是否都有 verified WO；同理，intent 里的每条 AC 也应当在某个 WO 的 acceptance 里有对应项。没有 WO 承接的 AC，在执行阶段不会被任何切片执行，最后只能靠 H3 的印象补判断。</p>
+
+      <p><code>sign</code> 绑定的不是文件名，而是快照：它排除 <code>approval</code> 字段后计算 intent 哈希，并把 run id、确认短语、session、nonce 与卡片一起写入。签署之后，命令要求确认 tracked tree 干净，再创建 <code>sancai/&lt;run&gt;</code> 分支，最后才 <code>transition --to executing</code>。顺序很重要：先有快照，再把快照放到一个可隔离的分支上，而不是在脏工作区里开始执行。</p>
+
+      <p>签署完成不等于可以开始写代码。<code>record-intent</code> 或 <code>sign</code> 只把快照绑定到 run；随后还要检查 tracked tree 干净、创建 <code>sancai/&lt;run&gt;</code> 分支、把状态迁移到 <code>executing</code>。任何一步失败，流程停在 <code>planning</code>，而不是带着脏工作区进入执行。这个顺序也解释了为什么 intent 快照要排除 <code>approval</code> 字段：签名针对的是合同内容，不是审批记录本身。</p>
+
+      <p>Intent 也不是签一次就永远有效。范围、风险或预算变化时，需要新 intent 或显式 revision；旧快照与新合同不能混用。revision 进入 G0-R 的 evidence 绑定，revision 变了，旧的 integration evidence 就不能复用；requirements 的 revision 也一样，H3 收口时检查的是人签署时看到的那一版需求。</p>
+
+      <h2><span class="h2-num">5.4</span>反例：把“系统稳定运行”写成验收条件</h2>
+
+      <p>这条 AC 看起来比“测试通过”更全面，实际上比它更不可执行。“稳定”没有阈值，“核心流程”没有枚举，“明显退化”没有基线。G0 拿到它时，找不到可运行的命令；如果强行跳过，<code>ac_total</code> 与 <code>ac_passed</code> 的关系就失去意义。G3 拿到 evidence 时，无法把这条 AC 映射到任何一条 check；verifier 只能凭印象写 pass 或 fail。H3 拿到 verdict 时，也无法判断“明显退化”是否发生。</p>
+
+      <p>失败发生在第一行：验收条件没有绑定到可观察输出。正确的写法不是加形容词，而是换成可执行断言，例如“结账负载测试的 p95 小于 300ms”“迁移脚本在空库与有数据库上退出码均为 0”“旧 CLI flag 的 snapshot 输出与基线一致”。每条都要能对应一条 <code>run</code> 命令与一个 <code>expect</code> 模式。</p>
+
+      <table>
+        <caption>表 5.4 · 模糊验收与可执行验收</caption>
+        <thead>
+          <tr><th>模糊写法</th><th>缺什么</th><th>可执行替代</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>系统稳定运行</td><td>没有命令、阈值或基线</td><td>结账负载 p95 &lt; 300ms；错误率 &lt; 0.1%</td></tr>
+          <tr><td>性能更好</td><td>没有比较对象</td><td>同一 fixture 下 p95 比 baseline 低 20%</td></tr>
+          <tr><td>兼容旧接口</td><td>没有枚举旧接口</td><td>旧 CLI flag 的 snapshot 输出与基线完全一致</td></tr>
+          <tr><td>测试通过</td><td>没说明期望是否被改宽</td><td>test_policy 报告无 failed/unclassified，EC 清单为空</td></tr>
+        </tbody>
+      </table>
+
+      <p>这张表的判据不是“写得更长”，而是每条都能落到一条 <code>run</code> 命令与一个 <code>expect</code> 模式；做不到的，至少要显式标成 manual，并受 20% 上限约束。</p>
+
+      <p>第二个反例是“先签了再对齐”：用 <code>--answers "ok"</code> 记录 aligned，但没有 resolutions。当前实现会拒绝这种记录，因为它要求覆盖全部信号；即便绕过了，卡片里的 alignment 也是空的，后续无法解释“人到底同意了什么”。第三个反例是渲染卡片后又改 intent，却不重新渲染；签名绑定的是旧快照，执行的是新文件，证据链从签署那一刻就错位。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“deferred 就是批准”是错的。deferred 是带理由的显式债务，会进入卡片并保留在快照里；它不等于“这条歧义已经解决”，也不等于“后续可以随便解释”。</p>
+      </div>
+
+      <h2><span class="h2-num">5.5</span>代码坐标</h2>
+
+      <table>
+        <caption>表 5.5 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>H1 入口与阶段顺序</td><td><code>plugins/sancai-loop-plugin/commands/sancai.md</code></td><td>评估、提问、记录、签署、建分支的顺序</td></tr>
+          <tr><td>工作流总览</td><td><code>plugins/sancai-loop-plugin/skills/sancai-loop/SKILL.md</code></td><td>H1 到 H2/H3 的阶段边界</td></tr>
+          <tr><td>对齐协议</td><td><code>plugins/sancai-loop-plugin/references/intent-alignment.md</code></td><td>七个信号、候选协议、alignment 记录</td></tr>
+          <tr><td>PM 角色</td><td><code>plugins/sancai-loop-plugin/references/pm-role.md</code></td><td>PM 在 H1 的职责与禁止事项</td></tr>
+          <tr><td>Intent 校验</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_intent.py</code></td><td><code>assess_intent</code>、<code>record</code>、glossary、ADR</td></tr>
+          <tr><td>签署与快照</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code></td><td><code>validate_intent</code>、<code>cmd_sign</code>、<code>cmd_record_intent</code></td></tr>
+          <tr><td>卡片</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>intent 卡的签名、一次性与快照绑定</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">5.6</span>本章边界</h2>
+
+      <p>本章把需求账本讲到“选中 REQ 并快照进 intent”为止；REQ 的冻结、升级与发布归第 10 章的 closeout。测试与变更策略只讲字段含义与校验；EC 分类、oracle 与冻结归第 9 章。Work Order 如何从 intent 派生、<code>owned_files</code> 如何切分，是下一章的主题。</p>
+
+      <p>下一章（<a href="06-work-order.html">第 6 章</a>）从这份合同接手：既然 intent 已经写明目标、AC 与策略，下一步就是把它切成可授权的最小单元。第 8 章会说明 G0/G3 如何消费这些 AC，第 9 章会说明当期望本身需要改变时，如何把变更显式化。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>Intent 的质量不取决于写得多长，而取决于每一部分是否能落到下游机制：目标能推出计划，非目标能拒绝越界，验收能被执行，风险与预算能约束循环。做不到这四点，签署只是把模糊提前固定下来。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 05 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

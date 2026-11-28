@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 12 章 · 可观测性：状态、动作、卡片 · Sancai Loop 设计之书</title>
+<meta name="description" content="状态必须由脚本生成：SancaiStatus、next.action、卡片与时间线如何让三类观察者看到同一份事实。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="12" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">III · 控制与观察 · 12</p>
+      <h1><span class="chapter-number">12</span>可观测性：状态、动作、卡片</h1>
+      <p class="lead">状态不是一段叙述，而是一个由脚本从文件里算出来的对象；观察可以提示下一步，但不能替代授权。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">12.1</span>本章问题</h2>
+
+      <p>一个人问 PM：“到哪了？”PM 回答：“五个 Work Order 完成了三个，正在等最后一个测试。”人于是去忙别的事。四十分钟后回来，发现 Run 停在原地：第四个 WO 的 claim 还挂在 executor 名下，同时有一条 blocking escalation，等人批准一次 force push。</p>
+
+      <p>PM 没有恶意。它只是从对话记忆里组织了一句听起来合理的话。<code>run.json</code> 里的 <code>state</code> 是 <code>executing</code>，<code>claim</code> 指向 <code>WO-004</code>，<code>trigger</code> 是 <code>ESC-002</code>，<code>next.action</code> 是 <code>approve</code>。这些事实在文件里一直存在，只是没有进入那句回答。</p>
+
+      <p>本章的问题是：<strong>人和 Agent 如何在任何时候都知道“现在在哪、下一步是什么、谁能做什么”，而不依赖谁还记得？</strong></p>
+      <p>注意这里的“知道”不是“知道一个百分比”。进度百分比可以是对的，但仍然无法回答“为什么停”“下一步谁来做什么”。一个只报 3/5 的界面，会把人引向“再等等”的默认动作；而 <code>trigger</code> 与 <code>next.action</code> 会把人引向“现在需要你批准一次不可逆动作”。</p>
+
+
+      <h2><span class="h2-num">12.2</span>设计推导：一个对象，三种窗口</h2>
+
+      <p>观察要回答四个问题：现在在哪（<code>state</code>）、为什么停在这里（<code>claim</code> 与 <code>trigger</code>）、下一步允许做什么（<code>next.action</code>）、谁能做（<code>allowed</code> / <code>forbidden</code>）。如果每个界面各自拼一套答案，<code>status</code>、卡片和 Agent 看到的状态就会互相矛盾。</p>
+
+      <p>所以先约束事实源。<code>state</code> 只来自 <code>run.json</code>；<code>stage</code> 与 <code>layer</code> 是 <code>state</code> 的展示映射；<code>progress</code> 来自 Work Order 与 gate 结果；<code>next</code> 由状态机、claim 与 escalation 共同计算。模型可以解释这些字段，但不能生成它们。设计意图是让“模型叙述”成为第四个、也是最不可靠的观察源，并被排除在状态对象之外。</p>
+
+      <p>接着约束观察者。人有决策节奏，Agent 有回合节奏，审计者有事后复盘节奏。三者不该共用同一种输出：给人一行摘要和一张卡，给 Agent 每回合一行状态，给审计者一条追加式事件流。它们共享同一个 <code>SancaiStatus</code>，只是取景不同。</p>
+
+      <p>这也不是一个 dashboard 问题。实时面板要求持续采集、存储与渲染，成本和故障面都会扩大；而 MVP 是单仓库、单写者、串行，真正需要的只是“在决策点看到正确的一行”。设计意图是先用最低成本把事实源统一，再按观察者的节奏分发；当前实现没有 daemon、数据库或实时面板。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 12.1 · 三类观察者 × 三种模式</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 12.1 · 三类观察者 × 三种模式，窄屏可横向滑动">
+<svg viewBox="0 0 920 430" role="img" aria-labelledby="fig12-1-title fig12-1-desc">
+          <title id="fig12-1-title">同一状态对象，按观察者的节奏分成 push、pull、post-hoc 三种窗口</title>
+          <desc id="fig12-1-desc">人类在决策点看卡片和一行状态；Agent 每回合收到 push 状态行，也能 pull status --json；审计者事后读 events.jsonl 与 timeline。三列共享同一个 SancaiStatus，因此不会出现三套互相矛盾的事实。</desc>
+          <defs>
+            <marker id="fig12-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+            </marker>
+          </defs>
+
+          <text x="250" y="58" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">push · 状态变化时</text>
+          <text x="470" y="58" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">pull · 主动查询</text>
+          <text x="730" y="58" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">post-hoc · 事后复盘</text>
+
+          <text x="95" y="130" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">人</text>
+          <text x="95" y="150" text-anchor="middle" class="svg-soft" style="font-size:12px">决策节奏</text>
+
+          <text x="95" y="247" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">Agent</text>
+          <text x="95" y="267" text-anchor="middle" class="svg-soft" style="font-size:12px">回合节奏</text>
+
+          <text x="95" y="352" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">审计者</text>
+          <text x="95" y="372" text-anchor="middle" class="svg-soft" style="font-size:12px">事后节奏</text>
+
+          <rect x="170" y="90" width="160" height="80" rx="10" class="svg-box-accent"/>
+          <text x="250" y="118" text-anchor="middle" class="svg-ink" style="font-size:13px">决策卡 + 一行状态</text>
+          <text x="250" y="140" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 / H2 / H3 才弹</text>
+          <text x="250" y="158" text-anchor="middle" class="svg-soft" style="font-size:12px">不做每回合播报</text>
+
+          <rect x="390" y="90" width="160" height="80" rx="10" class="svg-box-teal"/>
+          <text x="470" y="118" text-anchor="middle" class="svg-ink" style="font-size:13px">card / status</text>
+          <text x="470" y="140" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">sancai_state.py</text>
+          <text x="470" y="158" text-anchor="middle" class="svg-soft" style="font-size:12px">带 Run、动作、快照</text>
+
+          <rect x="650" y="90" width="160" height="80" rx="10" class="svg-box-teal svg-dash"/>
+          <text x="730" y="118" text-anchor="middle" class="svg-ink" style="font-size:13px">timeline</text>
+          <text x="730" y="140" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">events.jsonl</text>
+          <text x="730" y="158" text-anchor="middle" class="svg-soft" style="font-size:12px">只读，不可回写</text>
+
+          <rect x="170" y="205" width="160" height="80" rx="10" class="svg-box-blue"/>
+          <text x="250" y="233" text-anchor="middle" class="svg-ink" style="font-size:13px">每回合一行状态</text>
+          <text x="250" y="255" text-anchor="middle" class="svg-soft" style="font-size:12px">指纹未变则去重</text>
+          <text x="250" y="273" text-anchor="middle" class="svg-soft" style="font-size:12px">状态变化立即注入</text>
+
+          <rect x="390" y="205" width="160" height="80" rx="10" class="svg-box-blue"/>
+          <text x="470" y="233" text-anchor="middle" class="svg-ink" style="font-size:13px">status --json</text>
+          <text x="470" y="255" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">SancaiStatus</text>
+          <text x="470" y="273" text-anchor="middle" class="svg-soft" style="font-size:12px">冲突时以脚本为准</text>
+
+          <rect x="650" y="205" width="160" height="80" rx="10" class="svg-box-blue"/>
+          <text x="730" y="233" text-anchor="middle" class="svg-ink" style="font-size:13px">自查</text>
+          <text x="730" y="255" text-anchor="middle" class="svg-soft" style="font-size:12px">读事件，不读记忆</text>
+          <text x="730" y="273" text-anchor="middle" class="svg-soft" style="font-size:12px">用于解释差异</text>
+
+          <rect x="170" y="315" width="160" height="70" rx="10" class="svg-box"/>
+          <text x="250" y="342" text-anchor="middle" class="svg-soft" style="font-size:12px">不适用</text>
+          <text x="250" y="362" text-anchor="middle" class="svg-soft" style="font-size:12px">人不该被持续推送</text>
+
+          <rect x="390" y="315" width="160" height="70" rx="10" class="svg-box-teal"/>
+          <text x="470" y="342" text-anchor="middle" class="svg-ink" style="font-size:13px">position / next</text>
+          <text x="470" y="362" text-anchor="middle" class="svg-soft" style="font-size:12px">与 status 同语义</text>
+
+          <rect x="650" y="315" width="160" height="70" rx="10" class="svg-box-teal"/>
+          <text x="730" y="342" text-anchor="middle" class="svg-ink" style="font-size:13px">timeline --last 20</text>
+          <text x="730" y="362" text-anchor="middle" class="svg-soft" style="font-size:12px">还原谁改了什么</text>
+
+          <text x="460" y="414" text-anchor="middle" class="svg-ink" style="font-size:12px">三列读同一个 SancaiStatus；窗口不同，事实源相同。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>人不是每回合看状态，而是在决策点看卡片；Agent 每回合拿到的是一行可执行状态；审计者只在事后读事件。三列共享同一对象，所以“看到的”不会互相打架。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">12.3</span>机制一：状态对象的字段来源</h2>
+
+      <p><code>sancai_graph.py position()</code> 返回的对象带 <code>schema_version: "sancai.status.v1"</code>，字段包括 <code>state</code>、<code>stage</code>、<code>layer</code>、<code>progress</code>（<code>verified/total</code>）、<code>progress_detail</code>、<code>claim</code>、<code>control</code>、<code>trigger</code>、<code>next</code> 与 <code>open_escalations</code>。规范入口 <code>status --json</code>（内部由 <code>sancai_graph.py status_object()</code> 组装）在此基础上注入 <code>active</code>、<code>updated_at</code> 与若干兼容字段。每个字段都有唯一来源，模型没有写入位置。</p>
+
+      <table>
+        <caption>表 12.1 · SancaiStatus 的字段与来源</caption>
+        <thead>
+          <tr><th>字段</th><th>来源</th><th>读法</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>state</code></td><td><code>run.json</code></td><td>只读；不由模型推断</td></tr>
+          <tr><td><code>stage</code> / <code>layer</code></td><td><code>state</code> 的固定映射</td><td>planning→L3；executing 有 blocking escalation→L3、有 claim→L1、否则 L2；integrating→L2；reviewing→L3；终态无层</td></tr>
+          <tr><td><code>progress</code></td><td>Work Order 与 gate 结果</td><td><code>verified/total</code>；不是执行者自报</td></tr>
+          <tr><td><code>claim</code></td><td><code>run.json</code> 的 active claim</td><td>无 claim 时为 <code>null</code></td></tr>
+          <tr><td><code>trigger</code></td><td>当前 blocking escalation</td><td>无则为 <code>null</code></td></tr>
+          <tr><td><code>next</code></td><td>状态机 + claim + escalation</td><td>含 <code>action</code>、<code>reason</code>、<code>check</code>、<code>allowed</code>、<code>forbidden</code></td></tr>
+          <tr><td><code>active</code></td><td><code>status_object()</code> 读取 <code>.sancai/active</code></td><td><code>valid=false</code> 表示指针指向终态 Run</td></tr>
+        </tbody>
+      </table>
+
+      <p><code>next.action</code> 的取值由状态机给出，完整枚举为 <code>start</code>、<code>approve</code>、<code>accept</code>、<code>dispatch</code>、<code>wait</code>、<code>none</code>、<code>budget-grant</code>、<code>integration</code>、<code>integration-failed</code> 与 <code>review</code>。<code>wait</code> 不允许是死胡同，它必须带 <code>reason</code>（等谁、等什么）与 <code>check</code>（用哪条命令确认），否则 Agent 只能真的停下。<code>dispatch</code> 表示存在待派发的 WO；<code>budget-grant</code> 表示 Run 已 <code>paused</code>、需要人类上调预算；<code>integration</code> / <code>integration-failed</code> / <code>review</code> 分别对应 Run 级集成门待通过、已失败与通过后转入 <code>reviewing</code>。<code>none</code> 表示当前没有可执行的下一步——终态，或没有可派发 WO 的等待态；它不是“已完成”的同义词。</p>
+
+      <p><code>allowed</code> / <code>forbidden</code> 是粗粒度动作集，来源是状态机，不是命令白名单。<code>executing + claim</code> 时 <code>allowed</code> 包含 <code>owned write</code>，但这只是提示；真正决定一次写入能否发生的是 capability 表与 active claim 的 <code>owned_files</code>。把状态行里的 <code>allowed</code> 当成权限，是本章最常见的误读。</p>
+
+      <p>另外两个字段容易被忽略：<code>progress_detail</code> 把 <code>verified/total</code> 展开到每个 WO 的 gate 结果，用来解释“为什么是 3/5”；<code>control</code> 给出预算消耗、是否 paused 与最近一次无进展指纹。它们同样是派生值，不是执行者的进度汇报。<code>status</code> 显示 3/5 时，应该能追到三个 verified 的 WO id 与对应 verdict，而不是只看到一句“已完成三个”。</p>
+
+      <p>还有一个容易忽略的字段：<code>updated_at</code>。它由脚本写入，不是模型填的时间戳。当两个观察面给出的时间不一致时，较新的那个不一定更对；先看它是否由同一脚本生成，再看 <code>state</code> 与 <code>claim</code> 是否来自同一份 <code>run.json</code>。</p>
+
+      <h2><span class="h2-num">12.4</span>机制二：push，让一行状态可执行</h2>
+
+      <p>push 模式由 <code>UserPromptSubmit</code> hook 调用 <code>sancai_hook.py --status-line</code> 实现。当前输出格式是 <code>Sancai {run} | {state} | {stage} | {progress} | next={action}</code>，有 open escalation 时追加 <code>| esc=...</code>。它不输出完整 graph，因为每回合注入一张图会把 token 成本变成新的噪声源。</p>
+      <p>一行状态的长度约束也有机制含义：它必须能在不打断阅读的情况下被扫完，因此只保留 <code>state</code>、<code>stage</code>、<code>progress</code>、<code>next</code> 与 escalation 数量。更细的 WO 明细、claim 年龄与证据路径留在 pull 接口里，由需要的人主动查。把状态行做成“完整 dashboard”会让每个回合都为不需要的信息付费，也会让真正变化的字段淹没在固定噪声里。</p>
+
+
+      <p>去重靠指纹，而不是靠“感觉这条重要”。指纹由 <code>run | state | claim.wo | progress_detail.verified | open_escalations | next.action</code> 组成；指纹变化立即注入，未变化时最多每三个回合重复一次。没有 active Run 时不输出；终态 Run 只注入一次“已结束”，避免每个回合都提醒一个已经完成的任务。</p>
+
+      <p>这条状态行对 Agent 是“当前状态的唯一事实源”。如果它缺失，或者与脚本输出冲突，Agent 必须运行 <code>sancai_state.py status --json</code>，而不是根据对话记忆补全。设计意图是让每个回合都从同一份事实开始；当前实现仍依赖 Agent 遵守这条使用规则，hook 不会因为 Agent 忽略状态行而拒绝它。</p>
+
+      <h2><span class="h2-num">12.5</span>机制三：pull 与 post-hoc，查询和复盘</h2>
+
+      <p>pull 模式有三个入口：<code>sancai_state.py status [--run &lt;run&gt;] [--json]</code> 是规范入口；<code>sancai_graph.py position</code> 保留为人类别名，内部复用同一对象；<code>sancai_graph.py next --json</code> 只取 <code>next</code> 字段，方便脚本判断。三者语义一致，避免出现“status 说 executing、position 说 reviewing”的两套事实。</p>
+
+      <p>post-hoc 模式读 <code>events.jsonl</code> 与 <code>timeline</code>。事件是追加式的，记录工具、会话、参数键、命令、路径与 response_sha；<code>graph.json</code> 是从事件派生的读模型，<code>timeline --last 20</code> 只是按顺序取出最近事件。审计者可以用它还原“谁在什么时候、把什么从什么状态改到什么状态”，但不能用时间线反向授权一次动作。</p>
+
+      <p>这三类模式解决的是不同延迟的问题：push 解决“Agent 下一个回合不知道在哪”，pull 解决“人或脚本需要按需确认”，post-hoc 解决“事后要解释差异”。它们共享 <code>SancaiStatus</code>，所以同一个 <code>state</code> 不会在三个地方有三种说法；它们也共享同一个限制：观察不产生授权。</p>
+      <p>审计者不需要读完整对话，就能从事件还原“哪次写入发生在哪条 claim 下、命令是什么、产物的哈希是否变化”。这也是为什么读模型不能反向写事件：如果它可以，复盘就不再是事实，而是第二次叙述。</p>
+      <p>事件量也需要约束。MVP 只追加结构化字段，不把完整输出写进事件流；输出哈希与 <code>output_head</code> 留在 evidence 里，事件只保留定位信息。这样时间线可以在一次查询里读完，审计者再按需打开对应的 evidence 文件。</p>
+
+
+
+      <h2><span class="h2-num">12.6</span>机制四：卡片与 active 指针</h2>
+
+      <p>卡片是人的唯一决策界面。<code>sancai_card.py</code> 根据状态渲染 <code>intent</code>、<code>approve</code>、<code>out-of-scope</code>、<code>ambiguous</code>、<code>accept</code>、<code>blocked</code> 或 <code>status</code> 卡；可执行卡带一对绑定：<code>Card CARD-xxxxxxxxxxxx</code> 与 <code>Code xxxxxxxx</code>。卡片绑定 Run、当前动作与状态快照；id 与 code 单次使用，有默认 T2 的 3 秒 dwell tier。它的作用是阻止“批准另一张卡”，不是让人相信卡上的每一个字。</p>
+
+      <p>卡片的类型对应不同的决策，而不是不同的美观程度：<code>intent</code> 卡在 H1 展示 AC 命令与期望；<code>approve</code> 卡在 H2 展示原始动作、目标与不可逆后果；<code>accept</code> 卡在 H3 展示 WO、gate、findings 与 closeout 计划；<code>blocked</code> 卡解释为什么当前不能继续；<code>status</code> 卡只读。卡片不承担“第二事实源”的职责：卡上的数字来自 <code>SancaiStatus</code> 与门禁结果，消费时 harness 会重新校验绑定，而不是相信卡片自己。</p>
+
+      <p>dwell tier 是防误触，不是安全边界。默认 T2 的 3 秒只让“刚渲染就提交”的误操作被拒绝；更高风险等级可以延长到 10 秒或 60 秒，但它不增加第二个审批人，也不阻止一个已经决定批准的人等待。批准疲劳仍然存在，这是残余风险，不是卡片能解决的问题。</p>
+
+      <p>卡片的失败分支也很具体：缺失、错误、被篡改或已经使用的 code 都会被拒绝；dwell tier 未到时会提示“too fresh”，正确反应是等待，而不是循环重试去绕过它。卡片消费后不会复活，同一轮重试必须重新渲染一张新卡。<code>status</code> 卡在不需要人动作时会直接打印“No action needed from you”，这是观察，不是批准。</p>
+
+      <p><code>.sancai/active</code> 是另一个容易产生错觉的对象。它是一个 JSON 指针：<code>init</code> 写入，<code>transition</code> 更新 <code>state</code>，<code>accept</code> / <code>abandon</code> 在指向本 Run 时清空；<code>status</code> 读到指向终态的指针时标记 <code>active.valid=false</code>，并显示“上次 Run 已结束”。<code>init</code> 遇到已有非终态 active 会拒绝，除非显式 <code>--takeover</code>。这条规则防止两个 Run 同时把自己当成当前 Run，也防止一个已经放弃的 Run 继续出现在每个回合的状态行里。</p>
+
+      <p><code>graph.json</code> 与 <code>timeline</code> 同属读模型，见 12.5；读模型可以重建，不能反过来授权状态。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 12.2 · 状态对象的解剖</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 12.2 · 状态对象的解剖，窄屏可横向滑动">
+<svg viewBox="0 0 920 400" role="img" aria-labelledby="fig12-2-title fig12-2-desc">
+          <title id="fig12-2-title">状态由文件派生，模型叙述被排除在事实源之外</title>
+          <desc id="fig12-2-desc">左侧 run.json、claim、escalation 与 active 指针进入 SancaiStatus；右侧分出状态行、卡片与时间线三个观察面。模型的对话记忆被一个红色叉挡在对象之外，说明它不能写入状态。</desc>
+          <defs>
+            <marker id="fig12-2-m-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--teal)"/>
+            </marker>
+            <marker id="fig12-2-m-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--accent)"/>
+            </marker>
+          </defs>
+
+          <rect x="30" y="55" width="170" height="58" rx="10" class="svg-box-teal"/>
+          <text x="115" y="80" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">run.json</text>
+          <text x="115" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">state / claim</text>
+
+          <rect x="30" y="135" width="170" height="58" rx="10" class="svg-box-teal"/>
+          <text x="115" y="160" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">escalations</text>
+          <text x="115" y="180" text-anchor="middle" class="svg-soft" style="font-size:12px">trigger / blocking</text>
+
+          <rect x="30" y="215" width="170" height="58" rx="10" class="svg-box-teal"/>
+          <text x="115" y="240" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">.sancai/active</text>
+          <text x="115" y="260" text-anchor="middle" class="svg-soft" style="font-size:12px">指针是否有效</text>
+
+          <rect x="30" y="295" width="170" height="58" rx="10" class="svg-box-teal"/>
+          <text x="115" y="320" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">WO + gates</text>
+          <text x="115" y="340" text-anchor="middle" class="svg-soft" style="font-size:12px">verified / total</text>
+
+          <rect x="300" y="115" width="220" height="180" rx="14" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="410" y="150" text-anchor="middle" class="svg-ink" style="font-size:16px;font-weight:650">SancaiStatus</text>
+          <text x="410" y="176" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">sancai.status.v1</text>
+          <text x="410" y="202" text-anchor="middle" class="svg-soft" style="font-size:12px">state · stage · layer</text>
+          <text x="410" y="224" text-anchor="middle" class="svg-soft" style="font-size:12px">progress · claim · trigger</text>
+          <text x="410" y="246" text-anchor="middle" class="svg-soft" style="font-size:12px">next · allowed · forbidden</text>
+          <text x="410" y="272" text-anchor="middle" class="svg-soft" style="font-size:12px">由脚本计算，模型不写</text>
+
+          <rect x="610" y="55" width="180" height="58" rx="10" class="svg-box"/>
+          <text x="700" y="80" text-anchor="middle" class="svg-ink" style="font-size:13px">一行状态</text>
+          <text x="700" y="100" text-anchor="middle" class="svg-soft" style="font-size:12px">push 给 Agent</text>
+
+          <rect x="610" y="135" width="180" height="58" rx="10" class="svg-box-accent"/>
+          <text x="700" y="160" text-anchor="middle" class="svg-ink" style="font-size:13px">决策卡</text>
+          <text x="700" y="180" text-anchor="middle" class="svg-soft" style="font-size:12px">人在 H1/H2/H3 看</text>
+
+          <rect x="610" y="215" width="180" height="58" rx="10" class="svg-box"/>
+          <text x="700" y="240" text-anchor="middle" class="svg-ink" style="font-size:13px">timeline</text>
+          <text x="700" y="260" text-anchor="middle" class="svg-soft" style="font-size:12px">审计者事后读</text>
+
+          <rect x="610" y="295" width="180" height="58" rx="10" class="svg-box-danger"/>
+          <text x="700" y="320" text-anchor="middle" class="svg-ink" style="font-size:13px">模型对话记忆</text>
+          <text x="700" y="340" text-anchor="middle" class="svg-soft" style="font-size:12px">不是状态来源</text>
+
+          <line x1="200" y1="84" x2="300" y2="150" class="svg-teal" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+          <line x1="200" y1="164" x2="300" y2="182" class="svg-teal" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+          <line x1="200" y1="244" x2="300" y2="228" class="svg-teal" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+          <line x1="200" y1="324" x2="300" y2="260" class="svg-teal" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+
+          <line x1="520" y1="150" x2="610" y2="88" class="svg-line" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+          <line x1="520" y1="190" x2="610" y2="164" class="svg-accent" stroke-width="2" marker-end="url(#fig12-2-m-accent)"/>
+          <line x1="520" y1="230" x2="610" y2="240" class="svg-line" stroke-width="2" marker-end="url(#fig12-2-m-teal)"/>
+
+          <line x1="620" y1="306" x2="648" y2="334" class="svg-danger" stroke-width="2.5"/>
+          <line x1="648" y1="306" x2="620" y2="334" class="svg-danger" stroke-width="2.5"/>
+          <text x="586" y="380" text-anchor="middle" class="svg-ink" style="font-size:12px">记忆只能解释状态，不能产生状态</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>左侧四个文件是唯一输入，右侧三个界面是同一对象的取景。右下角的红叉说明：对话记忆可以被引用，但不能成为 <code>state</code> 或 <code>next</code> 的来源。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">12.7</span>反例</h2>
+
+      <p>一个常见做法是让 PM 在每轮开始时自己总结：“已完成 3/5，正在等待。”这句话可能对，也可能停留在上一轮。失败点不在语气，而在来源：它绕过了 <code>claim</code>、<code>trigger</code> 与 <code>next.action</code>，把“我记得”放到了与文件同等的地位。</p>
+
+      <p>另一个做法是把状态行里的 <code>allowed: ["write"]</code> 当成写权限。失败点在下一层：状态行没有检查 <code>owned_files</code>，也没有检查工具是否在能力表里；真正拒绝越界写入的是 capability 与 claim，而不是这行提示。</p>
+
+      <p>还有一种更隐蔽的失败：active 指针指向一个已经 <code>abandoned</code> 的 Run，而 Agent 仍然从这行状态里推断“还有活跃任务”。旧实现里 <code>.sancai/active</code> 不被清理，<code>status</code> 默认显示它；现在的对象会给出 <code>active.valid=false</code> 并显示“上次 Run 已结束”，但前提是观察者读的是这个字段，而不是只看 run id。指针的有效性必须与 <code>state</code> 一起读，单看 run id 会把历史当成现在。</p>
+      <p>当三个观察面不一致时，处理顺序也应固定：先跑 <code>status --json</code>，再对照 <code>events.jsonl</code> 的最近事件，最后才回看对话。反过来做——先相信记忆，再用状态去“解释”差异——会把观察变成事后合理化。状态对象的价值不在于它永远正确，而在于它提供了一个可以被同一套命令复核的基准。</p>
+
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“状态行说 allowed，所以可以做”与“卡片显示了，所以已经批准”是两种不同的错误。前者把观察当授权，后者把展示当消费；卡片的 id/code 只有在人类确认并被 harness 消费后才改变状态。</p>
+      </div>
+
+      <h2><span class="h2-num">12.8</span>代码坐标</h2>
+
+      <table>
+        <caption>表 12.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>状态对象</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_graph.py</code></td><td><code>position()</code> 的字段与 <code>next</code> 计算</td></tr>
+          <tr><td>状态注入</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td><code>--status-line</code> 与指纹去重</td></tr>
+          <tr><td>卡片渲染</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_card.py</code></td><td>卡片类型与绑定</td></tr>
+          <tr><td>卡片签名/消费</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>MAC、dwell tier、单次使用</td></tr>
+          <tr><td>设计说明</td><td><code>docs/sancai/design/observability-design.md</code></td><td>三类观察者与字段规则</td></tr>
+          <tr><td>入口说明</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>状态行格式与命令</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout note">
+        <p class="callout-title">版本提示</p>
+        <p><code>docs/sancai/design/observability-design.md</code> 的示例里仍写 <code>aitl.status.v1</code>；当前代码返回 <code>sancai.status.v1</code>。写作与集成以代码为准，设计文档的状态头需要资料编辑确认后再统一。</p>
+      </div>
+
+      <h2><span class="h2-num">12.9</span>本章边界</h2>
+
+      <p>本章只讲“如何观察”和“观察为什么不能授权”。谁在什么时候读哪一种视图、角色之间如何保持独立，归第 13 章；hook 与 capability 如何真正拒绝一次调用，归第 14 章。下一章从“谁在看”转向“谁能判断”。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 12 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

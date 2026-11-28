@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>附录 C · 命令与脚本 · Sancai Loop 设计之书</title>
+<meta name="description" content="人类五个入口、脚本清单、前置状态、写入产物与 agent 禁用命令的速查。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="C" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">附录 · C</p>
+      <h1><span class="chapter-number">C</span>命令与脚本</h1>
+      <p class="lead">先看谁在做决定，再看该敲哪条命令。人类只需要五个入口；其余命令按阶段属于 PM、executor、verifier 或 harness 内部。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">C.1</span>人类只需要五个入口</h2>
+
+      <table>
+        <caption>表 C.1 · <code>/sancai</code> 的五个子命令</caption>
+        <thead>
+          <tr><th>子命令</th><th>阶段</th><th>做什么</th><th>前置状态</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>/sancai start &lt;goal&gt;</code></td><td>H1</td><td>起草并确认 intent，随后自动进入执行循环</td><td>无 active run，或当前 run 可被接管</td></tr>
+          <tr><td><code>/sancai approve &lt;ESC-ID&gt;</code></td><td>H2</td><td>批准一个 escalation；必要时铸造一次性能力 token</td><td>存在 blocking escalation</td></tr>
+          <tr><td><code>/sancai accept</code></td><td>H3</td><td>接受 run 结果并发布项目账本</td><td><code>reviewing</code>，所有门禁与 finding 已满足</td></tr>
+          <tr><td><code>/sancai status</code></td><td>任意</td><td>只读状态、下一步与卡片</td><td>无</td></tr>
+          <tr><td><code>/sancai abandon &lt;reason&gt;</code></td><td>任意非终态</td><td>放弃 run，保留审计记录</td><td>run 非 <code>accepted</code> / <code>abandoned</code></td></tr>
+        </tbody>
+      </table>
+
+      <p><code>run</code> 与 <code>check</code> 不是人类命令。H1 之后，PM 自动执行 <code>add-wo</code> → <code>claim</code> → executor → G0 → G3 → gate。让人手动输入 <code>run</code> 或 <code>check</code>，等于把 harness 的内部步骤暴露成人类负担。</p>
+
+      <h2><span class="h2-num">C.2</span>命令地图：阶段乘角色</h2>
+
+      <figure class="figure">
+        <span class="figure-label">图 C.1 · 谁在哪个阶段敲哪类命令</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 C.1 · 谁在哪个阶段敲哪类命令，窄屏可横向滑动">
+          <svg viewBox="0 0 920 380" style="min-width:680px" role="img" aria-labelledby="figC-1-title figC-1-desc">
+            <title id="figC-1-title">四个阶段与四类执行者的命令分工，人类入口只出现在 H1、H2 与 H3</title>
+            <desc id="figC-1-desc">列是 H1、WO 循环、G0-R、H3 四个阶段，行是人类、PM 与 harness、executor、verifier。人类只签署或验收；PM 推动状态与门禁；executor 只写代码和 EC 提案；verifier 只读证据并写 verdict。虚线标出 agent 不能直接执行的决策命令。</desc>
+            <defs>
+              <marker id="figC-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <text x="180" y="40" text-anchor="middle" class="svg-label">H1 · Intent</text>
+            <text x="390" y="40" text-anchor="middle" class="svg-label">WO 循环</text>
+            <text x="600" y="40" text-anchor="middle" class="svg-label">G0-R · 整跑</text>
+            <text x="810" y="40" text-anchor="middle" class="svg-label">H3 · 验收</text>
+
+            <text x="20" y="104" class="svg-label">人</text>
+            <text x="20" y="190" class="svg-label">PM</text>
+            <text x="20" y="276" class="svg-label">executor</text>
+            <text x="20" y="350" class="svg-label">verifier</text>
+
+            <rect x="105" y="70" width="150" height="56" rx="10" class="svg-box-accent"/>
+            <text x="180" y="94" text-anchor="middle" class="svg-mono svg-ink">sign / record-intent</text>
+            <text x="180" y="112" text-anchor="middle" class="svg-small">经 decide.py + 宿主提示</text>
+
+            <rect x="315" y="70" width="150" height="56" rx="10" class="svg-box"/>
+            <text x="390" y="94" text-anchor="middle" class="svg-small">无人类步骤</text>
+            <text x="390" y="112" text-anchor="middle" class="svg-small">只有升级时进 H2</text>
+
+            <rect x="525" y="70" width="150" height="56" rx="10" class="svg-box"/>
+            <text x="600" y="94" text-anchor="middle" class="svg-small">无人类步骤</text>
+            <text x="600" y="112" text-anchor="middle" class="svg-small">失败回流 executing</text>
+
+            <rect x="735" y="70" width="150" height="56" rx="10" class="svg-box-accent"/>
+            <text x="810" y="94" text-anchor="middle" class="svg-mono svg-ink">accept / abandon</text>
+            <text x="810" y="112" text-anchor="middle" class="svg-small">accept 消费 card</text>
+
+            <rect x="105" y="150" width="150" height="56" rx="10" class="svg-box-teal"/>
+            <text x="180" y="174" text-anchor="middle" class="svg-mono svg-ink">init / transition</text>
+            <text x="180" y="192" text-anchor="middle" class="svg-small">assess / record</text>
+
+            <rect x="315" y="150" width="150" height="56" rx="10" class="svg-box-teal"/>
+            <text x="390" y="174" text-anchor="middle" class="svg-mono svg-ink">add-wo / claim</text>
+            <text x="390" y="192" text-anchor="middle" class="svg-small">check_ac / gate</text>
+
+            <rect x="525" y="150" width="150" height="56" rx="10" class="svg-box-teal"/>
+            <text x="600" y="174" text-anchor="middle" class="svg-mono svg-ink">integration check</text>
+            <text x="600" y="192" text-anchor="middle" class="svg-small">evidence_problems</text>
+
+            <rect x="735" y="150" width="150" height="56" rx="10" class="svg-box-teal"/>
+            <text x="810" y="174" text-anchor="middle" class="svg-mono svg-ink">closeout plan</text>
+            <text x="810" y="192" text-anchor="middle" class="svg-small">resume 仅恢复</text>
+
+            <rect x="315" y="236" width="150" height="56" rx="10" class="svg-box-blue"/>
+            <text x="390" y="260" text-anchor="middle" class="svg-mono svg-ink">写代码 / 测试</text>
+            <text x="390" y="278" text-anchor="middle" class="svg-small">change propose</text>
+
+            <rect x="735" y="236" width="150" height="56" rx="10" class="svg-box"/>
+            <text x="810" y="260" text-anchor="middle" class="svg-small">不执行决策命令</text>
+
+            <rect x="315" y="312" width="150" height="50" rx="10" class="svg-box-teal"/>
+            <text x="390" y="334" text-anchor="middle" class="svg-mono svg-ink">verdict write</text>
+            <text x="390" y="350" text-anchor="middle" class="svg-small">只读证据</text>
+
+            <rect x="525" y="312" width="150" height="50" rx="10" class="svg-box-teal"/>
+            <text x="600" y="334" text-anchor="middle" class="svg-small">science audit</text>
+            <text x="600" y="350" text-anchor="middle" class="svg-small">fresh one-shot</text>
+
+            <line x1="255" y1="98" x2="315" y2="178" class="svg-danger svg-dash" stroke-width="1.5" marker-end="url(#figC-1-m-danger)"/>
+            <text x="272" y="150" class="svg-small">禁止</text>
+            <text x="450" y="302" text-anchor="middle" class="svg-small">executor 不运行 gate；verifier 不修改代码。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>人类只出现在 H1 与 H3 两列；H2 是条件出现的第三个人类入口。PM 与 harness 负责其余状态推进，executor 与 verifier 各自只有一条写入路径。图中的“禁止”不是建议，是 hook 与 capability 的拒绝规则。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">C.3</span>脚本清单</h2>
+
+      <table>
+        <caption>表 C.2 · <code>scripts/</code> 下的 21 个脚本</caption>
+        <thead>
+          <tr><th>脚本</th><th>主要子命令</th><th>用途</th><th>典型执行者</th><th>写入</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>sancai_state.py</code></td><td><code>init</code>、<code>transition</code>、<code>add-wo</code>、<code>claim</code>、<code>release</code>、<code>wo-transition</code>、<code>status</code>、<code>progress</code>、<code>event</code></td><td>run 与 WO 状态、claim、进度</td><td>PM / harness</td><td><code>run.json</code>、<code>progress.md</code>、events</td></tr>
+          <tr><td><code>sancai_state.py</code></td><td><code>sign</code>、<code>record-intent</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code></td><td>人类决策落地</td><td>人类，经宿主提示或 TTY</td><td>签署快照、状态、budget grants</td></tr>
+          <tr><td><code>sancai_intent.py</code></td><td><code>assess</code>、<code>questions</code>、<code>record</code>、<code>glossary</code>、<code>adr</code></td><td>H1 歧义评估与 alignment 记录</td><td>PM</td><td>intent、research 记录、CONTEXT.md / ADR</td></tr>
+          <tr><td><code>sancai_decide.py</code></td><td><code>record-intent</code>、<code>sign</code>、<code>approve</code>、<code>reject</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code>、<code>verifier-prepare</code>、<code>mint</code></td><td>唯一 agent 可用的人类决策入口；hook 将其变成宿主 permission prompt</td><td>agent 发起，人类确认</td><td>与对应状态命令相同</td></tr>
+          <tr><td><code>sancai_human.py</code></td><td><code>sign</code>、<code>approve</code>、<code>reject</code>、<code>accept</code></td><td>TTY fallback；agent Bash 禁用</td><td>人类终端</td><td>同决策命令</td></tr>
+          <tr><td><code>sancai_escalate.py</code></td><td><code>new</code>、<code>list</code>、<code>approve</code>、<code>reject</code></td><td>H2 escalation 的创建与处置</td><td><code>new</code>/<code>list</code> 由 PM；approve/reject 人类</td><td><code>decisions/escalations/</code></td></tr>
+          <tr><td><code>sancai_requirements.py</code></td><td><code>init</code>、<code>capture</code>、<code>list</code>、<code>promote</code>、<code>accept</code>、<code>defer</code>、<code>reject</code>、<code>select</code>、<code>blueprint</code>、<code>status</code></td><td>项目账本与 H1 选需求</td><td>PM；promote/accept/defer/reject 人类</td><td><code>.sancai/project/</code> 或 run-local staging</td></tr>
+          <tr><td><code>sancai_check_ac.py</code></td><td>无子命令</td><td>G0：跑 acceptance、hidden、tests、coverage、变更治理</td><td>PM / harness</td><td><code>evidence/&lt;wo&gt;.json</code></td></tr>
+          <tr><td><code>sancai_tests.py</code></td><td>被 <code>check_ac</code> 调用</td><td>解析测试与覆盖率报告</td><td>harness 内部</td><td>不直接写证据</td></tr>
+          <tr><td><code>sancai_change.py</code></td><td><code>propose</code></td><td>提交 Expected Change 草稿；校验 protected path 与 scope</td><td>executor</td><td><code>L1-code/expected-changes/&lt;wo&gt;/</code></td></tr>
+          <tr><td><code>sancai_gate.py</code></td><td>无子命令（<code>--apply</code>）</td><td>G3：检查 evidence、verdict、独立性、attestation、科学审计、EC，写 gate 与 WO 状态</td><td>PM / harness</td><td><code>gates/&lt;wo&gt;.json</code>、<code>run.json</code></td></tr>
+          <tr><td><code>sancai_verdict.py</code></td><td><code>prepare</code>、<code>write</code>、<code>list</code></td><td>生成一次性 verifier token；写 verdict</td><td><code>prepare</code> 人类；<code>write</code> verifier</td><td><code>tokens/</code>、<code>verdicts/&lt;wo&gt;.json</code></td></tr>
+          <tr><td><code>sancai_science.py</code></td><td><code>detect</code>、<code>check</code>、<code>record-audit</code></td><td>检测科学信号；记录 G3 科学审计</td><td>PM / science-auditor</td><td><code>science-audit/&lt;wo&gt;.json</code></td></tr>
+          <tr><td><code>sancai_integration.py</code></td><td><code>check</code>、<code>status</code></td><td>G0-R：运行整跑命令并写内容绑定的 evidence</td><td>PM / harness</td><td><code>integration/evidence.json</code>、<code>attempts/</code></td></tr>
+          <tr><td><code>sancai_closeout.py</code></td><td><code>status</code>、<code>resume</code></td><td>生成/恢复 H3 closeout 事务</td><td><code>accept</code> 内部；<code>resume</code> 由 PM 在崩溃后执行</td><td><code>closeout/plan.json</code>、<code>journal.json</code></td></tr>
+          <tr><td><code>sancai_control.py</code></td><td>被状态命令调用</td><td>预算、暂停、无进展与 grants</td><td>harness 内部</td><td><code>run.control</code></td></tr>
+          <tr><td><code>sancai_capability.py</code></td><td><code>check</code>、<code>mint</code>、<code>verify</code>、<code>diff-sha</code></td><td>能力表与一次性 token</td><td>hook；<code>mint</code> 经 <code>decide.py</code></td><td><code>tokens/</code>、<code>.used</code></td></tr>
+          <tr><td><code>sancai_card.py</code></td><td><code>current</code>、<code>intent</code>、<code>approve</code>、<code>out-of-scope</code>、<code>ambiguous</code>、<code>accept</code>、<code>blocked</code>、<code>status</code>、<code>verify</code></td><td>渲染人类决策卡</td><td>PM / 人类</td><td><code>decisions/cards/</code></td></tr>
+          <tr><td><code>sancai_cards.py</code></td><td>被卡片与 accept 调用</td><td>卡片签名、校验、消费、findings 哈希</td><td>harness 内部</td><td>卡片状态与 <code>.used</code></td></tr>
+          <tr><td><code>sancai_graph.py</code></td><td><code>rebuild</code>、<code>position</code>、<code>next</code>、<code>timeline</code>、<code>attempts</code>、<code>open-escalations</code>、<code>metrics</code>、<code>show</code></td><td>状态视图、next、时间线与度量</td><td>PM / 人类</td><td><code>graph.json</code>（read model）</td></tr>
+          <tr><td><code>sancai_hook.py</code></td><td><code>--pre-tool</code>、<code>--post-tool</code>、<code>--subagent-stop</code>、<code>--stop</code>、<code>--precompact</code>、<code>--status-line</code></td><td>hook 强制：能力、角色、状态、attestation</td><td>宿主 hook</td><td><code>events.jsonl</code>、<code>verifier/*.attest.json</code></td></tr>
+          <tr><td><code>sancai_paths.py</code></td><td>无 CLI</td><td>路径常量与目录创建</td><td>所有脚本内部</td><td>目录布局</td></tr>
+        </tbody>
+      </table>
+
+      <p>表中 <code>sancai_state.py</code> 出现两行，是因为它同时承载“状态推进”和“人类决策”两类子命令；它们的前置条件与禁止规则完全不同，不能合并成一句“跑 state.py”。</p>
+
+      <h2><span class="h2-num">C.4</span>人类入口与禁止路径</h2>
+
+      <table>
+        <caption>表 C.3 · agent Bash 被拒绝的决策子命令</caption>
+        <thead>
+          <tr><th>直接命令</th><th>agent 能否直接跑</th><th>正确路径</th><th>原因</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>sancai_state.py record-intent</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py record-intent</code></td><td>H1 是人类签署，不是 agent 自批</td></tr>
+          <tr><td><code>sancai_state.py sign</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py sign</code></td><td>高风险 run 需要 card 与原生提示</td></tr>
+          <tr><td><code>sancai_state.py accept</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py accept</code></td><td>H3 是人类验收</td></tr>
+          <tr><td><code>sancai_state.py abandon</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py abandon</code></td><td>终态决定需要人类确认</td></tr>
+          <tr><td><code>sancai_state.py budget-grant</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py budget-grant</code></td><td>预算扩展是人类授权</td></tr>
+          <tr><td><code>sancai_escalate.py approve</code> / <code>reject</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py approve</code> / <code>reject</code></td><td>H2 是人类决定</td></tr>
+          <tr><td><code>sancai_requirements.py promote</code> / <code>accept</code> / <code>defer</code> / <code>reject</code></td><td><span class="pill bad">拒绝</span></td><td>人类终端或 <code>/sancai</code> 流程</td><td>项目账本的接受权属于人</td></tr>
+          <tr><td><code>sancai_verdict.py prepare</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py verifier-prepare</code></td><td>token 发放需要人类批准</td></tr>
+          <tr><td><code>sancai_capability.py mint</code></td><td><span class="pill bad">拒绝</span></td><td><code>sancai_decide.py mint</code></td><td>不可逆动作需要一次性授权</td></tr>
+        </tbody>
+      </table>
+
+      <p><code>sancai_decide.py</code> 不是“绕过审批的捷径”。它把参数转给对应脚本，并把调用变成宿主的 permission prompt；人类在宿主界面点 Allow，才等于确认。agent 可以发起，但不能替人类点下确认。</p>
+
+      <h2><span class="h2-num">C.5</span>常用命令序列</h2>
+
+      <h3>H1：初始化、对齐、签署</h3>
+      <pre><code>python3 scripts/sancai_state.py init --run &lt;run&gt; --intent &lt;path&gt; --session-id &lt;sid&gt;
+python3 scripts/sancai_intent.py assess --run &lt;run&gt;
+python3 scripts/sancai_intent.py record --run &lt;run&gt; --status aligned --resolutions &lt;json&gt;
+python3 scripts/sancai_card.py intent --run &lt;run&gt;
+python3 scripts/sancai_decide.py record-intent --run &lt;run&gt; --message approve --session-id &lt;sid&gt;
+python3 scripts/sancai_state.py transition --run &lt;run&gt; --to executing</code></pre>
+
+      <h3>一个 Work Order 的循环</h3>
+      <pre><code>python3 scripts/sancai_state.py add-wo --run &lt;run&gt; --id WO-001 --files "src/a.py,tests/test_a.py" --req REQ-001
+python3 scripts/sancai_state.py claim --run &lt;run&gt; --wo WO-001 --by executor
+# executor 在 owned_files 内修改并自测；需要改变基线时：
+python3 scripts/sancai_change.py propose --run &lt;run&gt; --wo WO-001 --file &lt;ec.json&gt;
+python3 scripts/sancai_check_ac.py --run &lt;run&gt; --wo WO-001
+python3 scripts/sancai_decide.py verifier-prepare --run &lt;run&gt; --wo WO-001
+# fresh verifier 只读证据并写 verdict
+python3 scripts/sancai_gate.py --run &lt;run&gt; --wo WO-001 --apply</code></pre>
+
+      <h3>G0-R 与 H3</h3>
+      <pre><code>python3 scripts/sancai_integration.py check --run &lt;run&gt;
+python3 scripts/sancai_state.py transition --run &lt;run&gt; --to reviewing
+python3 scripts/sancai_card.py accept --run &lt;run&gt;
+python3 scripts/sancai_decide.py accept --run &lt;run&gt; --message accept --session-id &lt;sid&gt; --card-id &lt;id&gt; --card-code &lt;code&gt;</code></pre>
+
+      <h3>暂停后的恢复</h3>
+      <pre><code>python3 scripts/sancai_decide.py budget-grant --run &lt;run&gt; --field max_attempts --to 15</code></pre>
+
+      <p>恢复只上调一个预算字段，并追加到 <code>control.grants</code>；它不修改已签的 intent。若 closeout 中途崩溃，先看 <code>sancai_closeout.py status --run &lt;run&gt;</code>，再决定是否 <code>resume</code>；不要手工改 journal。</p>
+
+      <h2><span class="h2-num">C.6</span>角色权限矩阵</h2>
+
+      <p>下表只回答“谁有权发起”，不回答“谁有权确认”。人类列写“发起的入口”，PM 列写“可自动编排”，executor 与 verifier 列写“其角色卡允许的动作”。</p>
+
+      <table>
+        <caption>表 C.4 · 阶段动作与角色</caption>
+        <thead>
+          <tr><th>动作</th><th>人类</th><th>PM / harness</th><th>executor</th><th>verifier</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>起草 intent</td><td>确认目标与 AC</td><td>起草、跑 <code>assess</code>、记录 alignment</td><td>不参与</td><td>不参与</td></tr>
+          <tr><td>签署 intent</td><td><code>/sancai start</code> 或 <code>decide.py sign</code></td><td>发起 <code>decide.py</code>，不能代替确认</td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>选需求</td><td>确认 <code>REQ-*</code></td><td><code>requirements.py select</code></td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>创建 WO</td><td>不直接操作</td><td><code>add-wo</code></td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>claim</td><td>不直接操作</td><td><code>claim</code></td><td>在 PM 派发后执行</td><td>禁止</td></tr>
+          <tr><td>写代码与测试</td><td>不写</td><td>不写业务代码</td><td>在 <code>owned_files</code> 内写</td><td>只读</td></tr>
+          <tr><td>提交 EC 草稿</td><td>不直接操作</td><td>可代为调用</td><td><code>change.py propose</code></td><td>禁止</td></tr>
+          <tr><td>G0 证据</td><td>不直接操作</td><td><code>check_ac.py</code></td><td>不运行 G0</td><td>不运行 G0</td></tr>
+          <tr><td>写 verdict</td><td>不写</td><td>不写</td><td>禁止</td><td><code>verdict.py write</code>，需 token</td></tr>
+          <tr><td>G3 gate</td><td>不直接操作</td><td><code>gate.py --apply</code></td><td>禁止</td><td>不写 gate</td></tr>
+          <tr><td>G0-R</td><td>不直接操作</td><td><code>integration.py check</code></td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>H2 批准 / 拒绝</td><td><code>/sancai approve</code> 或 <code>decide.py</code></td><td>发起 <code>decide.py</code></td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>accept</td><td><code>/sancai accept</code> 或 <code>decide.py accept</code></td><td>发起 <code>decide.py</code>，执行 closeout</td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>budget-grant</td><td><code>decide.py budget-grant</code></td><td>发起 <code>decide.py</code></td><td>禁止</td><td>禁止</td></tr>
+          <tr><td>abandon</td><td><code>/sancai abandon</code> 或 <code>decide.py abandon</code></td><td>发起 <code>decide.py</code></td><td>禁止</td><td>禁止</td></tr>
+        </tbody>
+      </table>
+
+      <p>矩阵里没有“可以”并不等于“技术上绝对不可能”，而是“角色卡、hook 与 capability 三者中至少一层会拒绝”。例如 executor 直接跑 <code>gate.py</code>，capability 表不会把它当作不可逆动作，但角色纪律与 PM 的编排会把 gate 留给 harness；真正需要强制的地方，靠 hook 的 argv 级拒绝，而不是靠提醒。</p>
+
+      <h2><span class="h2-num">C.7</span>成功信号与常见失败</h2>
+
+      <table>
+        <caption>表 C.5 · 失败信息与处置</caption>
+        <thead>
+          <tr><th>失败信息（摘要）</th><th>发生在</th><th>处置</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>claim already held</code></td><td><code>claim</code></td><td>先完成或 <code>release</code> 当前 claim；不要并行 claim 第二个 WO</td></tr>
+          <tr><td><code>work can only be claimed while executing</code></td><td><code>claim</code></td><td>检查 run 是否在 <code>planning</code>、<code>integrating</code> 或 <code>reviewing</code></td></tr>
+          <tr><td><code>run must be planning to sign</code></td><td><code>sign</code></td><td>签署只发生在 H1；已执行后不能补签</td></tr>
+          <tr><td><code>approval requires a session id</code></td><td>H1 / H2</td><td>用 <code>--session-id</code> 重新发起</td></tr>
+          <tr><td><code>verifier context_id must differ from the executor context</code></td><td><code>verdict write</code></td><td>换 fresh verifier 会话；不能复用 executor 上下文</td></tr>
+          <tr><td><code>G0 acceptance checks failed</code></td><td>gate</td><td>WO 进入 <code>changes_requested</code>；读 evidence 的失败项</td></tr>
+          <tr><td><code>no G0 evidence for verifier</code> / <code>no verifier verdict</code></td><td>gate</td><td>gate 结果为 <code>blocked</code>；补齐证据或 verdict，不要手写</td></tr>
+          <tr><td><code>missing science audit</code></td><td>gate</td><td><code>blocked</code>；按 science policy 记录审计，不能当普通失败重跑</td></tr>
+          <tr><td><code>run intent has no selected requirements; select requirements first</code></td><td><code>add-wo</code></td><td>先在 H1 用 <code>requirements.py select</code></td></tr>
+          <tr><td><code>owned_files overlap with WO-...</code></td><td><code>add-wo</code></td><td>拆分 WO，或串行安排写域</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout note">
+        <p class="callout-title">成功信号</p>
+        <p>命令成功通常只打印写入路径或一行确认，例如 <code>claimed WO-001 by executor</code>、<code>initialized &lt;run&gt; at ...</code>、evidence 的绝对路径。不要用“输出看起来没问题”代替退出码；hook 与脚本的判定以退出码、证据哈希与状态字段为准。</p>
+      </div>
+
+      <div class="callout warning">
+        <p class="callout-title">反例：绕过状态机的两种失败</p>
+        <p><strong>在错误状态跑 <code>accept</code>：</strong>run 还在 <code>executing</code> 就跑 <code>decide.py accept</code>，会因缺少 <code>reviewing</code> 前置与 accept card 被拒；正确做法是先走 G0-R 并 <code>transition --to reviewing</code>。<strong>手改 <code>run.json</code>：</strong>直接把 <code>state</code> 改成 <code>reviewing</code> 或把 WO 改成 <code>verified</code>，会绕过转移条件、预算计数与 <code>events.jsonl</code>，哈希绑定随之失效；命令被拒时应补状态、补证据，而不是编辑文件。</p>
+      </div>
+
+      <h2><span class="h2-num">C.8</span>附录边界</h2>
+
+      <p>本附录只列入口、前置与写入，不解释机制。H1 的签署责任见 <a href="05-intent.html">第 5 章</a>，WO 与 claim 见 <a href="06-work-order.html">第 6 章</a>，G0/G3 见 <a href="08-verification.html">第 8 章</a>，G0-R 与 closeout 见 <a href="10-integration-closeout.html">第 10 章</a>，hook 与能力表见 <a href="14-security.html">第 14 章</a>。完整运行序列见 <a href="15-operations.html">第 15 章</a>。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 附录 C · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

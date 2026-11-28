@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sancai Loop 设计之书 · 总览</title>
+<meta name="description" content="一本关于 Agent-in-the-Loop 工程控制论的图解设计书。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="index" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <section class="cover">
+      <p class="eyebrow">Sancai Loop · Design Book · v0.12.0-rc.1</p>
+      <h1>Sancai Loop<br>设计之书</h1>
+      <p class="subtitle">Agent-in-the-Loop 的工程控制论</p>
+      <p class="lead">从让 Agent 多干活，到让委托可验证。这本书拆解一个把人类意图、机器执行与独立验证组织成可审计闭环的系统。</p>
+      <div class="cover-meta">
+        <span>18 章</span><span>5 个附录</span><span>静态 HTML</span><span>可视化优先</span><span>可离线阅读</span>
+      </div>
+    </section>
+
+    <figure class="figure has-hint">
+      <span class="figure-label">图 0.1 · 三个平面与四个控制环</span>
+      <div class="figure-scroll" tabindex="0" role="group" aria-label="图 0.1，三个平面与四个控制环，可横向滚动">
+        <svg viewBox="0 0 920 540" style="min-width:680px" role="img" aria-labelledby="cover-title cover-desc">
+          <title id="cover-title">三个平面与四个控制环：H1、G0/G3、G0-R、H3</title>
+          <desc id="cover-desc">L3 人类、L2 Harness、L1 代码是三个平面。四个控制环是 H1 意图、G0/G3 单个 Work Order 验证、G0-R 整跑集成、H3 验收；H1 和 H3 由人触发，G0/G3 和 G0-R 由 Harness 执行。L1 只执行，不拥有控制环。</desc>
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" style="fill:var(--accent)"/>
+            </marker>
+            <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" style="fill:var(--teal)"/>
+            </marker>
+          </defs>
+
+          <rect x="20" y="20" width="880" height="500" rx="24" class="svg-box"/>
+          <text x="30" y="42" class="svg-soft" font-size="13" font-weight="700">四个控制环</text>
+
+          <circle cx="59" cy="82" r="22" class="svg-box-accent" stroke-width="2"/>
+          <text x="59" y="87" text-anchor="middle" class="svg-ink" font-size="13" font-weight="700">H1</text>
+          <circle cx="59" cy="132" r="22" class="svg-box-accent" stroke-width="2"/>
+          <text x="59" y="137" text-anchor="middle" class="svg-ink" font-size="13" font-weight="700">H3</text>
+          <circle cx="59" cy="250" r="24" class="svg-box-teal" stroke-width="2"/>
+          <text x="59" y="255" text-anchor="middle" class="svg-ink" font-size="13" font-weight="700">G0/G3</text>
+          <circle cx="59" cy="330" r="24" class="svg-box-teal" stroke-width="2"/>
+          <text x="59" y="335" text-anchor="middle" class="svg-ink" font-size="13" font-weight="700">G0-R</text>
+
+          <!-- L3 -->
+          <rect x="105" y="48" width="710" height="112" rx="18" class="svg-box-accent"/>
+          <text x="132" y="82" class="svg-label" style="font-size:18px">L3 · Human｜意图平面</text>
+          <text x="132" y="108" class="svg-ink" font-size="13">目标、非目标、验收条件、风险政策、预算</text>
+          <rect x="430" y="70" width="150" height="34" rx="9" class="svg-box"/>
+          <text x="505" y="92" text-anchor="middle" class="svg-ink" font-size="13">签 intent.json</text>
+          <rect x="600" y="70" width="170" height="34" rx="9" class="svg-box"/>
+          <text x="685" y="92" text-anchor="middle" class="svg-ink" font-size="13">H3 接受 / 拒绝</text>
+          <text x="132" y="142" class="svg-soft" font-size="12">人定义边界、处理升级、承担最终判断；不逐行审代码。</text>
+
+          <!-- L2 -->
+          <rect x="105" y="205" width="710" height="172" rx="18" class="svg-box-teal"/>
+          <text x="132" y="240" class="svg-label" style="font-size:18px">L2 · Harness｜控制平面</text>
+          <text x="132" y="266" class="svg-ink" font-size="13">Work Order、能力令牌、证据、门禁、预算、账本</text>
+
+          <rect x="130" y="288" width="124" height="54" rx="10" class="svg-box"/>
+          <text x="192" y="311" text-anchor="middle" class="svg-ink" font-size="13">授权</text>
+          <text x="192" y="329" text-anchor="middle" class="svg-mono svg-ink" style="font-size:11px">claim</text>
+          <rect x="268" y="288" width="124" height="54" rx="10" class="svg-box"/>
+          <text x="330" y="311" text-anchor="middle" class="svg-ink" font-size="13">收集</text>
+          <text x="330" y="329" text-anchor="middle" class="svg-mono svg-ink" style="font-size:11px">G0 evidence</text>
+          <rect x="406" y="288" width="124" height="54" rx="10" class="svg-box"/>
+          <text x="468" y="311" text-anchor="middle" class="svg-ink" font-size="13">判定</text>
+          <text x="468" y="329" text-anchor="middle" class="svg-mono svg-ink" style="font-size:11px">G3 verdict</text>
+          <rect x="544" y="288" width="124" height="54" rx="10" class="svg-box"/>
+          <text x="606" y="311" text-anchor="middle" class="svg-ink" font-size="13">整跑</text>
+          <text x="606" y="329" text-anchor="middle" class="svg-mono svg-ink" style="font-size:11px">G0-R</text>
+          <rect x="682" y="288" width="124" height="54" rx="10" class="svg-box"/>
+          <text x="744" y="311" text-anchor="middle" class="svg-ink" font-size="13">记账</text>
+          <text x="744" y="329" text-anchor="middle" class="svg-mono svg-ink" style="font-size:11px">ledger</text>
+          <text x="132" y="362" class="svg-soft" font-size="12">G0/G3 每个 WO 一次；G0-R 在全部 WO 验证后整跑一次。</text>
+
+          <!-- L1 -->
+          <rect x="105" y="414" width="710" height="82" rx="18" class="svg-box-blue"/>
+          <text x="132" y="447" class="svg-label" style="font-size:18px">L1 · Code｜执行平面</text>
+          <text x="132" y="472" class="svg-ink" font-size="13">隔离执行 · 读写边界 · 测试 · 进度 · 移交证据</text>
+          <rect x="500" y="432" width="280" height="34" rx="9" class="svg-box"/>
+          <text x="640" y="454" text-anchor="middle" class="svg-ink" font-size="12">executor → diff + test output</text>
+          <text x="500" y="490" class="svg-soft" font-size="12">L1 只执行，不拥有控制环。</text>
+
+          <!-- flows -->
+          <line x1="300" y1="160" x2="300" y2="205" class="svg-accent" stroke-width="2" marker-end="url(#arrow)"/>
+          <text x="312" y="188" class="svg-ink" font-size="13">H1 意图</text>
+          <line x1="620" y1="205" x2="620" y2="160" class="svg-accent" stroke-width="2" marker-end="url(#arrow)"/>
+          <text x="632" y="188" class="svg-ink" font-size="13">H3 验收</text>
+          <line x1="520" y1="377" x2="520" y2="414" class="svg-accent" stroke-width="2" marker-end="url(#arrow)"/>
+          <text x="532" y="400" class="svg-ink" font-size="13">派发 WO</text>
+          <line x1="300" y1="414" x2="300" y2="377" class="svg-teal" stroke-width="2" marker-end="url(#arrow-teal)"/>
+          <text x="312" y="400" class="svg-ink" font-size="13">证据回流</text>
+        </svg>
+      </div>
+      <figcaption><strong>读法：</strong>从上往下是委托，从下往上是证据。左侧四个圆是控制环：H1 意图、G0/G3 单 WO 验证、G0-R 整跑、H3 验收；三条横向色带是平面：L3 人、L2 Harness、L1 代码。L1 只执行，不是环。窄屏下可横向滑动查看完整图。</figcaption>
+    </figure>
+
+    <div class="callout principle">
+      <p class="callout-title">本书的中心命题</p>
+      <p>Agent 的能力越强，瓶颈越不在“能不能做”，而在“做完凭什么算数”。Sancai 的设计不是给 Agent 加更多提示词，而是把一次委托拆成<strong>可授权、可执行、可验证、可回滚、可记账</strong>的五件事。</p>
+    </div>
+
+    <h2><span class="h2-num">01</span>这本书想回答的五个问题</h2>
+
+    <div class="grid-2">
+      <div class="card">
+        <span class="card-kicker">Q1 · 控制</span>
+        <h3>为什么 Agent 越自主，越需要 Harness？</h3>
+        <p>因为自主性放大的是“动作数量”，不是“判断质量”。没有边界的自主，只是把评审压力推迟到最后一刻。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Q2 · 信任</span>
+        <h3>什么样的证据才算证据？</h3>
+        <p>证据必须由被委托方之外的角色收集，并且能绑定到具体授权、具体代码状态、具体验收条件。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Q3 · 边界</span>
+        <h3>哪些事必须由人决定？</h3>
+        <p>目标、风险偏好、预算、不可逆动作、最终验收。其余决策应尽量下沉给 Harness 和 Agent。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Q4 · 失败</span>
+        <h3>如何避免“无限循环”和“假完成”？</h3>
+        <p>用尝试次数、人类轮次、截止时间三条硬边界，加上无进展检测和 fail-closed 门禁。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Q5 · 演化</span>
+        <h3>一个 Agent 系统如何持续变强？</h3>
+        <p>把每次失败变成 eval 用例，把每个新能力变成可验证的 policy，而不是靠更长的系统提示词。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Q6 · 适用</span>
+        <h3>什么时候不该用 Sancai？</h3>
+        <p>探索性研究、一次性脚本、需要毫秒级反馈的任务，以及没有可执行验收条件的任务。</p>
+      </div>
+    </div>
+
+    <h2><span class="h2-num">02</span>全书地图</h2>
+
+    <figure class="figure has-hint">
+      <span class="figure-label">图 0.2 · 四部分结构</span>
+      <div class="figure-scroll" tabindex="0" role="group" aria-label="图 0.2，全书四部分结构，可横向滚动">
+        <svg viewBox="0 0 920 380" style="min-width:680px" role="img" aria-labelledby="map-title map-desc">
+          <title id="map-title">全书四部分结构</title>
+          <desc id="map-desc">第一部分解释问题与第一性原理，第二部分拆解运行机制，第三部分讲控制与观察，第四部分讲运营与演化。四部分并列等宽，顶部同色编号条只作编号，不表示层色、时间或依赖。</desc>
+
+          <rect x="45" y="55" width="200" height="120" rx="14" class="svg-box"/>
+          <rect x="57" y="63" width="176" height="5" rx="2.5" fill="var(--accent)"/>
+          <text x="65" y="92" class="svg-label">I · 问题的形状</text>
+          <text x="65" y="117" class="svg-soft" font-size="11.5">1 控制危机</text>
+          <text x="65" y="137" class="svg-soft" font-size="11.5">2 第一性原理</text>
+          <text x="65" y="157" class="svg-soft" font-size="11.5">3 信任模型</text>
+
+          <rect x="255" y="55" width="200" height="120" rx="14" class="svg-box"/>
+          <rect x="267" y="63" width="176" height="5" rx="2.5" fill="var(--accent)"/>
+          <text x="275" y="92" class="svg-label">II · 运行机制</text>
+          <text x="275" y="117" class="svg-soft" font-size="11.5">4 生命周期 · 5 Intent</text>
+          <text x="275" y="137" class="svg-soft" font-size="11.5">6 WO · 7 执行</text>
+          <text x="275" y="157" class="svg-soft" font-size="11.5">8 验证 · 9 测试治理 · 10 收口</text>
+
+          <rect x="465" y="55" width="200" height="120" rx="14" class="svg-box"/>
+          <rect x="477" y="63" width="176" height="5" rx="2.5" fill="var(--accent)"/>
+          <text x="485" y="92" class="svg-label">III · 控制与观察</text>
+          <text x="485" y="117" class="svg-soft" font-size="11.5">11 预算</text>
+          <text x="485" y="137" class="svg-soft" font-size="11.5">12 可观测性</text>
+          <text x="485" y="157" class="svg-soft" font-size="11.5">13 角色 · 14 安全</text>
+
+          <rect x="675" y="55" width="200" height="120" rx="14" class="svg-box"/>
+          <rect x="687" y="63" width="176" height="5" rx="2.5" fill="var(--accent)"/>
+          <text x="695" y="92" class="svg-label">IV · 运营与演化</text>
+          <text x="695" y="117" class="svg-soft" font-size="11.5">15 运行</text>
+          <text x="695" y="137" class="svg-soft" font-size="11.5">16 失败模式</text>
+          <text x="695" y="157" class="svg-soft" font-size="11.5">17 演进 · 18 评估</text>
+
+          <text x="45" y="205" class="svg-soft" font-size="12">四部分并列，编号只表示推荐阅读顺序，不表示时间先后或依赖；具体前置见下方阅读路径。</text>
+
+          <rect x="45" y="240" width="830" height="100" rx="14" class="svg-box"/>
+          <rect x="57" y="248" width="806" height="5" rx="2.5" fill="var(--accent)"/>
+          <text x="65" y="277" class="svg-label">附录：把书里的概念落到工程现场</text>
+          <text x="65" y="303" class="svg-soft" font-size="12">A Schema 速查 · B 状态机与目录 · C 命令与脚本 · D 术语表 · E 设计文档考古</text>
+        </svg>
+      </div>
+      <figcaption><strong>结构：</strong>四部分等宽并列，顶部同色条只作编号分隔，不代表层色、时间或依赖；编号 I–IV 是推荐阅读顺序，不是强制前置（前置关系见下方三条阅读路径）。附录不是补充材料，而是把概念映射到仓库里的真实文件。窄屏下可横向滑动查看完整图。</figcaption>
+    </figure>
+
+    <h2><span class="h2-num">03</span>三条阅读路径</h2>
+
+    <p>三条路径给出主线，不承诺彼此独立，也不承诺只读列出的章就能跳过依赖：路径 B 假定已读过路径 A 的第 1 章，路径 C 假定已读完路径 B。未列出的前置章按各章开头的前置提示补读。</p>
+
+    <div class="reading-path">
+      <h3>路径 A · 第一次接触（约 2 小时）</h3>
+      <ol>
+        <li><a href="00-preface.html">序章</a>：为什么需要“可验证的委托”。</li>
+        <li><a href="01-control-crisis.html">第 1 章</a>：Agent 工程的控制危机。</li>
+        <li><a href="02-first-principles.html">第 2 章</a>：第一性原理与六个契约。</li>
+        <li><a href="03-trust-model.html">第 3 章</a>：信任模型、证据链与残余风险。</li>
+        <li><a href="04-architecture.html">第 4 章</a>：三平面、四环与 Run 生命周期。</li>
+        <li><a href="05-intent.html">第 5 章</a>：H1 如何把意图变成合同。</li>
+        <li><a href="08-verification.html">第 8 章</a>：G0/G3 如何让证据先于结论。</li>
+        <li><a href="11-loop-control.html">第 11 章</a>：三个参数如何防止无限循环。</li>
+      </ol>
+    </div>
+
+    <div class="reading-path">
+      <h3>路径 B · 设计与实现（约 5 小时）</h3>
+      <ol>
+        <li>第 2–3 章：原则与信任模型。</li>
+        <li>第 4–5 章：Run 生命周期与 H1 Intent。</li>
+        <li>第 6–7 章：Work Order 与 L1 执行。</li>
+        <li>第 8 章：G0/G3 验证。</li>
+        <li>第 9–10 章：测试治理、G0-R 与 H3 Closeout。</li>
+        <li>第 12–14 章：可观测性、角色协作、安全边界。</li>
+      </ol>
+    </div>
+
+    <div class="reading-path">
+      <h3>路径 C · 运维与扩展（约 2 小时）</h3>
+      <ol>
+        <li>前置：读完路径 B（第 2–14 章）。</li>
+        <li>第 15 章：完整运行一个 Run。</li>
+        <li>第 16 章：失败模式与不适用场景。</li>
+        <li>第 17 章：新增 policy / role / gate 的扩展点。</li>
+        <li>第 18 章：用 eval 把经验固化成能力。</li>
+        <li>附录 A–C：schema、状态机、命令速查。</li>
+      </ol>
+    </div>
+
+    <h2><span class="h2-num">04</span>写作约定</h2>
+
+    <div class="grid-2">
+      <div class="card">
+        <span class="card-kicker">Visual first</span>
+        <h3>先看图，再读字</h3>
+        <p>每章至少有一张主图。图不是装饰，而是论证的一部分：它应该能让读者在不读正文时，先建立结构感。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Evidence over slogan</span>
+        <h3>每个结论都要有机制</h3>
+        <p>书里尽量少写“应该”“最佳实践”，多写“因为哪个状态、哪个门禁、哪个失败模式”。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Code coordinates</span>
+        <h3>概念能落到文件</h3>
+        <p>关键概念会给出仓库里的脚本或文档坐标，方便读者从书跳到实现，而不是停在比喻。</p>
+      </div>
+      <div class="card">
+        <span class="card-kicker">Boundaries</span>
+        <h3>每章都说明“不覆盖什么”</h3>
+        <p>Sancai 不是沙箱，不是模型，也不是项目管理工具。每章末尾会明确这一章的解释边界。</p>
+      </div>
+    </div>
+
+    <h2><span class="h2-num">05</span>章节目录</h2>
+
+    <div class="toc-grid">
+      <a class="toc-card" href="00-preface.html"><span class="part">序</span><h3>为什么写这本书</h3><p>从“让 Agent 多干活”到“让委托可验证”。</p></a>
+      <a class="toc-card" href="01-control-crisis.html"><span class="part">I · 01</span><h3>Agent 工程的控制危机</h3><p>速度差、评审瓶颈、假完成与责任漂移。</p></a>
+      <a class="toc-card" href="02-first-principles.html"><span class="part">I · 02</span><h3>第一性原理</h3><p>九条原则、六个契约、三个平面。</p></a>
+      <a class="toc-card" href="03-trust-model.html"><span class="part">I · 03</span><h3>信任模型</h3><p>证据链、独立性、能力边界与残余风险。</p></a>
+      <a class="toc-card" href="04-architecture.html"><span class="part">II · 04</span><h3>Run 生命周期</h3><p>planning → executing → integrating → reviewing → accepted。</p></a>
+      <a class="toc-card" href="05-intent.html"><span class="part">II · 05</span><h3>H1 Intent</h3><p>目标、验收、预算、测试策略与变更策略。</p></a>
+      <a class="toc-card" href="06-work-order.html"><span class="part">II · 06</span><h3>Work Order</h3><p>最小授权单元、写作用域、串行 claim。</p></a>
+      <a class="toc-card" href="07-execution.html"><span class="part">II · 07</span><h3>L1 执行</h3><p>在护栏内读、计划、实现、测试、报告。</p></a>
+      <a class="toc-card" href="08-verification.html"><span class="part">II · 08</span><h3>G0/G3 验证</h3><p>Harness 收集证据，独立 verifier 做判断。</p></a>
+      <a class="toc-card" href="09-test-governance.html"><span class="part">II · 09</span><h3>测试治理</h3><p>Expected Change、Oracle 与回归边界。</p></a>
+      <a class="toc-card" href="10-integration-closeout.html"><span class="part">II · 10</span><h3>G0-R 与 H3 Closeout</h3><p>Run 级集成门与项目账本提交点。</p></a>
+      <a class="toc-card" href="11-loop-control.html"><span class="part">III · 11</span><h3>Loop Control</h3><p>尝试、人类轮次、截止时间三条硬边界。</p></a>
+      <a class="toc-card" href="12-observability.html"><span class="part">III · 12</span><h3>可观测性</h3><p>状态对象、Next Action、卡片与时间线。</p></a>
+      <a class="toc-card" href="13-roles.html"><span class="part">III · 13</span><h3>角色与协作</h3><p>PM 星形拓扑、Session freshness、只回传结论。</p></a>
+      <a class="toc-card" href="14-security.html"><span class="part">III · 14</span><h3>安全边界</h3><p>Hooks、能力表、fail-closed 与人类决策。</p></a>
+      <a class="toc-card" href="15-operations.html"><span class="part">IV · 15</span><h3>运行一个 Run</h3><p>从 init 到 accept 的操作手册。</p></a>
+      <a class="toc-card" href="16-failure-modes.html"><span class="part">IV · 16</span><h3>失败模式</h3><p>无限循环、证据伪造、范围蔓延与不适用场景。</p></a>
+      <a class="toc-card" href="17-evolution.html"><span class="part">IV · 17</span><h3>演进</h3><p>新增 policy、role、gate 的兼容性设计。</p></a>
+      <a class="toc-card" href="18-evaluation.html"><span class="part">IV · 18</span><h3>评估</h3><p>没有 eval，就没有可信的自治。</p></a>
+      <a class="toc-card" href="appendix-a-schema.html"><span class="part">附录 A</span><h3>Schema 速查</h3><p>intent、run、WO、evidence、verdict、EC。</p></a>
+      <a class="toc-card" href="appendix-b-states.html"><span class="part">附录 B</span><h3>状态机与目录</h3><p>状态转移表与 .sancai 目录树。</p></a>
+      <a class="toc-card" href="appendix-c-commands.html"><span class="part">附录 C</span><h3>命令与脚本</h3><p>按角色和阶段分组的命令地图。</p></a>
+      <a class="toc-card" href="appendix-d-glossary.html"><span class="part">附录 D</span><h3>术语表</h3><p>AITL、WO、EC、G0-R、Closeout。</p></a>
+      <a class="toc-card" href="appendix-e-archaeology.html"><span class="part">附录 E</span><h3>设计文档考古</h3><p>哪些文档解释当前实现，哪些是历史层。</p></a>
+    </div>
+
+    <div class="callout note">
+      <p class="callout-title">版本说明</p>
+      <p>本书对应当前 <code>feat/sancai-loop</code> 分支上的 <code>0.12.0-rc.1</code> 实现。Sancai 仍是 MVP：单仓库、单写者、串行执行，明确不是沙箱。书里会把“设计意图”和“当前实现的边界”分开写。</p>
+    </div>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 静态 HTML 版 · 可用浏览器直接打开，也可打印为 PDF。</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

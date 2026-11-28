@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>附录 D · 术语表 · Sancai Loop 设计之书</title>
+<meta name="description" content="契约、门禁与证据、状态与循环、角色与安全四簇术语的一句话定义与常见误用。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="D" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">附录 · D</p>
+      <h1><span class="chapter-number">D</span>术语表</h1>
+      <p class="lead">同一个词在书里只允许一个意思。先看一句话定义，再看“勿混淆”；两者一起才构成可用的术语约束。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">D.1</span>用法</h2>
+
+      <p>术语按四簇组织：<strong>契约</strong>回答“谁授权什么”，<strong>门禁与证据</strong>回答“凭什么算数”，<strong>状态与循环</strong>回答“现在在哪”，<strong>角色与安全</strong>回答“谁能做什么”。同一概念不得在正文里换用两个中文译名；脚本名、字段名与状态名始终保留英文原形，以行内代码样式呈现。</p>
+
+      <p>本表是 <a href="02-first-principles.html">第 2 章</a> 的六契约、<a href="08-verification.html">第 8 章</a> 的 G0/G3 与 <a href="10-integration-closeout.html">第 10 章</a> 的 G0-R/H3 的索引，不替代正文论证。</p>
+
+      <h2><span class="h2-num">D.2</span>四簇关系</h2>
+
+      <figure class="figure">
+        <span class="figure-label">图 D.1 · 四簇术语之间的依赖、判定与授权</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 D.1 · 四簇术语之间的依赖、判定与授权，窄屏可横向滑动">
+          <svg viewBox="0 0 920 300" style="min-width:680px" role="img" aria-labelledby="figD-1-title figD-1-desc">
+            <title id="figD-1-title">契约、门禁与证据、状态与循环、角色与安全四簇的关系</title>
+            <desc id="figD-1-desc">契约簇由人签署，授权状态与循环；门禁与证据簇判定契约是否被满足；角色与安全簇在执行点强制授权。箭头分别标注“授权”“判定”“强制”，表示四簇不是并列词表，而是互相约束的四个面。</desc>
+            <defs>
+              <marker id="figD-1-m-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--accent)"/>
+              </marker>
+              <marker id="figD-1-m-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--teal)"/>
+              </marker>
+              <marker id="figD-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+            </defs>
+
+            <rect x="110" y="50" width="210" height="70" rx="12" class="svg-box-accent"/>
+            <text x="215" y="78" text-anchor="middle" class="svg-label">契约</text>
+            <text x="215" y="100" text-anchor="middle" class="svg-small">Intent · WO · claim · EC</text>
+
+            <rect x="590" y="50" width="210" height="70" rx="12" class="svg-box-teal"/>
+            <text x="695" y="78" text-anchor="middle" class="svg-label">门禁与证据</text>
+            <text x="695" y="100" text-anchor="middle" class="svg-small">G0 · G3 · G0-R · verdict</text>
+
+            <rect x="110" y="185" width="210" height="70" rx="12" class="svg-box-blue"/>
+            <text x="215" y="213" text-anchor="middle" class="svg-label">状态与循环</text>
+            <text x="215" y="235" text-anchor="middle" class="svg-small">Run · paused · next · budget</text>
+
+            <rect x="590" y="185" width="210" height="70" rx="12" class="svg-box-danger"/>
+            <text x="695" y="213" text-anchor="middle" class="svg-label">角色与安全</text>
+            <text x="695" y="235" text-anchor="middle" class="svg-small">capability · hook · token</text>
+
+            <line x1="320" y1="85" x2="590" y2="85" class="svg-teal" stroke-width="2" marker-end="url(#figD-1-m-teal)"/>
+            <text x="455" y="74" text-anchor="middle" class="svg-small">判定“是否满足”</text>
+
+            <line x1="215" y1="120" x2="215" y2="185" class="svg-accent" stroke-width="2" marker-end="url(#figD-1-m-accent)"/>
+            <text x="228" y="158" class="svg-small">授权</text>
+
+            <line x1="320" y1="220" x2="590" y2="220" class="svg-line" stroke-width="2" marker-end="url(#figD-1-m-ink)"/>
+            <text x="455" y="209" text-anchor="middle" class="svg-small">执行点强制</text>
+
+            <line x1="695" y1="185" x2="695" y2="120" class="svg-teal" stroke-width="1.5" marker-end="url(#figD-1-m-teal)"/>
+            <text x="707" y="158" class="svg-small">证据回流</text>
+
+            <text x="450" y="288" text-anchor="middle" class="svg-small">词表不是四份清单：契约被证据判定，状态被角色强制，四者缺一不可。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>四个簇之间的箭头分别表示授权、判定、强制与证据回流。查一个术语时，先定位它属于哪一簇，再看它与相邻簇的关系；只背定义而不看关系，容易把 gate 与 verdict、claim 与 lock 混为一谈。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">D.3</span>契约</h2>
+
+      <table>
+        <caption>表 D.1 · 契约簇</caption>
+        <thead>
+          <tr><th>中文</th><th>English / 缩写</th><th>一句话定义</th><th>勿混淆</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Agent-in-the-Loop</td><td>AITL</td><td>人只在意图、升级与验收三个边界保留权威的委托模式。</td><td>不是“人完全离开”；人仍在三个边界出现。</td></tr>
+          <tr><td>意图</td><td>Intent</td><td>人签署的合同，包含目标、AC、风险、预算与三类策略。</td><td>不是愿望清单；不可执行的目标不是 Intent。</td></tr>
+          <tr><td>H1</td><td>H1</td><td>意图构建与签署阶段。</td><td>不是“第一次人类检查”的同义词；H1 有完整的对齐与签署流程。</td></tr>
+          <tr><td>H2</td><td>H2</td><td>升级处理阶段：人批准、拒绝或修改方案。</td><td>不是所有人类介入；只在 escalation 存在时出现。</td></tr>
+          <tr><td>H3</td><td>H3</td><td>验收阶段：人接受或拒绝 Run 的结果。</td><td>不是 git commit；H3 是项目账本的 closeout。</td></tr>
+          <tr><td>工作单</td><td>Work Order，WO</td><td>最小授权单元，绑定需求、写域与依赖。</td><td>不是任务标题；没有 <code>owned_files</code> 的标题不能授权写入。</td></tr>
+          <tr><td>写域</td><td><code>owned_files</code></td><td>一个 WO 允许修改的路径集合。</td><td>不是“建议范围”；越界写会被 hook 拒绝。</td></tr>
+          <tr><td>认领</td><td>claim</td><td>执行者取得某个 WO 写权限的事实。</td><td>不是锁；锁是实现互斥的手段，claim 是授权事实。</td></tr>
+          <tr><td>验收条件</td><td>acceptance，AC</td><td>可执行的检查项，含 id、命令与期望。</td><td>不是“系统要稳定”这类目标描述。</td></tr>
+          <tr><td>隐藏检查</td><td><code>hidden_checks</code></td><td>与 AC 一起执行的 harness 侧兜底检查。</td><td>不是对 agent 保密；它在 <code>intent.json</code> 里可读。</td></tr>
+          <tr><td>需求</td><td><code>REQ-*</code></td><td>跨 run 存在、已接受且可测试的项目需求。</td><td>不是 backlog 里的原始 TODO；<code>REQ</code> 已经过 accept。</td></tr>
+          <tr><td>预期变更</td><td>Expected Change，EC</td><td>对“行为或基线有意改变”的显式声明，必须冻结并独立判定。</td><td>不是“修测试”就可放行；oracle 修复是 EC 的一种（<code>type=oracle_fix</code>），仍需提案、oracle 依据与 H3 接受。</td></tr>
+          <tr><td>旧版意图</td><td>legacy intent</td><td>没有新 policy 字段的 intent，必须保持字节兼容。</td><td>不是“过期文档”；它是需要继续运行的兼容对象。</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">D.4</span>门禁与证据</h2>
+
+      <table>
+        <caption>表 D.2 · 门禁与证据簇</caption>
+        <thead>
+          <tr><th>中文</th><th>English / 缩写</th><th>一句话定义</th><th>勿混淆</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>证据</td><td>evidence</td><td>harness 采集的退出码、输出哈希、diff 哈希与产物。</td><td>不是 executor 的报告；报告是叙述，证据是采集事实。</td></tr>
+          <tr><td>判定</td><td>verdict</td><td>独立 verifier 对证据是否满足 AC 的结论。</td><td>不是 gate；verifier 写 verdict，gate 写状态。</td></tr>
+          <tr><td>发现项</td><td>finding</td><td>verifier 或 auditor 给出的问题，带严重度与修复建议。</td><td>不是“建议列表”；blocker/critical 会阻断 accept。</td></tr>
+          <tr><td>门禁</td><td>gate</td><td>把证据与判定合成状态写入的检查点。</td><td>不是第三个评审意见；gate 是状态写入口。</td></tr>
+          <tr><td>G0</td><td>G0</td><td>提交前的检查与证据采集门，所有权在 harness。</td><td>不是 verifier 判定；G0 只证明“跑了什么、结果如何”。</td></tr>
+          <tr><td>G3</td><td>G3</td><td>独立验证门，由 fresh verifier 判定。</td><td>不是 G0 的重复；G3 问“证据是否满足 AC”。</td></tr>
+          <tr><td>G0-R</td><td>G0-R</td><td>Run 级集成门，证明切片组合后仍工作。</td><td>不是另一个 WO 门；它绑定整个 run 的 worktree 与策略。</td></tr>
+          <tr><td>判定基准</td><td>oracle</td><td>判断测试期望是否正确的依据。</td><td>不是“正确答案”本身；类型有 exact / semantic / property / statistical / human。</td></tr>
+          <tr><td>冻结</td><td>freeze</td><td>在跑测试前固定 EC 草稿与清单，之后修改即视为篡改。</td><td>不是“锁定文件”；冻结的是期望，不是工作区。</td></tr>
+          <tr><td>基线</td><td>baseline</td><td>被接受的期望、语料或账本状态。</td><td>不是“当前输出”；当前输出只是候选基线。</td></tr>
+          <tr><td>集成证据</td><td>integration evidence</td><td>G0-R 写的内容绑定证据，含 policy sha、HEAD、前后 worktree 哈希。</td><td>不是“我跑过了”的口头声明；内容变了就失效。</td></tr>
+          <tr><td>收口</td><td>closeout</td><td>H3 接受后一次性发布项目状态的事务。</td><td>不是 git commit；它发布 requirements、TODO 与 blueprint。</td></tr>
+          <tr><td>暂存</td><td>staging</td><td>Run 期间把发现写入 run-local，不发布到项目账本。</td><td>不是“丢弃”；abandon 后仍留在 run 目录供审计。</td></tr>
+          <tr><td>账本</td><td>ledger</td><td><code>requirements.json</code>、<code>backlog.json</code> 与 <code>blueprint.md</code> 组成的项目状态。</td><td>不是 run 状态；账本跨 run，run 状态只属于一次运行。</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">D.5</span>状态与循环</h2>
+
+      <table>
+        <caption>表 D.3 · 状态与循环簇</caption>
+        <thead>
+          <tr><th>中文</th><th>English / 缩写</th><th>一句话定义</th><th>勿混淆</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>三平面</td><td>L3 / L2 / L1</td><td>L3 人类权威；L2 控制面（harness，含 G3 判定）；L1 执行（executor）。</td><td>不是三个进程；是职责与权限的层次。</td></tr>
+          <tr><td>一次运行</td><td>Run</td><td>从签署 Intent 到 accepted 或 abandoned 的一次完整循环。</td><td>不是“一个 WO”；一次 Run 可包含多个 WO。</td></tr>
+          <tr><td>计划中</td><td><code>planning</code></td><td>人写意图、选需求、做对齐的窗口。</td><td>不是“还没开始”；H1 在这里发生。</td></tr>
+          <tr><td>执行中</td><td><code>executing</code></td><td>唯一允许写代码与 claim WO 的阶段。</td><td>不是“所有工作都完成了”；门禁尚未结算。</td></tr>
+          <tr><td>整跑中</td><td><code>integrating</code></td><td>安放 Run 级集成证据的阶段。</td><td>不是“再跑一遍单元测试”；G0-R 检查组合。</td></tr>
+          <tr><td>验收中</td><td><code>reviewing</code></td><td>人做接受或拒绝决定的窗口。</td><td>不是 accepted；账本尚未提交。</td></tr>
+          <tr><td>已接受</td><td><code>accepted</code></td><td>账本已提交的终态。</td><td>不是“代码已合并”；git 合并是另一条路径。</td></tr>
+          <tr><td>已放弃</td><td><code>abandoned</code></td><td>保留审计记录的一等终态。</td><td>不是删除；run 目录必须保留。</td></tr>
+          <tr><td>暂停</td><td><code>paused</code></td><td>预算或无进展触发的受控状态。</td><td>不是 blocked；恢复入口是 <code>budget-grant</code>。</td></tr>
+          <tr><td>阻断</td><td><code>blocked</code></td><td>门禁、证据或协议问题造成的阻断。</td><td>不是 paused；它通常要求补证据或处理升级。</td></tr>
+          <tr><td>预算</td><td>budget</td><td><code>max_attempts</code>、<code>max_human_rounds</code>、<code>deadline_seconds</code> 三个硬边界。</td><td>不是“建议上限”；耗尽会暂停。</td></tr>
+          <tr><td>无进展</td><td>no-progress</td><td>状态指纹连续不变并达到阈值时暂停。</td><td>不是“重复次数”；相同指纹才算无进展。</td></tr>
+          <tr><td>指纹</td><td>fingerprint</td><td>由状态、claim、进度与门禁结果组成的稳定摘要。</td><td>不是文件哈希；它描述循环位置。</td></tr>
+          <tr><td>下一步动作</td><td><code>next.action</code></td><td>状态机允许的下一步：<code>start</code> / <code>approve</code> / <code>accept</code> / <code>dispatch</code> / <code>wait</code> / <code>none</code> / <code>budget-grant</code> / <code>integration</code> / <code>integration-failed</code> / <code>review</code>。</td><td>不是授权；它只是观察层提示；<code>none</code> 不只在终态出现，也出现在无待派发 WO 的中间态。</td></tr>
+          <tr><td>状态对象</td><td><code>SancaiStatus</code></td><td>由脚本生成的统一状态视图。</td><td>不是模型叙述；字段来源是 <code>run.json</code> 与脚本计算。</td></tr>
+          <tr><td>活动指针</td><td>active pointer</td><td><code>.sancai/active</code>，指向当前非终态 Run。</td><td>不是账本；它只帮助命令找到当前 run。</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">D.6</span>角色与安全</h2>
+
+      <table>
+        <caption>表 D.4 · 角色与安全簇</caption>
+        <thead>
+          <tr><th>中文</th><th>English / 缩写</th><th>一句话定义</th><th>勿混淆</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>项目经理</td><td>PM</td><td>主会话与协调者，负责意图、派发、门禁编排与升级。</td><td>不是子代理；PM 不写业务代码，也不替人验收。</td></tr>
+          <tr><td>执行者</td><td><code>sancai-executor</code></td><td>在 <code>owned_files</code> 内实现、测试与修复的 L1 角色。</td><td>不是 verifier；它不能写 evidence 或 verdict。</td></tr>
+          <tr><td>验证者</td><td><code>sancai-verifier</code></td><td>每次验证使用 fresh one-shot 会话、只读证据并写 verdict。</td><td>不是 executor 的复查模式；不得复用执行会话。</td></tr>
+          <tr><td>科学审计者</td><td><code>sancai-science-auditor</code></td><td>在 G3 审公式、单位、统计、来源与 fixture 的独立角色。</td><td>不是 H1 的 researcher；审计发生在验证阶段。</td></tr>
+          <tr><td>探索者</td><td><code>sancai-explorer</code></td><td>在 H1 给出仓库事实地图的只读角色。</td><td>不是设计者；它给事实，不给取舍。</td></tr>
+          <tr><td>设计批评者</td><td><code>sancai-design-critic</code></td><td>在 H1 给出方案取舍与 intent 评审的角色。</td><td>不是 verifier；不判证据是否通过。</td></tr>
+          <tr><td>研究者</td><td><code>sancai-researcher</code></td><td>在 H1 收集外部证据与来源的角色。</td><td>不是 science-auditor；它不写 G3 审计结论。</td></tr>
+          <tr><td>升级</td><td>escalation</td><td>需要人类决定的阻塞点；当前只有 <code>irreversible</code>、<code>out_of_scope</code>、<code>spec_ambiguous</code> 三类触发。</td><td>不是“四触发器”；四类人类判断是设计措辞，当前实现是三类触发。</td></tr>
+          <tr><td>卡片</td><td>card</td><td>人的决策界面，绑定 run、动作与快照。</td><td>不是第二事实源；卡面由 agent 渲染，id/code 只防批错卡。</td></tr>
+          <tr><td>能力表</td><td>capability table</td><td>工具与动作的允许谓词表。</td><td>不是权限提示；表外动作默认拒绝。</td></tr>
+          <tr><td>能力令牌</td><td>capability token</td><td>绑定动作、diff、nonce 与过期时间的一次性人类授权。</td><td>不是 API key；它单次使用，diff 变了就失效。</td></tr>
+          <tr><td>独立性</td><td>independence</td><td>判定者与执行者在上下文、信息与激励上的隔离。</td><td>不是密码学证明；代码只检查部分字段一致性。</td></tr>
+          <tr><td>会话新鲜度</td><td>session freshness</td><td>verifier 与 auditor 每次验证都使用全新会话的规则。</td><td>不是进程隔离；teammate 模式主要靠流程约束。</td></tr>
+          <tr><td>失败即拒绝</td><td>fail closed</td><td>未知动作、缺证据或缺批准时默认阻断。</td><td>不是“尽量拒绝”；它要求明确的允许谓词。</td></tr>
+          <tr><td>不可逆</td><td>irreversible</td><td>无法用 <code>git revert</code> 完全撤销或有外部副作用的动作。</td><td>不是“重要动作”；可逆但重要的动作不需要 token。</td></tr>
+          <tr><td>Hook</td><td>hook</td><td>在工具调用前后执行强制检查的宿主扩展点。</td><td>不是提示词；它能在执行点 deny/ask/allow。</td></tr>
+          <tr><td>残余风险</td><td>residual risk</td><td>机制无法消除、必须显式声明的风险。</td><td>不是“待办缺陷”；它也可能是设计上接受的边界。</td></tr>
+          <tr><td>WO-INT</td><td><code>WO-INT-*</code></td><td>G0-R 失败后新增的集成返工 WO，<code>req</code> 为 <code>null</code>。</td><td>不是普通需求 WO；它不计入 REQ 覆盖。</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">D.7</span>最容易混的六对</h2>
+
+      <table>
+        <caption>表 D.5 · 六对高频混淆</caption>
+        <thead>
+          <tr><th>词对</th><th>区别</th><th>读者应记住的一句</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>gate / verdict</td><td>gate 写状态；verdict 是判定结论。</td><td>verifier 不写 gate，gate 不改 verdict。</td></tr>
+          <tr><td>claim / lock</td><td>claim 是授权事实；锁是实现互斥的手段。</td><td>没有 claim 不能写；有 claim 不等于进程被锁住。</td></tr>
+          <tr><td>evidence / report</td><td>evidence 是 harness 采集的事实；report 是 executor 的叙述。</td><td>verifier 只读前者，不读后者。</td></tr>
+          <tr><td>EC / test fix</td><td>EC 是显式基线变更；oracle 修复是 EC 的 <code>type=oracle_fix</code> 分支。</td><td>oracle 修复仍需 EC、oracle 依据与 H3 接受。</td></tr>
+          <tr><td>paused / blocked</td><td>paused 由预算或无进展触发；blocked 由门禁或升级触发。</td><td>恢复路径不同，不能混用。</td></tr>
+          <tr><td>reviewing / accepted</td><td>reviewing 是人还在决定；accepted 是账本已提交。</td><td>accept 卡被消费之后才是 accepted。</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout warning">
+        <p class="callout-title">反例：两个高频误用</p>
+        <p><strong>把 gate 当 verdict：</strong>认为“gate 通过了”就等于“验证通过”。gate 只把 evidence 与 verdict 合成状态；没有 verifier 的 <code>pass</code>，gate 会停在 <code>blocked</code>，不会替你判定。<strong>把 claim 当锁：</strong>以为持有 claim 就锁住了文件。claim 是写权限的授权事实；它阻止同一 run 的并发 claim，但不提供进程级互斥，也不能证明“写的人就是 claim 的人”。</p>
+      </div>
+
+      <h2><span class="h2-num">D.8</span>附录边界</h2>
+
+      <p>本附录不展开术语背后的机制。六契约见 <a href="02-first-principles.html">第 2 章</a>，独立性见 <a href="03-trust-model.html">第 3 章</a>，状态机见 <a href="04-architecture.html">第 4 章</a>，G0/G3 见 <a href="08-verification.html">第 8 章</a>，EC/oracle 见 <a href="09-test-governance.html">第 9 章</a>，closeout 见 <a href="10-integration-closeout.html">第 10 章</a>，安全边界见 <a href="14-security.html">第 14 章</a>。字段层面的速查见 <a href="appendix-a-schema.html">附录 A</a>。</p>
+
+      <div class="callout note">
+        <p class="callout-title">术语口径</p>
+        <p>术语以 <code>STYLE-GUIDE.md</code> 与当前代码为准。遇到“设计文档说四类、代码说三类”这类差异，不要折中成一个新词；按 <a href="appendix-e-archaeology.html">附录 E</a> 的规则，分别标注“设计意图”与“当前实现”。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 附录 D · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

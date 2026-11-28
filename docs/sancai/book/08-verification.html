@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 8 章 · G0/G3：让证据先于结论 · Sancai Loop 设计之书</title>
+<meta name="description" content="为什么证据采集与独立判定必须分成两道门，以及 gate 如何把两者合成状态。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="08" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 08</p>
+      <h1><span class="chapter-number">08</span>G0/G3：让证据先于结论</h1>
+      <p class="lead">一次 review 同时做采集、判断和写状态，三件事就会互相污染。两道门把“跑过没有”和“算不算数”分开，再由 gate 写入唯一状态。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">8.1</span>本章问题</h2>
+      <p>executor 报告：测试全绿，diff 只改了两个文件，回归已修复。项目经理（PM）把这份总结转给 reviewer，reviewer 读了总结，又看了测试输出，写下 pass。三天后，一条被删除的边界测试在生产暴露。</p>
+      <p>复盘时发现，测试确实跑过，输出确实全绿，reviewer 也确实看了证据。问题在于，这三句话回答的不是同一个问题。“跑过”是采集事实，“全绿”是执行结果，“可以接受”是判断。当同一个人在同一段上下文里连续回答三个问题，后一个答案会被前一个叙述污染。</p>
+      <p>本章的问题是：为什么“证据先于结论”需要两道门，而不是一次更仔细的 review？以及当前实现里，哪一部分是脚本机械强制的，哪一部分仍然依赖 verifier 的判断？</p>
+
+      <h2><span class="h2-num">8.2</span>设计推导：采集与判断必须分开</h2>
+      <p>G0 回答第一个问题：这个 Work Order 声明的 AC、测试、覆盖率与 Expected Change，是否真的按声明执行并通过？它的所有权在 harness。<code>sancai_check_ac.py</code> 运行命令，记录退出码、输出哈希、diff 哈希，把结果写进 <code>L2-harness/evidence/&lt;WO&gt;.json</code>。executor 可以自己跑同样的命令，但它的输出不是 evidence。</p>
+      <p>G3 回答第二个问题：这些证据是否真的满足 AC，有没有被削弱？它的所有权在一个全新的 verifier。verifier 只拿到 evidence、intent 中的 AC 与策略、diff 和相关标准，不读 executor 的报告。它写的是 verdict，不是 evidence。</p>
+      <p>两者之间还有一个 gate。gate 不产生第三个评审意见；它检查协议条件（证据存在、独立性字段、token、attestation、哈希绑定、预算、科学审计），然后把 evidence 与 verdict 合成 Work Order 的状态。换句话说，gate 是状态写入口，不是第三个评委。</p>
+      <p>为什么不能合并成一次 review？因为采集与判断需要不同的失败模式。采集失败是“该跑的没跑、该记的没记”；判断失败是“跑了，但证据不足以支持结论”。如果采集者同时判断，它可以用自己的叙述补上缺失的证据；如果判断者同时采集，它可以选择只采集支持结论的部分。分开之后，缺证据不能被“我觉得没问题”填补，只能 fail closed。</p>
+      <p>举个具体的边界：gate 不能判断“这段代码是否优雅”，也不能判断“这条 AC 是否选对了”。它只能判断 token 是否存在、证据哈希是否匹配、verdict 是否 pass。把代码质量塞进 gate，会让 gate 变成一个更慢的 reviewer；把 AC 选择塞进 G0，会让采集者拥有定义成功的权力。两者都不在当前实现里。</p>
+
+      <h2><span class="h2-num">8.3</span>主图：两门流水线与绑定关系</h2>
+      <figure class="figure">
+        <span class="figure-label">图 8.1 · G0 采集、G3 判定、gate 写状态</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 8.1 · G0 采集、G3 判定、gate 写状态，窄屏可横向滑动">
+<svg viewBox="0 0 920 540" role="img" aria-labelledby="fig8-1-title fig8-1-desc">
+          <title id="fig8-1-title">证据由 harness 采集，判定由 fresh verifier 做出，gate 只负责合成状态</title>
+          <desc id="fig8-1-desc">executor 提交后，G0 由 harness 运行验收与测试命令，写出 evidence，包含退出码、输出哈希与 diff 哈希，并在跑测试前冻结 Expected Change 清单。evidence 被送到一个上下文独立的 verifier；verifier 用一次性 token 写 verdict，SubagentStop 写 attestation，然后 G3 检查证据哈希、冻结清单、独立性与 attestation。gate 按优先级输出 verified、changes_requested 或 blocked；executor 的报告与总结不进入 verifier 的输入。</desc>
+          <defs>
+            <marker id="fig8-1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+            </marker>
+            <marker id="fig8-1-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--teal)"/>
+            </marker>
+            <marker id="fig8-1-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--danger)"/>
+            </marker>
+          </defs>
+
+          <text x="30" y="30" class="svg-ink" font-size="14">L1 提交</text>
+          <text x="190" y="30" class="svg-ink" font-size="14">L2 采集与绑定</text>
+          <text x="560" y="30" class="svg-ink" font-size="14">独立判定与状态写入</text>
+
+          <rect x="30" y="60" width="120" height="64" rx="10" class="svg-box-blue"/>
+          <text x="90" y="86" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">executor</text>
+          <text x="90" y="107" text-anchor="middle" class="svg-small">L1 · owned_files</text>
+
+          <path d="M 199 60 L 311 60 L 325 92 L 311 124 L 199 124 L 185 92 Z" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="255" y="87" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">G0</text>
+          <text x="255" y="108" text-anchor="middle" class="svg-ink" style="font-size:12px">harness 采集</text>
+
+          <rect x="365" y="60" width="165" height="64" rx="10" class="svg-box-teal svg-dash"/>
+          <text x="447" y="84" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">evidence/&lt;WO&gt;.json</text>
+          <text x="447" y="105" text-anchor="middle" class="svg-ink" style="font-size:12px">exit · output_sha · diff_sha</text>
+
+          <rect x="565" y="60" width="140" height="64" rx="10" class="svg-box-blue"/>
+          <text x="635" y="84" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">verifier</text>
+          <text x="635" y="105" text-anchor="middle" class="svg-ink" style="font-size:12px">fresh context</text>
+
+          <rect x="745" y="60" width="145" height="64" rx="10" class="svg-box-teal svg-dash"/>
+          <text x="817" y="84" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">verdict + attest</text>
+          <text x="817" y="105" text-anchor="middle" class="svg-ink" style="font-size:12px">token · transcript_sha</text>
+
+          <line x1="150" y1="92" x2="185" y2="92" class="svg-line" stroke-width="2" marker-end="url(#fig8-1-arrow)"/>
+          <text x="167" y="82" text-anchor="middle" class="svg-small">提交</text>
+          <line x1="325" y1="92" x2="365" y2="92" class="svg-line" stroke-width="2" marker-end="url(#fig8-1-arrow)"/>
+          <text x="345" y="82" text-anchor="middle" class="svg-small">写入</text>
+          <line x1="530" y1="92" x2="565" y2="92" class="svg-teal" stroke-width="2" marker-end="url(#fig8-1-teal)"/>
+          <text x="547" y="82" text-anchor="middle" class="svg-small">只读</text>
+          <line x1="705" y1="92" x2="745" y2="92" class="svg-teal" stroke-width="2" marker-end="url(#fig8-1-teal)"/>
+          <text x="725" y="82" text-anchor="middle" class="svg-small">写</text>
+
+          <rect x="365" y="185" width="200" height="64" rx="10" class="svg-box-teal svg-dash"/>
+          <text x="465" y="209" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">expected-changes/&lt;WO&gt;</text>
+          <text x="465" y="229" text-anchor="middle" class="svg-ink" style="font-size:12px">G0 跑测试前冻结 manifest</text>
+
+          <line x1="447" y1="124" x2="447" y2="185" class="svg-line" stroke-width="1.5"/>
+          <line x1="565" y1="213" x2="775" y2="213" class="svg-line svg-dash" stroke-width="1.5"/>
+          <text x="660" y="205" text-anchor="middle" class="svg-small">G3 比对冻结清单</text>
+
+          <path d="M 787 185 L 853 185 L 865 213 L 853 241 L 787 241 L 775 213 Z" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="820" y="208" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">G3</text>
+          <text x="820" y="228" text-anchor="middle" class="svg-ink" style="font-size:12px">检查绑定与独立性</text>
+
+          <line x1="817" y1="124" x2="817" y2="185" class="svg-line" stroke-width="2" marker-end="url(#fig8-1-arrow)"/>
+          <text x="827" y="158" class="svg-small">送入</text>
+
+          <rect x="700" y="290" width="190" height="46" rx="10" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="795" y="310" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">verified</text>
+          <text x="795" y="327" text-anchor="middle" class="svg-ink" style="font-size:12px">全部门通过</text>
+
+          <rect x="700" y="352" width="190" height="46" rx="10" class="svg-box"/>
+          <text x="795" y="372" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">changes_requested</text>
+          <text x="795" y="389" text-anchor="middle" class="svg-ink" style="font-size:12px">工作问题（含 blocker finding）</text>
+
+          <rect x="700" y="414" width="190" height="46" rx="10" class="svg-box-danger"/>
+          <text x="795" y="434" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">blocked</text>
+          <text x="795" y="451" text-anchor="middle" class="svg-ink" style="font-size:12px">协议 / 独立性 / 预算 / 科学缺失</text>
+
+          <line x1="820" y1="241" x2="795" y2="290" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-1-arrow)"/>
+          <line x1="820" y1="241" x2="795" y2="352" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-1-arrow)"/>
+          <line x1="820" y1="241" x2="795" y2="414" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-1-arrow)"/>
+
+          <path d="M 90 124 V 255 H 560" class="svg-danger svg-dash" stroke-width="2"/>
+          <line x1="352" y1="247" x2="364" y2="263" class="svg-danger" stroke-width="2.5"/>
+          <line x1="364" y1="247" x2="352" y2="263" class="svg-danger" stroke-width="2.5"/>
+          <text x="110" y="278" class="svg-soft" style="font-size:12px">executor 报告/总结：verifier 不读</text>
+          <text x="575" y="278" class="svg-soft" style="font-size:12px">不进入判定</text>
+
+          <text x="30" y="505" class="svg-small">实线 = 数据流　青线 = 证据/判定工件　虚线 = 绑定或被阻断的路径；G3 不修改 verdict，gate 不重新判定质量。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>图里有两个不同的所有权转移：G0 把执行结果变成 harness 拥有的 evidence，verifier 把 evidence 变成独立判定。gate 只在这些工件已经存在且绑定时写状态；因此“缺证据”不是待办，而是阻断。红色虚线是全图的关键：executor 的叙述没有进入 verifier 的输入。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">8.4</span>机制：G0、G3 与 gate 各做什么</h2>
+
+      <h3>G0：确定性采集，不是评审</h3>
+      <p>G0 由 harness 触发：<code>sancai_gate.py</code> 在判定前先运行 <code>sancai_check_ac.py</code>，后者执行 intent 中声明的验收命令与 <code>test_policy.command</code>，把结果写进 <code>evidence/&lt;WO&gt;.json</code>。evidence 的关键字段分为四组：</p>
+      <table>
+        <caption>表 8.1 · G0 evidence 的字段组</caption>
+        <thead>
+          <tr><th>组</th><th>字段</th><th>证明什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>身份与绑定</td><td><code>run</code>、<code>work_order</code>、<code>collected_by</code>、<code>collected_at</code>、<code>diff_sha</code></td><td>这份证据属于哪个 run/WO，对应哪一份 diff</td></tr>
+          <tr><td>验收</td><td><code>checks[]</code>、<code>hidden[]</code>、<code>ac_passed</code>、<code>ac_total</code>、<code>hidden_passed</code>、<code>hidden_total</code></td><td>每条 AC 与兜底检查是否执行、退出码是多少</td></tr>
+          <tr><td>测试与覆盖率</td><td><code>tests</code>、<code>coverage</code>、<code>report_sha</code>、<code>unclassified</code>、<code>stale</code></td><td>测试命令是否跑完、报告是否有效、失败是否已分类</td></tr>
+          <tr><td>变更完整性</td><td><code>changed_files</code>、<code>protected_changes</code>、<code>integrity_violations</code>、<code>expected_changes[]</code>、<code>expected_change_manifest_sha</code></td><td>受保护路径是否被覆盖、EC 是否与冻结清单一致</td></tr>
+        </tbody>
+      </table>
+      <p>G0 的 <code>success</code> 是一个确定性合取，不包含“看起来不错”：</p>
+      <pre><code>success = base_success AND test_success AND coverage_success AND integrity_success
+base      = ac_total &gt; 0 AND ac_passed == ac_total AND hidden_passed == hidden_total
+test      = 未超时 AND 报告有效 AND 无未分类失败/过期期望
+coverage  = coverage.passed（enforce=false 时恒真）
+integrity = integrity_violations 为空</code></pre>
+      <p>这也解释了为什么 G0 的字段里没有“代码质量”一项。它记录的是执行事实：谁采集、对应哪份 diff、每条检查的退出码、输出哈希。质量判断留给 G3 的 verifier；gate 再把两者合成状态。把质量评分塞进 evidence，会让采集者越权定义成功。</p>
+      <p>验收条件的 <code>expect</code> 也不是通用表达式求值器。当前实现只识别三种模式：包含 <code>matches == 0</code> 时，输出非空行数为 0 才通过；包含 <code>exit_code != 0</code> 时，退出码非 0 才通过；其余情况要求退出码为 0。超时一律失败。写 intent 的人如果写了一句“系统稳定运行”，G0 无法执行它；这不是门禁太弱，而是验收条件不可执行。</p>
+      <p><code>hidden_checks</code> 会与 acceptance 一起执行，但它存放在 <code>intent.json</code> 里，agent 有读权限。它是 harness 侧兜底，不是对执行器保密的测试。把它写成“秘密检查”会高估当前实现。</p>
+
+      <h3>G3：独立判断，不是第二次采集</h3>
+      <p>verifier 的输入被刻意限制为：<code>evidence/&lt;WO&gt;.json</code>（含 <code>tests</code>、<code>coverage</code>、<code>protected_changes</code> 与冻结的 EC 快照）、intent 中的 AC 与策略、diff、以及相关标准。它不读 executor 的报告、叙述或推理。它的任务是判断证据是否满足 AC，以及证据有没有被削弱。</p>
+      <p><code>references/verification-standard.md</code> 列了 19 条检查。重要的是区分：哪些由脚本机械强制，哪些只能由 verifier 判断。下表按执行层拆开。</p>
+      <table>
+        <caption>表 8.2 · 机械强制与判断项</caption>
+        <thead>
+          <tr><th>层</th><th>机械强制</th><th>判断项（脚本不逐条执行）</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>G0 / harness</td><td>AC 与 hidden 全过；退出码；超时；未分类失败；覆盖率阈值；完整性违规；diff 哈希</td><td>AC 本身是否写对了；测试是否覆盖了正确行为</td></tr>
+          <tr><td>G3 / verifier</td><td>证据存在；verdict 结构；session/context 独立；<code>prompt_hash</code>；token id；<code>tools=read_only</code>；<code>saw_executor_reasoning=false</code>；<code>evidence_sha</code>；时间顺序；attestation</td><td>AC 映射质量；负向不变量；测试弱化/跳过/stub；diff 是否真在 <code>owned_files</code>；类型与文档；schema 迁移；SOLID；注释；测试质量；oracle 独立性；影响范围与回滚诚实性</td></tr>
+          <tr><td>gate</td><td>科学审计状态；EC 冻结漂移；预算/截止时间/无进展；gate 结果优先级</td><td>不判断代码质量；不重新解释 verdict</td></tr>
+        </tbody>
+      </table>
+      <p>这张表解释了一个常见误解：G3 的 19 条不是 19 个脚本断言。第 5、6、7–10、14–19 条依赖 verifier 真的读 diff、读测试改动、读设计说明。脚本能保证“verifier 声称自己独立、只读、没看执行器推理”，不能保证“它真的做了这些判断”。这是当前实现的边界，也是本章反例的入口。</p>
+      <p>verdict 的 findings 使用固定格式 <code>severity|file:line|evidence|fix</code>，严重度为 <code>blocker</code>、<code>critical</code>、<code>major</code>、<code>minor</code>、<code>info</code>。<code>pass</code> 不能携带 blocker/critical；<code>sancai_verdict.py write</code> 会直接拒绝这种组合。</p>
+
+      <h3>token、verdict 与 attestation</h3>
+      <p>verifier 不能手写 verdict。流程是：PM 通过 <code>sancai_decide.py verifier-prepare</code> 触发 <code>sancai_verdict.py prepare</code>；后者需要 <code>SANCAI_SECRET</code> 或 <code>SANCAI_CARD_SECRET</code>，消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>，把 run、WO、<code>evidence_sha</code>、时间与 secret 的 sha256 绑进 payload，用 HMAC 签名，然后把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout，交给被派生的 verifier。token 文件只存 secret 的 sha256。</p>
+      <p>verifier 用这个 token 调用 <code>sancai_verdict.py write</code>。write 校验 MAC、secret 哈希、run/WO、<code>evidence_sha</code>，并创建一次性 <code>.used</code> 标记；成功后写入 verdict。token 与当前 evidence 绑定，evidence 变了就不能复用。</p>
+      <p>这带来一个可检查的后果：如果 G0 重跑，<code>evidence_sha</code> 变化，之前准备的 token 立即失效；verifier 不能拿旧 token 给新证据背书。反过来，如果 evidence 没变，token 也只能用一次；重复使用会被 <code>.used</code> 标记拒绝。它保证的是“这一份证据被这一次判定消费”，不是“判定者身份可信”。</p>
+      <p>attestation 来自 <code>SubagentStop</code>。只有当存在 claim、且 <code>agent_type</code> 含 <code>verifier</code> 时，hook 才处理：没有 verdict，它把 <code>in_progress</code>/<code>for_review</code> 的 WO 置为 <code>changes_requested</code>、清空 claim、记录事件，然后允许停止，不会伪造通过；有 verdict，它要求 transcript path，写 <code>verifier/&lt;WO&gt;.attest.json</code>，记录 run、WO、agent id/type、session、<code>evidence_sha</code>、<code>verdict_sha</code>、<code>transcript_sha</code>。</p>
+      <p>这些机制提高的是伪造门槛，不是密码学信任根。gate 只检查 verdict 里有没有 token id，不重新验证 MAC；token secret 会出现在 stdout 与 PostToolUse 记录的 Bash 命令里；独立性是 context 级、且多个字段由调用者自报。把它们写成“进程级隔离”或“不可伪造的身份”都超出当前实现。</p>
+
+      <h3>gate：状态写入口，不是第三票</h3>
+      <p>gate 的判定顺序是固定的。只要存在协议问题，就先阻断；否则按证据、科学审计、findings、verdict 依次判断。</p>
+      <figure class="figure">
+        <span class="figure-label">图 8.2 · gate 的判定优先级</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 8.2 · gate 的判定优先级，窄屏可横向滑动">
+<svg viewBox="0 0 920 420" role="img" aria-labelledby="fig8-2-title fig8-2-desc">
+          <title id="fig8-2-title">gate 先处理协议问题，再处理工作问题；blocker finding 不是 blocked</title>
+          <desc id="fig8-2-desc">第一层是 problems，包括 evidence 缺失、G0 前后置校验失败、独立性失败、预算或截止时间、科学审计缺失或非法，结果为 blocked。否则 evidence 存在但 success=false 为 changes_requested；科学审计 verdict=fail 为 changes_requested；verifier 有 blocker/critical findings 为 changes_requested；verdict=pass 才为 verified；其余为 changes_requested。每一行只有在前一行不成立时才被检查。</desc>
+          <defs>
+            <marker id="fig8-2-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+            </marker>
+          </defs>
+
+          <text x="30" y="28" class="svg-ink" font-size="14">条件（按顺序检查）</text>
+          <text x="640" y="28" class="svg-ink" font-size="14">结果</text>
+
+          <rect x="30" y="46" width="540" height="44" rx="9" class="svg-box-danger"/>
+          <text x="48" y="73" class="svg-ink" font-size="13">1 · problems：缺 evidence / G0 前后置失败 / 独立性失败 / 预算 / 科学审计缺失</text>
+          <rect x="640" y="46" width="240" height="44" rx="9" class="svg-box-danger"/>
+          <text x="760" y="73" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">blocked</text>
+
+          <rect x="30" y="102" width="540" height="44" rx="9" class="svg-box"/>
+          <text x="48" y="129" class="svg-ink" font-size="13">2 · evidence 存在但 success = false</text>
+          <rect x="640" y="102" width="240" height="44" rx="9" class="svg-box"/>
+          <text x="760" y="129" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">changes_requested</text>
+
+          <rect x="30" y="158" width="540" height="44" rx="9" class="svg-box"/>
+          <text x="48" y="185" class="svg-ink" font-size="13">3 · 科学审计 verdict = fail</text>
+          <rect x="640" y="158" width="240" height="44" rx="9" class="svg-box"/>
+          <text x="760" y="185" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">changes_requested</text>
+
+          <rect x="30" y="214" width="540" height="44" rx="9" class="svg-box"/>
+          <text x="48" y="241" class="svg-ink" font-size="13">4 · verifier 有 blocker / critical findings</text>
+          <rect x="640" y="214" width="240" height="44" rx="9" class="svg-box"/>
+          <text x="760" y="241" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">changes_requested</text>
+
+          <rect x="30" y="270" width="540" height="44" rx="9" class="svg-box"/>
+          <text x="48" y="297" class="svg-ink" font-size="13">5 · verifier verdict = pass</text>
+          <rect x="640" y="270" width="240" height="44" rx="9" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="760" y="297" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">verified</text>
+
+          <rect x="30" y="326" width="540" height="44" rx="9" class="svg-box"/>
+          <text x="48" y="353" class="svg-ink" font-size="13">6 · 其余（verdict = fail 或无法判定）</text>
+          <rect x="640" y="326" width="240" height="44" rx="9" class="svg-box"/>
+          <text x="760" y="353" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">changes_requested</text>
+
+          <line x1="570" y1="68" x2="640" y2="68" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+          <line x1="570" y1="124" x2="640" y2="124" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+          <line x1="570" y1="180" x2="640" y2="180" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+          <line x1="570" y1="236" x2="640" y2="236" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+          <line x1="570" y1="292" x2="640" y2="292" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+          <line x1="570" y1="348" x2="640" y2="348" class="svg-line" stroke-width="1.5" marker-end="url(#fig8-2-arrow)"/>
+
+          <line x1="300" y1="90" x2="300" y2="102" class="svg-line svg-dash" stroke-width="1.5"/>
+          <line x1="300" y1="146" x2="300" y2="158" class="svg-line svg-dash" stroke-width="1.5"/>
+          <line x1="300" y1="202" x2="300" y2="214" class="svg-line svg-dash" stroke-width="1.5"/>
+          <line x1="300" y1="258" x2="300" y2="270" class="svg-line svg-dash" stroke-width="1.5"/>
+          <line x1="300" y1="314" x2="300" y2="326" class="svg-line svg-dash" stroke-width="1.5"/>
+          <text x="310" y="100" class="svg-small">否则 ↓</text>
+          <text x="30" y="404" class="svg-small">blocked = 协议/证据设置问题；changes_requested = 工作本身要改。blocker finding 属于后者。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>先看第一行：只要协议层有问题，后面的证据与 verdict 都不再决定结果。再看第四行：blocker/critical finding 让工作退回，而不是让 run 停摆；<code>blocked</code> 留给“门禁无法按协议运行”的情况。</figcaption>
+      </figure>
+      <p><code>--apply</code> 还有两条容易忽略的规则。<code>verified</code> 与 <code>changes_requested</code> 只能应用到 <code>for_review</code> 的 WO；<code>blocked</code> 可以应用到非 <code>verified</code>/<code>merged</code> 的 WO，但不能把已经 verified 的 WO 降级。写入 <code>verified</code> 时，如果 evidence 有 EC，WO 会记录 <code>expected_change=true</code> 与 EC id 列表；匹配的 claim 被清空。</p>
+
+      <h3>科学审计：额外的一层，但不是万能</h3>
+      <p>当 intent 的 <code>science</code> 块要求审计，或 evidence 标记 <code>science_required</code> 时，G3 还会检查 <code>L2-harness/science-audit/&lt;WO&gt;.json</code>。缺失、非法或 <code>unverifiable</code> 会进入 <code>problems</code>，结果是 <code>blocked</code>；只有审计 verdict 明确为 <code>fail</code> 才是 <code>changes_requested</code>。审计的 EC id 集合必须与冻结的 EC 集合完全一致，否则不算覆盖。</p>
+      <p>当前实现有一个必须直说的缺口：<code>sancai_science.py record-audit</code> 只校验 verdict 值，不要求 token、claim、session、transcript 或 agent type。任何能跑 Bash 的 agent 都能写一个 <code>pass</code>。角色卡要求 fresh one-shot auditor，但代码没有强制。这是设计意图与当前约束的差距，不能写成“科学审计已经独立闭环”。</p>
+
+      <h2><span class="h2-num">8.5</span>反例：fresh 会话，但读了执行器的总结</h2>
+      <p>一个看起来完全合规的验证：verifier 是新建的 Task，<code>context_id</code> 与 executor 不同，token 有效，<code>tools</code> 是 <code>read_only</code>，<code>saw_executor_reasoning</code> 写的是 <code>false</code>。但 PM 在 prompt 里贴了一段 executor 的总结：“实现已完成，测试全绿，唯一改动是把限流窗口从固定窗口换成令牌桶。”</p>
+      <p>verifier 先读到这段总结，再去看 evidence 与 diff，确认“与总结一致”，写下 pass。所有机械检查都通过，但判断已经被叙述锚定：它检查的是“总结是否被证据支持”，而不是“证据是否满足 AC”。如果总结漏掉了一条被删除的边界测试，verifier 很可能也不会去找。</p>
+      <p>另一个变体是“映射抄袭”。verifier 不读 executor 的总结，但直接采用 PM 转述的 AC 映射：“WO-007 对应 AC-3 和 AC-4”。它没有打开 intent 核对 AC 文本，也没有检查 evidence 是否覆盖 AC-4 的负向条件。机械检查仍然全过，因为 context 不同、token 有效、证据哈希匹配；缺的是判断本身。</p>
+      <p>失败点不在 <code>context_id</code>，而在信息流。当前代码能抓住“复用 executor 会话”：<code>validate_verifier</code> 会拒绝与 executor 或 claim 相同的 <code>context_id</code>。它抓不住“fresh 会话读了执行器叙述”：<code>saw_executor_reasoning</code> 是自报字段，prompt 内容也不被检查。独立性是 context 级约束，不是信息流证明。</p>
+      <p>正确的做法只能落在流程上：给 verifier 的 prompt 只放路径（evidence、intent 的 AC 与策略、diff、标准），不放 executor 的总结、PM 的转述或“我认为没问题”的判断。角色卡与 verification-standard 都写了“不读执行器报告”，但这条规则没有代码强制；它是当前实现最需要人守住的一处。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">三个不能写成“已保证”的点</p>
+        <p>第一，gate 不复验 token 的 MAC，只检查 verdict 里有没有 token id；token 的校验发生在 <code>sancai_verdict.py write</code>。第二，科学审计可以被任何能跑 Bash 的 agent 写成 pass，没有身份或 transcript 校验。第三，<code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked；如果 executor 在 G0 前把受保护文件 commit 掉，EC 检查可能看不到它。这三点都是残余风险，不是“设计上已经解决”。</p>
+      </div>
+
+      <h2><span class="h2-num">8.6</span>代码坐标</h2>
+      <table>
+        <caption>表 8.3 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>G0 采集</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_check_ac.py</code></td><td>evidence 字段、<code>success</code> 合取、<code>expect</code> 的三种模式</td></tr>
+          <tr><td>测试与覆盖率</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_tests.py</code></td><td>报告解析、<code>unclassified</code>/<code>stale</code>、覆盖率</td></tr>
+          <tr><td>G3 与 gate</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_gate.py</code></td><td><code>validate_verifier</code>、<code>validate_attestation</code>、判定优先级</td></tr>
+          <tr><td>verdict 与 token</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_verdict.py</code></td><td><code>prepare</code> 的 stdout、<code>write</code> 的 MAC/一次性校验</td></tr>
+          <tr><td>attestation</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td><code>--subagent-stop</code> 的 verdict/transcript 处理</td></tr>
+          <tr><td>判断标准</td><td><code>plugins/sancai-loop-plugin/references/verification-standard.md</code></td><td>19 条检查与 verdict 规则</td></tr>
+          <tr><td>verifier 角色</td><td><code>plugins/sancai-loop-plugin/agents/sancai-verifier.md</code></td><td>fresh one-shot、只读、不读执行器叙述</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">8.7</span>本章边界</h2>
+      <p>本章不展开 Expected Change 的分类、冻结时间轴与 oracle 类型，也不展开 Run 级集成门 G0-R 与 H3 closeout；它们分别归<a href="09-test-governance.html">第 9 章</a>与<a href="10-integration-closeout.html">第 10 章</a>。本章也不把 G0/G3 描述成密码学信任根或沙箱：它们能降低“叙述污染”和“自证通过”的概率，不能阻止同用户进程读取 secret、伪造自报字段或直接改写状态文件。</p>
+      <p>还要区分 WO 级与 Run 级证据。一个 WO 通过 G3，只证明这个切片的证据满足它的 AC；它不证明多个切片组合后仍工作。组合证据由 G0-R 在 <code>integrating</code> 状态采集，绑定 policy 哈希、intent revision、WO 状态哈希、HEAD 与前后 worktree。把 G3 的 verdict 当成 Run 的结论，会让一个切片承担它无法承担的判断。</p>
+      <p>下一章处理一个本章刻意悬置的问题：当测试失败时，凭什么判断是代码错了、测试错了，还是行为本来就应该变？</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 08 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

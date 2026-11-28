@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 章 · 信任模型：证据、独立性、能力 · Sancai Loop 设计之书</title>
+<meta name="description" content="什么证据配叫证据、什么独立才够独立：写入者分离、哈希绑定、能力表与残余风险。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="03" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">I · 问题的形状 · 03</p>
+      <h1><span class="chapter-number">03</span>信任模型：证据、独立性、能力</h1>
+      <p class="lead">信任不按模型身份授予，而按动作类授予。证据的价值取决于谁采集、绑定了什么、收集之后还能不能改。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">3.1</span>本章问题</h2>
+
+      <p>一次 Work Order 结束时，executor 报告“测试全部通过”。harness 跑了同一条命令，记录退出码 0、输出哈希与 diff 哈希。独立 verifier 在另一个上下文里读了 AC、证据与 diff，写了 <code>pass</code>。三句话看起来都在说“完成”，但它们的分量完全不同：第一句是叙述，第二句是事实，第三句是判断。</p>
+
+      <p>问题在于，三者都可能被伪造或误读。executor 可以在同一个会话里自查，再用“审慎的语气”写一段 review；<code>evidence.json</code> 可以存在，但由被验证方写入；verifier 可以声称自己“独立”，而 <code>session_id</code>、<code>context_id</code> 只是它自己填的字符串。文件存在不等于证据成立，语气严肃不等于判断独立。</p>
+
+      <p>本章的问题是：<strong>什么样的证据才配叫证据？什么样的独立才够独立？</strong>答案不在“更严格的措辞”，而在写入者、绑定物与执行谓词这三个位置。</p>
+
+      <h2><span class="h2-num">3.2</span>设计推导：信任必须按动作类授予</h2>
+
+      <p>先从“信任谁”退一步，问“信任什么”。同一个模型，读一个文件、改一个测试、删一个远端分支，风险完全不同。如果信任按模型身份授予，那么“这个模型表现不错”会自然滑向“它可以做任何事”；一旦滑过去，不可逆动作就只剩模型自己的判断。所以信任的最小单位不是 Agent，而是动作类：工具、命令、路径、外部副作用。</p>
+
+      <p>动作类要变成可执行谓词，就需要一张能力表。表里列出允许的动作与条件，表外默认拒绝；不可逆动作额外需要一次性人类 token。这样“允许”不再是一句描述，而是一个每次调用都要重新计算的判定。</p>
+
+      <p>证据要成立，同样需要四个条件。第一，采集者必须是被委托方之外的角色；executor 可以引用证据，不能写证据。第二，证据要能哈希：退出码、输出、diff、报告都要有稳定摘要。第三，证据要绑定到具体对象：哪一次 intent、哪一个 claim、哪一份 diff。第四，收集之后不可改；改了就必须重新采集，而不是在原文件上覆盖。</p>
+
+      <p>独立性不是密码学保证，而是上下文、信息与激励的隔离。fresh context 让 verifier 看不到 executor 的推理过程；read-only 让它不能顺手修代码；不看 executor 的叙述，避免被“已完成”的框架带走；证据哈希与时间顺序，避免拿旧证据给新 diff 背书。这四条合起来，才是“独立”的可操作含义。</p>
+
+      <p>最后必须承认缝在哪里。信任模型的价值，不在于宣布“已经安全”，而在于把无法消除的风险写成可检查的残余项。一个诚实的信任模型，应该让人知道哪些结论不能从一次绿色 Run 里推出来。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 3.1 · 证据链与绑定物</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 3.1 · 证据链与绑定物，窄屏可横向滑动">
+          <svg viewBox="0 0 920 510" style="min-width:680px" role="img" aria-labelledby="fig3-1-title fig3-1-desc">
+            <title id="fig3-1-title">证据链的每一段都由不同角色写入，并用哈希或 token 绑定；链条下方仍有七条未证明的缝</title>
+            <desc id="fig3-1-desc">intent 由人签署，claim 由 L2 记录，evidence 由 harness 采集，verdict 由 fresh verifier 写入，G3 由 harness 判定。边上的绑定物分别是 intent 快照、attempt 与 diff、evidence_sha、verdict_sha 与 attestation。底部红框列出七条残余风险：不是沙箱、同用户进程可读密钥、verdict 字段自报、token 进入日志、科学审计无身份校验、已提交改动不在 diff、escape hatch 跳过检查。</desc>
+            <defs>
+              <marker id="fig3-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+            </defs>
+
+            <text x="105" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">人</text>
+            <text x="285" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">L2</text>
+            <text x="470" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">harness</text>
+            <text x="660" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">fresh verifier</text>
+            <text x="830" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">harness</text>
+
+            <rect x="30" y="70" width="150" height="76" rx="12" class="svg-box-accent"/>
+            <text x="105" y="98" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">intent.json</text>
+            <text x="105" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">目标 / AC / 预算</text>
+
+            <rect x="210" y="70" width="150" height="76" rx="10" class="svg-box-teal"/>
+            <text x="285" y="98" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">claim</text>
+            <text x="285" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">wo / attempt</text>
+
+            <rect x="390" y="70" width="160" height="76" rx="10" class="svg-box-teal svg-dash"/>
+            <text x="470" y="98" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">evidence.json</text>
+            <text x="470" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">exit / diff / AC</text>
+
+            <rect x="580" y="70" width="160" height="76" rx="10" class="svg-box-teal svg-dash"/>
+            <text x="660" y="98" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">verdict.json</text>
+            <text x="660" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">pass / findings</text>
+
+            <rect x="770" y="70" width="120" height="76" rx="10" class="svg-box-teal" stroke-width="2.5"/>
+            <text x="830" y="98" text-anchor="middle" class="svg-mono svg-ink" style="font-size:13px">G3</text>
+            <text x="830" y="120" text-anchor="middle" class="svg-ink" style="font-size:12px">匹配才放行</text>
+
+            <line x1="180" y1="108" x2="210" y2="108" class="svg-line" stroke-width="2" marker-end="url(#fig3-1-m-ink)"/>
+            <line x1="360" y1="108" x2="390" y2="108" class="svg-line" stroke-width="2" marker-end="url(#fig3-1-m-ink)"/>
+            <line x1="550" y1="108" x2="580" y2="108" class="svg-line" stroke-width="2" marker-end="url(#fig3-1-m-ink)"/>
+            <line x1="740" y1="108" x2="770" y2="108" class="svg-line" stroke-width="2" marker-end="url(#fig3-1-m-ink)"/>
+
+            <text x="195" y="166" text-anchor="middle" class="svg-soft" style="font-size:12px">快照</text>
+            <text x="375" y="166" text-anchor="middle" class="svg-soft" style="font-size:12px">diff_sha</text>
+            <text x="565" y="166" text-anchor="middle" class="svg-soft" style="font-size:12px">evidence_sha</text>
+            <text x="755" y="166" text-anchor="middle" class="svg-soft" style="font-size:12px">verdict_sha</text>
+
+            <rect x="30" y="215" width="860" height="275" rx="14" class="svg-box-danger svg-dash"/>
+            <text x="50" y="246" class="svg-ink" style="font-size:14px;font-weight:650">仍未证明的缝：链越完整，可争辩空间越小；但下面七项仍然存在</text>
+            <text x="50" y="276" class="svg-ink" style="font-size:13px">① 不是沙箱：Bash 策略是 best-effort，测试/构建会执行仓库代码。</text>
+            <text x="50" y="302" class="svg-ink" style="font-size:13px">② 同用户进程：<tspan class="svg-mono">SANCAI_SECRET</tspan> 在环境变量里，同用户可读。</text>
+            <text x="50" y="328" class="svg-ink" style="font-size:13px">③ 字段自报：verdict 的 <tspan class="svg-mono">session_id</tspan> / <tspan class="svg-mono">context_id</tspan> 由调用者提供。</text>
+            <text x="50" y="354" class="svg-ink" style="font-size:13px">④ token 泄漏：verifier token 的 secret 会进入 stdout 与 <tspan class="svg-mono">events.jsonl</tspan>。</text>
+            <text x="50" y="380" class="svg-ink" style="font-size:13px">⑤ 科学审计：<tspan class="svg-mono">record-audit</tspan> 只校验 verdict 值，没有 token、claim 或身份校验。</text>
+            <text x="50" y="406" class="svg-ink" style="font-size:13px">⑥ 已提交改动：已提交的 protected change 不在 <tspan class="svg-mono">git diff HEAD</tspan> 里。</text>
+            <text x="50" y="432" class="svg-ink" style="font-size:13px">⑦ Escape hatch：<tspan class="svg-mono">SANCAI_ALLOW_UNATTESTED_VERDICT=1</tspan> 等会跳过检查。</text>
+            <text x="50" y="464" class="svg-soft" style="font-size:12px">这些不是“实现瑕疵清单”，而是任何一次绿色 Run 都不能推出的结论边界。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>先沿实线看五个节点分别由谁写入，再看每条边上的绑定物；如果某条边没有绑定物，后面的节点就无法证明自己对应的是这份 intent、这份 diff。底部虚线框是本章的边界：它不否定证据链，只说明链外仍有什么。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">3.3</span>机制：证据、独立性、能力</h2>
+
+      <h3>证据：四个条件与一组字段</h3>
+
+      <p>当前实现的 G0 证据由 <code>sancai_check_ac.py</code> 写入 <code>L2-harness/evidence/&lt;wo&gt;.json</code>。它不是 executor 的报告，而是 harness 跑完验收命令后的结构化记录。关键字段如下。</p>
+
+      <table>
+        <caption>表 3.1 · G0 evidence 的关键字段</caption>
+        <thead>
+          <tr><th>字段</th><th>含义</th><th>为什么需要</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>collected_by</code></td><td>固定为 <code>harness/sancai_check_ac</code></td><td>标明采集者，执行者不能冒充</td></tr>
+          <tr><td><code>diff_sha</code></td><td><code>git diff HEAD --binary</code> 的 sha256</td><td>把证据绑定到这一份改动</td></tr>
+          <tr><td><code>checks[]</code></td><td>每条 AC 的命令、退出码、输出哈希、是否通过</td><td>让“通过”可逐条复核</td></tr>
+          <tr><td><code>tests</code></td><td>测试命令、退出码、报告摘要、失败与未分类项</td><td>区分真失败、被改宽的期望与未分类</td></tr>
+          <tr><td><code>coverage</code></td><td>报告哈希、总覆盖率、核心覆盖率与门槛</td><td>防止只跑一个子集就宣布通过</td></tr>
+          <tr><td><code>changed_files</code></td><td>diff 与 untracked 文件清单</td><td>检查写域与 protected path</td></tr>
+          <tr><td><code>expected_changes</code></td><td>冻结的 EC 快照与 manifest 哈希</td><td>让“有意改变期望”显式化</td></tr>
+          <tr><td><code>success</code></td><td>由 AC、测试、覆盖率、完整性合成的布尔值</td><td>G0 的唯一放行信号</td></tr>
+        </tbody>
+      </table>
+
+      <p>这四个条件里，最容易被忽略的是“收集后不可改”。当前实现用 evidence 的稳定哈希来约束：<code>evidence_sha</code> 排除 <code>collected_at</code> 这类时间字段，verdict 必须引用同一个哈希；如果证据在判定前被改写，哈希对不上，G3 不会通过。注意这只证明“verdict 针对的是这份证据”，不证明“证据本身没有被 harness 之外的人篡改”。</p>
+
+      <h3>独立性：四条可操作条件</h3>
+
+      <p>verifier 的独立性在代码里被拆成可检查的字段，而不是一句“请独立判断”。一条 verdict 至少要通过这些检查：<code>session_id</code> 与 <code>context_id</code> 非空，且 context 不等于 executor 或当前 claim 的 context；<code>tools</code> 为 <code>read_only</code>；<code>saw_executor_reasoning</code> 为 <code>false</code>；<code>prompt_hash</code> 非空；有 verifier token；<code>evidence_sha</code> 与当前证据一致；写入时间不早于证据采集时间；存在匹配的 attestation。</p>
+
+      <p>这些检查覆盖的是“上下文与证据绑定”，不是“判断质量”。<code>references/verification-standard.md</code> 列了 19 条 G3 检查，其中只有一部分由脚本机械执行；AC 是否真的被覆盖、findings 是否成立，仍由 verifier 判断。作者不应把“脚本检查通过”写成“判断一定正确”。</p>
+
+      <h3>判定：verdict 与 gate 的分工</h3>
+
+      <p>verdict 只回答“AC 是否被满足”，gate 才决定 Work Order 的状态；完整的映射与判定优先级见<a href="08-verification.html">第 8 章</a>。本章只记两条容易误读的结论：缺 evidence、缺 verdict 文件或独立性失败时，gate 把它当作协议问题，结果是 <span class="pill bad">blocked</span>；只有 verifier 已启动却未写出 verdict 就停止时，<code>SubagentStop</code> 才把 WO 置为 <code>changes_requested</code>。blocker/critical finding 是工作问题，走 <span class="pill warn">changes_requested</span>，回到 executor 改代码。</p>
+
+      <h3>能力：四个条件与 fail closed</h3>
+
+      <p>能力表把“允许”变成每次调用都重新计算的谓词。一个动作要通过，至少满足四个条件：它在表里；它的范围在当前的 claim 与 <code>owned_files</code> 内；如果不可逆，它携带一次性 token；token 绑定 action、当前 diff 的 sha、nonce 与过期时间，并且只能消费一次。表里没有的工具或命令，默认拒绝。</p>
+
+      <p>Bash 不是简单的前缀匹配。当前实现先做参数切分，含 shell 元字符的命令直接拒绝；harness 脚本必须以 <code>python3</code> 调用；<code>sign</code>、<code>accept</code>、<code>abandon</code>、<code>record-intent</code> 等人类决策子命令不允许 agent 直接执行。这些规则不追求“覆盖所有攻击”，只追求“未知动作不自动放行”。</p>
+
+      <p>一次性 token 的完整生命周期值得单独看。<code>verifier-prepare</code> 需要 <code>SANCAI_SECRET</code> 或 <code>SANCAI_CARD_SECRET</code>，消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>；payload 绑定 run、wo、<code>evidence_sha</code>、创建时间与 token 哈希，用 HMAC 签名，默认 TTL 600 秒。文件里只存 secret 的 sha256，<code>write</code> 时校验 MAC、run/wo、evidence 与一次性 <code>.used</code> 标记；消费还要求 action 与当前 <code>git diff HEAD</code> 的 sha 匹配。diff 变了，token 就失效。</p>
+
+      <p>这条链的边界也要说清：token 不是对人类身份的密码学证明，它证明的是“这次动作、这份 diff、这个时间窗内，有人批准过”。<code>prepare</code> 会把 token secret 打到 stdout，写入 verdict 时整条命令又会进入事件日志；同用户进程仍可能读到它。它降低的是重放与误用，不是消除同用户越权。</p>
+
+      <h3>残余风险：必须写出来的七项</h3>
+
+      <table>
+        <caption>表 3.2 · 信任模型的残余风险</caption>
+        <thead>
+          <tr><th>风险</th><th>当前行为</th><th>不能推出的结论</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>不是沙箱</td><td>Bash 策略是 best-effort，测试/构建会执行仓库代码</td><td>不能推出“恶意代码被隔离”</td></tr>
+          <tr><td>同用户进程</td><td><code>SANCAI_SECRET</code> 在环境变量里，同用户可读</td><td>不能推出“agent 无法拿到密钥”</td></tr>
+          <tr><td>字段自报</td><td><code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code> 由调用者提供</td><td>不能推出“身份已被密码学证明”</td></tr>
+          <tr><td>token 泄漏</td><td><code>prepare</code> 把 token secret 打到 stdout，命令进入事件日志</td><td>不能推出“token 对 agent 保密”</td></tr>
+          <tr><td>科学审计</td><td><code>record-audit</code> 只校验 verdict 值</td><td>不能推出“审计者一定独立”</td></tr>
+          <tr><td>已提交改动</td><td><code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked</td><td>不能推出“EC 覆盖所有 protected change”</td></tr>
+          <tr><td>Escape hatch</td><td><code>SANCAI_ALLOW_UNATTESTED_VERDICT=1</code> 等会跳过检查</td><td>不能推出“生产环境也应关闭这些开关”</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">3.4</span>反例：同一个会话里的“审慎 review”</h2>
+
+      <p>一个看似合理的做法是：让 executor 写完代码后，在同一个会话里切换语气，用“请以审慎的评审者身份检查以下 diff”再问一遍。模型会给出结构完整的 review，指出两个风险，写一句“建议补充边界测试”。团队于是认为已经做了独立验证。</p>
+
+      <p>失败发生在第一步：上下文相同。verifier 看到的是 executor 已经看过的文件、已经接受的约束、已经形成的实现假设；它没有独立的 AC 映射，也没有机会从仓库重新推导“什么才算通过”。信息相同，激励也相同——两者都在同一个“让任务完成”的会话里。语气变谨慎，不会让判断变独立。</p>
+
+      <p>第二个变体是“文件存在就算证据”：executor 自己写一份 <code>evidence.json</code>，字段齐全，<code>success: true</code>。G3 如果只检查文件存在与字段完整，就会给出一份看起来合法的 verdict。当前实现的应对是把采集者固定为 harness，并让 evidence 哈希进入 verdict 与 attestation；但如前所述，这仍不是进程级隔离。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“独立 verifier”不是“换一个模型”或“换一种语气”，而是换上下文、换信息集、换写入权限。三者没有变化时，独立性为零。</p>
+      </div>
+
+      <h2><span class="h2-num">3.5</span>代码坐标</h2>
+
+      <table>
+        <caption>表 3.3 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>验证标准</td><td><code>plugins/sancai-loop-plugin/references/verification-standard.md</code></td><td>19 条 G3 检查与证据要求</td></tr>
+          <tr><td>能力表</td><td><code>plugins/sancai-loop-plugin/references/capability-table.md</code></td><td>允许项、不可逆项与 fail-closed 规则</td></tr>
+          <tr><td>证据采集</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_check_ac.py</code></td><td>G0 字段与 <code>success</code> 合成</td></tr>
+          <tr><td>verdict</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_verdict.py</code></td><td>token、哈希、一次性消费</td></tr>
+          <tr><td>G3 判定</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_gate.py</code></td><td>独立性、证据绑定、attestation</td></tr>
+          <tr><td>卡片签名</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>卡片 MAC 与一次性校验</td></tr>
+          <tr><td>信任边界</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>不变量与残余风险</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">3.6</span>本章边界</h2>
+
+      <p>本章定义证据、独立性与能力，不讲 G0/G3 的逐步执行顺序（第 8 章），也不讲 hook 如何拦截每一次工具调用（第 14 章）。它给出的是一组判据：一条证据是否成立、一次判定是否独立、一个动作是否被允许。</p>
+
+      <p>下一章（<a href="04-architecture.html">第 4 章</a>）把这些判据放回时间：一次 Run 从 <code>planning</code> 到 <code>accepted</code> 经过哪些状态，证据在哪个状态被采集，人又在哪个状态做决定。第 5 章再从 Intent 开始，说明这些契约的第一份文件如何被写成、签署与绑定。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>证据的可信度来自写入者分离、哈希绑定与采集后不可改；独立性的可操作含义是上下文、信息与激励的隔离。两者都降低特定失败的概率，但都不等于沙箱或密码学身份。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 03 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

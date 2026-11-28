@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 15 章 · 运行一个 Run · Sancai Loop 设计之书</title>
+<meta name="description" content="操作者实际要敲哪些命令：五个入口、三个决策点、两类异常路径，以及为什么不要手改状态文件。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="15" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">IV · 运营与演化 · 15</p>
+      <h1><span class="chapter-number">15</span>运行一个 Run</h1>
+      <p class="lead">人只需要五个入口和三个决策点；其余时间应该读状态，而不是猜原因，更不是手改状态文件。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">15.1</span>本章问题</h2>
+
+      <p>一个操作者第一次接手 Run。他看到状态是 <code>executing</code>，有一个 claim，于是问：“我现在该敲 <code>run</code> 还是 <code>check</code>？”另一个操作者在 accept 过程中遇到进程崩溃，恢复后第一反应是“再跑一次 accept”。两次都出于好意，两次都会破坏系统：前者绕过 harness 的证据所有权，后者破坏 closeout 的幂等。</p>
+
+      <p>本章的问题是：<strong>一个操作者实际要敲哪些命令？遇到卡点、暂停或崩溃时，正确的恢复入口是什么？</strong></p>
+
+      <h2><span class="h2-num">15.2</span>设计推导：人只在决策点出现</h2>
+
+      <p>先把“人要做的事”压缩到最少。H1 之后，add-wo、claim、派发 executor、G0、G3、gate、G0-R 都是 PM 与 harness 的内部循环，不需要人逐条敲。人只在三类地方出现：意图歧义或不可逆动作的授权（H1/H2），以及最终验收（H3）。其余时间，人的动作是读状态，不是推进状态。</p>
+
+      <p>因此人类入口只有五个：<code>start</code>、<code>approve</code>、<code>accept</code>、<code>status</code>、<code>abandon</code>。<code>run</code> 与 <code>check</code> 是内部命令，不是给人用的。把它们写进操作手册，会诱导人绕过 harness 采集证据的顺序；一旦人手动跑 <code>check</code>，evidence 的 <code>collected_by</code>、时间与 diff 绑定就不再由同一条路径保证。</p>
+
+      <p>第二个原则是“先读状态，再猜原因”。<code>status</code> 给出 <code>state</code>、<code>layer</code>、<code>progress</code>、<code>claim</code>、<code>trigger</code> 与 <code>next.action</code>；<code>next.action</code> 已经告诉你下一步是 <code>approve</code>、<code>accept</code>、<code>dispatch</code> 还是 <code>wait</code>。在读到这些之前，任何“我觉得它卡住了”的判断都只是猜测。</p>
+
+      <p>第三个原则是：任何情况下都不要手改 <code>run.json</code>、<code>events.jsonl</code>、<code>evidence</code> 或 <code>verdict</code>。这些文件的所有权属于 harness；手改会让哈希、attestation 与 closeout journal 失去一致性。恢复必须走命令，而不是编辑器。</p>
+      <p>一个典型的 <code>status</code> 读数应该这样读：<code>State: executing</code> 说明还在写代码阶段；<code>Layer: L1</code> 说明当前有 claim，写入应该发生在 executor 的 lane；<code>Progress: 3/5</code> 只说明三个 WO 已 verified，不说明剩下两个在做什么；<code>Trigger: ESC-002</code> 说明有一个阻塞点；<code>next=approve</code> 说明现在需要人，而不是继续等待。把这五个字段按顺序读完，再决定是否要打开卡片或日志。</p>
+
+      <p>如果 <code>next.action</code> 是 <code>dispatch</code>，说明没有 claim 但有 pending WO，正确动作是派发，而不是自己写；如果是 <code>wait</code>，说明有 claim，正确动作是读 <code>reason</code> 与 <code>check</code>，确认等待对象；如果是 <code>none</code>，说明 Run 已终态，除了读状态与放弃之外没有别的入口。把 <code>wait</code> 当成“卡住了”并开始重试，是操作章最常见的误判。</p>
+
+
+      <figure class="figure">
+        <span class="figure-label">图 15.1 · 操作者旅程</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 15.1 · 操作者旅程，窄屏可横向滑动">
+<svg viewBox="0 0 920 430" role="img" aria-labelledby="fig15-1-title fig15-1-desc">
+          <title id="fig15-1-title">五个入口、三个决策点与两条异常路径</title>
+          <desc id="fig15-1-desc">操作者从 start 进入 H1 决策卡，随后内部循环自动推进到 reviewing，最后由 accept 结束。approve 是 H2 分支，abandon 可在非终态使用；paused 通过 budget-grant 恢复，closeout 崩溃通过 status 与 resume 恢复，而不是重跑 accept。</desc>
+          <defs>
+            <marker id="fig15-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+            </marker>
+            <marker id="fig15-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+            </marker>
+            <marker id="fig15-1-m-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--accent)"/>
+            </marker>
+          </defs>
+
+          <rect x="35" y="165" width="130" height="60" rx="10" class="svg-box-accent"/>
+          <text x="100" y="190" text-anchor="middle" class="svg-ink" style="font-size:13px">start</text>
+          <text x="100" y="210" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 意图草稿</text>
+
+          <rect x="200" y="165" width="140" height="60" rx="10" class="svg-box-accent"/>
+          <text x="270" y="190" text-anchor="middle" class="svg-ink" style="font-size:13px">H1 决策卡</text>
+          <text x="270" y="210" text-anchor="middle" class="svg-soft" style="font-size:12px">对齐 / 签署</text>
+
+          <rect x="375" y="150" width="180" height="90" rx="10" class="svg-box-teal"/>
+          <text x="465" y="178" text-anchor="middle" class="svg-ink" style="font-size:13px">内部循环（自动）</text>
+          <text x="465" y="200" text-anchor="middle" class="svg-soft" style="font-size:12px">add-wo / claim / executor</text>
+          <text x="465" y="220" text-anchor="middle" class="svg-soft" style="font-size:12px">G0 / G3 / G0-R</text>
+
+          <rect x="590" y="165" width="150" height="60" rx="10" class="svg-box-teal"/>
+          <text x="665" y="190" text-anchor="middle" class="svg-ink" style="font-size:13px">reviewing</text>
+          <text x="665" y="210" text-anchor="middle" class="svg-soft" style="font-size:12px">等待 H3</text>
+
+          <rect x="775" y="165" width="120" height="60" rx="10" class="svg-box-accent"/>
+          <text x="835" y="190" text-anchor="middle" class="svg-ink" style="font-size:13px">accept</text>
+          <text x="835" y="210" text-anchor="middle" class="svg-soft" style="font-size:12px">closeout</text>
+
+          <rect x="375" y="40" width="180" height="60" rx="10" class="svg-box-accent"/>
+          <text x="465" y="65" text-anchor="middle" class="svg-ink" style="font-size:13px">approve（H2）</text>
+          <text x="465" y="85" text-anchor="middle" class="svg-soft" style="font-size:12px">不可逆动作授权</text>
+
+          <rect x="760" y="40" width="135" height="60" rx="10" class="svg-box-danger"/>
+          <text x="827" y="65" text-anchor="middle" class="svg-ink" style="font-size:13px">abandon</text>
+          <text x="827" y="85" text-anchor="middle" class="svg-soft" style="font-size:12px">非终态可放弃</text>
+
+          <rect x="375" y="305" width="180" height="66" rx="10" class="svg-box-danger"/>
+          <text x="465" y="330" text-anchor="middle" class="svg-ink" style="font-size:13px">paused</text>
+          <text x="465" y="351" text-anchor="middle" class="svg-soft" style="font-size:12px">budget-grant 恢复</text>
+
+          <rect x="650" y="305" width="225" height="66" rx="10" class="svg-box-danger"/>
+          <text x="762" y="330" text-anchor="middle" class="svg-ink" style="font-size:13px">closeout 崩溃</text>
+          <text x="762" y="351" text-anchor="middle" class="svg-soft" style="font-size:12px">status → resume，不重跑 accept</text>
+
+          <line x1="165" y1="195" x2="200" y2="195" class="svg-line" stroke-width="2" marker-end="url(#fig15-1-m-ink)"/>
+          <line x1="340" y1="195" x2="375" y2="195" class="svg-line" stroke-width="2" marker-end="url(#fig15-1-m-ink)"/>
+          <line x1="555" y1="195" x2="590" y2="195" class="svg-line" stroke-width="2" marker-end="url(#fig15-1-m-ink)"/>
+          <line x1="740" y1="195" x2="775" y2="195" class="svg-line" stroke-width="2" marker-end="url(#fig15-1-m-ink)"/>
+
+          <line x1="465" y1="150" x2="465" y2="100" class="svg-accent" stroke-width="2" marker-end="url(#fig15-1-m-accent)"/>
+          <text x="475" y="130" class="svg-ink" style="font-size:12px">escalation</text>
+
+          <path d="M 465 100 H 827 V 100" class="svg-danger svg-dash" stroke-width="1.5" marker-end="url(#fig15-1-m-danger)"/>
+          <text x="640" y="94" text-anchor="middle" class="svg-ink" style="font-size:12px">任何非终态</text>
+
+          <line x1="465" y1="240" x2="465" y2="305" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig15-1-m-danger)"/>
+          <text x="475" y="275" class="svg-ink" style="font-size:12px">预算 / 无进展</text>
+
+          <line x1="835" y1="225" x2="790" y2="305" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig15-1-m-danger)"/>
+          <text x="845" y="270" text-anchor="end" class="svg-ink" style="font-size:12px">进程中断</text>
+
+          <text x="460" y="414" text-anchor="middle" class="svg-soft" style="font-size:12px">橙色 = 人的决策　青色 = 自动推进　红色 = 异常恢复</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>主路径只有 start → H1 卡 → 自动循环 → reviewing → accept；approve 只在 escalation 出现时插入，abandon 可在任何非终态使用。两条红色虚线说明：paused 要授权预算，closeout 崩溃要 resume，而不是重跑 accept。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">15.3</span>五个入口</h2>
+
+      <p><strong><code>/sancai start &lt;goal&gt;</code></strong> 启动 H1。PM 先评估仓库、检测科学路由、把歧义信号逐条交给 <code>AskUserQuestion</code>，然后渲染 intent card。默认路径是人选择 Start，PM 调用 <code>sancai_decide.py record-intent</code>，hook 把它变成宿主 permission prompt；高风险 Run（T3/T4，或设置了 <code>SANCAI_REQUIRE_TTY_SIGN=1</code>）走 card + <code>sancai_decide.py sign</code>。H1 成功后，工作树必须干净，然后创建一次 <code>sancai/&lt;run&gt;</code> 分支并 <code>transition --to executing</code>。</p>
+
+      <p><strong><code>/sancai status</code></strong> 是只读入口。它显示 Run、state、layer、progress、claim、trigger 与 open escalations；<code>sancai_graph.py position</code> 与 <code>next</code> 给出同一语义的结构化视图；<code>sancai_card.py status</code> 给带最近事件的进度卡。看到 <code>next.action=wait</code> 时，继续读它的 <code>reason</code> 与 <code>check</code>，不要凭感觉重试。</p>
+
+      <p><strong><code>/sancai approve &lt;ESC-ID&gt;</code></strong> 处理 H2。卡片必须先渲染，原始操作、目标、diff 哈希与不可逆后果必须展示；人类回复必须包含明确的确认词（<code>confirmed</code> / <code>approve execution</code> / <code>approved</code> / <code>yes</code>），裸 <code>1</code> 或 <code>ok</code> 不算批准。批准后，<code>sancai_decide.py approve</code> 记录决定；需要执行时，再由 <code>sancai_decide.py mint</code> 签发一次性 token。</p>
+      <p>H2 的判断顺序可以固定为四问：这次操作具体是什么（命令、参数、目标）；影响面是什么（diff 哈希、受影响的文件或环境）；为什么不可逆（无法 revert、外部副作用、权限变更）；拒绝或修改的后果是什么。四个问题里任何一个答不上来，正确动作是要求补充信息，而不是先批准再补。批准词必须与操作一起出现，避免“同意”被复用到下一个动作。</p>
+
+
+      <p><strong><code>/sancai accept</code></strong> 是 H3。前置条件是：Run 在 <code>reviewing</code>；所有 WO 为 <code>verified</code> 或 <code>merged</code>；每个 gate 为 <code>verified</code>；verdict 存在且无 blocker/critical；findings 已确认；major finding 恰好一个 disposition；integration evidence 有效；项目账本 baseline 未漂移；closeout plan 的 <code>effect_sha</code> 与 accept card 一致。带 findings 时必须 <code>--ack-findings</code>；major finding 还必须给出 <code>--disposition defer:&lt;FOLLOWUP-ID&gt;</code> 或 <code>waive:&lt;reason&gt;</code>。</p>
+
+      <p><strong><code>/sancai abandon &lt;reason&gt;</code></strong> 是合法终态。它保留 <code>.sancai/runs/&lt;run&gt;/</code> 的审计记录，不删除证据；放弃后 staged 的项目更新留在 run-local，不发布到账本。</p>
+      <table>
+        <caption>表 15.1 · 五个入口的成功与失败信号</caption>
+        <thead>
+          <tr><th>入口</th><th>成功信号</th><th>常见失败信号</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>start</code></td><td>intent card 渲染；对齐记录覆盖全部信号；工作树干净；进入 <code>executing</code></td><td>歧义未解、manual AC 超 20%、工作树脏、没有 <code>SANCAI_SECRET</code></td></tr>
+          <tr><td><code>status</code></td><td>输出 state / layer / progress / claim / trigger / next</td><td>active 指针指向终态；脚本报错；状态行与记忆冲突</td></tr>
+          <tr><td><code>approve</code></td><td>escalation 被记录；需要时签发一次性 token</td><td>确认词缺失；卡片过期或已用；diff 在批准后改变</td></tr>
+          <tr><td><code>accept</code></td><td>closeout 完成；REQ 升级；TODO 发布；Run 进入 <code>accepted</code></td><td>仍有未 verified 的 WO；findings 未 ack；baseline 漂移；卡片不匹配</td></tr>
+          <tr><td><code>abandon</code></td><td>Run 进入 <code>abandoned</code>；审计记录保留</td><td>Run 已终态；缺少 reason；试图删除 Run 目录</td></tr>
+        </tbody>
+      </table>
+
+
+      <h2><span class="h2-num">15.4</span>内部循环与恢复入口</h2>
+
+      <p>H1 之后，操作者不需要敲下面的命令；它们由 PM 与 harness 执行，列在这里是为了让操作者知道“自动推进”具体包含什么，以及看到日志时如何对应：</p>
+
+      <pre><code>python3 scripts/sancai_state.py add-wo --run &lt;run&gt; --id WO-001 --files "&lt;paths&gt;" --req REQ-001
+python3 scripts/sancai_state.py claim --run &lt;run&gt; --wo WO-001 --by executor
+# spawn sancai-executor，等待其报告
+python3 scripts/sancai_check_ac.py --run &lt;run&gt; --wo WO-001
+python3 scripts/sancai_decide.py verifier-prepare --run &lt;run&gt; --wo WO-001
+# spawn fresh sancai-verifier，写 verdict
+python3 scripts/sancai_gate.py --run &lt;run&gt; --wo WO-001 --apply
+python3 scripts/sancai_integration.py check --run &lt;run&gt;
+python3 scripts/sancai_state.py transition --to reviewing</code></pre>
+
+      <p>异常路径只有几类。预算耗尽、deadline 到期或无进展会把 Run 置为 <code>paused</code>；此时写操作被拒，恢复入口是 <code>sancai_decide.py budget-grant</code>，它只能上调字段、追加到 <code>control.grants</code>，并清除 paused/no-progress 状态，不修改已签 intent。无进度阈值是 <code>max(2, max_attempts // 3)</code>，不是固定次数。</p>
+
+      <p>集成失败时，Run 留在 <code>integrating</code>；正确路径是 <code>transition --to executing</code>，再开一个 <code>WO-INT-*</code>，让它走同样的 claim、executor、G0、G3。closeout 崩溃时，不要重跑 accept；先 <code>sancai_closeout.py status</code> 看 journal 阶段，再 <code>resume</code>。journal 的 replay 是幂等的，重跑 accept 会破坏这个幂等。</p>
+      <p>closeout 不是一步写完，而是一个带 journal 的事务：计划、授权、卡消费、项目发布与完成各自有阶段记录。<code>status</code> 会告诉你当前停在哪一阶段；<code>resume</code> 从该阶段继续，已经完成的阶段按幂等 replay 处理。若 accept 卡还没有 <code>.used</code>，<code>resume</code> 会拒绝，因为授权尚未发生；若卡已消费但项目尚未发布，<code>resume</code> 会继续发布而不是重新征求授权。区分这两种情况，是恢复时最重要的判断。</p>
+
+      <p><code>budget-grant</code> 也不是“重置预算”。它只能把 <code>max_attempts</code>、<code>max_human_rounds</code> 或 <code>deadline_seconds</code> 上调，追加一条 grant 记录，并清除 paused/no-progress 状态；它不修改已签 intent，也不清除已有的 attempts。人批准的是“再给一点额度”，不是“把之前的消耗抹掉”。<code>deadline_seconds</code> 是墙钟上限：剩余窗口 = 新的 <code>deadline_seconds</code> − 从 <code>started_at</code> 起算的已用时间；grant 不会重置起点，暂停期间时钟继续走。</p>
+      <p>三类暂停要分开处理。预算耗尽看 <code>control.attempts</code> 与 <code>max_attempts</code>；deadline 看从 <code>started_at</code> 起算的剩余窗口，grant 只抬高上限、不重置起点；无进展看 <code>no_progress_streak</code> 与指纹，阈值是 <code>max(2, max_attempts // 3)</code>。如果暂停原因是“同样状态重复出现”，单纯加预算通常无效，应该先读最近事件，判断是测试卡住、claim 未释放，还是 verifier 反复给出同一 finding；否则 grant 只是把同一个循环延长。</p>
+
+
+
+      <table>
+        <caption>表 15.2 · 卡点、信号与恢复</caption>
+        <thead>
+          <tr><th>现象</th><th>先读什么</th><th>正确入口</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>不知道下一步</td><td><code>status</code> 的 <code>next.action</code></td><td>按 action 执行；<code>wait</code> 读 <code>reason</code>/<code>check</code></td></tr>
+          <tr><td>有 blocking escalation</td><td><code>trigger</code> 与 escalation 卡</td><td><code>/sancai approve &lt;ESC-ID&gt;</code> 或 reject</td></tr>
+          <tr><td>预算/deadline/无进展</td><td><code>control.status=paused</code></td><td><code>sancai_decide.py budget-grant</code></td></tr>
+          <tr><td>集成检查失败</td><td><code>integrating</code> + evidence</td><td><code>transition --to executing</code> + <code>WO-INT-*</code></td></tr>
+          <tr><td>closeout 中断</td><td><code>closeout status</code> 的 journal 阶段</td><td><code>closeout resume</code>，不重跑 accept</td></tr>
+          <tr><td>决定不做</td><td>已完成/剩余工作与证据路径</td><td><code>/sancai abandon &lt;reason&gt;</code></td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">15.5</span>常见错误与修复</h2>
+
+      <p>操作错误大多不是“不会用”，而是“在一个不该动手的状态动手”。下面几类在真实运行里反复出现；它们的共同点是：先读状态就能避免，先动手就会把一个小问题变成一次恢复。</p>
+
+      <table>
+        <caption>表 15.3 · 常见错误与修复</caption>
+        <thead>
+          <tr><th>错误</th><th>发生位置</th><th>修复</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>工作树不干净就 <code>start</code></td><td>H1 分支创建前</td><td>先提交或 stash 到独立分支；不要把无关改动带进 <code>sancai/&lt;run&gt;</code></td></tr>
+          <tr><td>没有 alignment 就签署</td><td>H1 <code>record-intent</code> / <code>sign</code></td><td>补 <code>aligned</code> 覆盖全部信号，或记录 <code>deferred</code> 与理由</td></tr>
+          <tr><td>卡片“too fresh”就循环重试</td><td>H1/H2/H3 卡片提交</td><td>等待 dwell tier 结束；不要用重试绕过防误触</td></tr>
+          <tr><td>复用上一轮卡片</td><td>H2/H3</td><td>重新渲染一张新卡；已消费的卡不会复活</td></tr>
+          <tr><td>paused 时手改 <code>run.json</code></td><td>任意</td><td>用 <code>budget-grant</code>、<code>abandon</code> 或 <code>accept</code>；手改会破坏审计链</td></tr>
+          <tr><td>closeout 崩溃后重跑 <code>accept</code></td><td>H3</td><td><code>closeout status</code> → <code>resume</code></td></tr>
+        </tbody>
+      </table>
+
+      <p>这些修复的共同结构是“回到命令，而不是回到编辑器”。命令会留下事件、消耗预算、校验卡片或写 journal；编辑器只会改变文件，不会改变系统对这次动作的记录。恢复的目标不是让界面看起来正常，而是让状态、证据与账本重新一致。</p>
+      <p>状态查询本身不是决策。<code>status</code> 告诉你 <code>next=approve</code>，但批准仍要经过卡片、确认词与 H2 记录；<code>status</code> 告诉你 <code>next=accept</code>，但接受仍要经过 accept card、findings ack 与 closeout。把“读到下一步”当成“已经完成下一步”，是把观察层与授权层混在一起，也是本章最需要避免的误读。</p>
+
+
+      <h2><span class="h2-num">15.6</span>反例</h2>
+
+      <p>人手动执行内部 <code>run</code> / <code>check</code>，看起来只是“帮系统一把”。失败点在证据所有权：G0 的 evidence 必须由同一条 harness 路径采集，包含 <code>collected_by</code>、<code>diff_sha</code> 与时间绑定；人手跑一次，可能得到格式相似但绑定不同的文件，G3 的哈希校验会失败，或者更糟，失败得不够明显。</p>
+
+      <p>崩溃后重跑 <code>accept</code>，看起来是“再试一次”。失败点在幂等：accept 卡已被消费，closeout journal 可能已经推进到 <code>card_consumed</code> 或 <code>project_applied</code>；重跑会尝试第二次发布项目账本。正确动作是读 journal 并 <code>resume</code>。</p>
+      <p>还有一种失败发生在 H1 之前：工作树不干净就创建分支，或者把无关改动带进 Run。它不会立刻报错，但会让后续的 <code>diff_sha</code> 包含不属于本 Run 的内容，G3 看到的 diff 与 intent 的范围不再对应。正确做法是先处理已有改动，再创建 <code>sancai/&lt;run&gt;</code>；如果无法处理，停下来问人，而不是“先跑起来再说”。</p>
+      <p>另一个常见错误是把 <code>status</code> 的 <code>allowed</code> 列表当成“现在可以执行这些动作”。它只是观察层的粗粒度提示：<code>allowed</code> 里有 <code>owned write</code>，不代表路径在 <code>owned_files</code> 内；<code>allowed</code> 里有 <code>accept</code>，不代表 accept card 已经渲染或 findings 已确认。真正的判定仍在 capability、gate 与卡片消费上。</p>
+
+
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“状态是 paused，改一下 <code>run.json</code> 就能继续”是最危险的做法。手改会绕过预算记录、事件流与 closeout 基线；恢复必须走 <code>budget-grant</code>、<code>abandon</code> 或 <code>accept</code> 这些有审计记录的入口。</p>
+      </div>
+
+      <h2><span class="h2-num">15.7</span>代码坐标</h2>
+
+      <table>
+        <caption>表 15.4 · 操作入口与真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>五个入口</td><td><code>plugins/sancai-loop-plugin/commands/sancai.md</code></td><td>start / approve / accept / status / abandon</td></tr>
+          <tr><td>人类决策转发</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_decide.py</code></td><td>record-intent / sign / approve / reject / accept / abandon / mint</td></tr>
+          <tr><td>卡片渲染</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_card.py</code></td><td>current / intent / approve / accept / status</td></tr>
+          <tr><td>closeout 恢复</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_closeout.py</code></td><td><code>status</code> / <code>resume</code> 与 journal 阶段</td></tr>
+          <tr><td>预算与控制</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_control.py</code></td><td>budget 字段、paused、无进度阈值</td></tr>
+          <tr><td>集成门</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_integration.py</code></td><td><code>check</code> 与 evidence freshness</td></tr>
+          <tr><td>操作说明</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>命令与 MVP 边界</td></tr>
+        </tbody>
+      </table>
+
+      <p>命令文档与脚本实现可能短暂不同步：<code>README.md</code> 的脚本表曾漏列 <code>sancai_change.py</code>、<code>sancai_integration.py</code>、<code>sancai_closeout.py</code>、<code>sancai_tests.py</code>。操作时以 <code>commands/sancai.md</code> 与 <code>scripts/</code> 的实际文件为准；如果文档与脚本冲突，不要靠猜，先用 <code>--help</code> 确认子命令，再执行。</p>
+
+      <h2><span class="h2-num">15.8</span>本章边界</h2>
+
+      <p>本章只给操作序列与恢复入口，不重复机制论证：H1 的字段校验见第 5 章，G0/G3 的判定见第 8 章，G0-R 与 closeout 的事务见第 10 章，预算与暂停的触发见第 11 章。下一章把视角从“一次运行”拉到“系统会在哪里失败”，讨论失败模式、反模式与不适用场景。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 15 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

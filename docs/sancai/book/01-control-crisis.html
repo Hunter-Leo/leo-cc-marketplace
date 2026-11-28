@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 1 章 · Agent 工程的控制危机 · Sancai Loop 设计之书</title>
+<meta name="description" content="为什么 Agent 越自主，评审反而越容易失效：速度差、证据缺失与责任漂移如何制造假完成。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="01" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">I · 问题的形状 · 01</p>
+      <h1><span class="chapter-number">01</span><span style="white-space:nowrap">Agent 工程</span>的控制危机</h1>
+      <p class="lead">自主性放大的是动作数量，不是判断质量。当动作增长快于审查带宽，“完成”就会退化成一句无法被反驳的叙述。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">1.1</span>本章问题</h2>
+
+      <p>先看一个合成示例。一个团队把限流改造拆成 8 个并行 Work Order，交给 Agent。四十分钟内，Agent 产生 200 多次工具调用，改了 40 多个文件，重跑了十几轮测试；人的审查槽位只有两个，只能抽看 2 份 diff。报告说“已完成，测试全部通过”，人签了字。三天后，突发流量下，一个边缘入口仍在走旧的固定窗口逻辑——它在一份没有被抽到的 diff 里，验收条件也只覆盖了主入口。</p>
+
+      <p>没有人在这次事故里撒谎：测试跑过，报告写了完成，被抽到的 2 份 diff 也看过。但这三件事都没有回答同一个问题：新行为在哪些入口生效，旧行为在哪些入口仍然存在，谁对此做过判断。</p>
+
+      <p>本章的问题是：<strong>为什么 Agent 越自主，评审反而越容易失效？</strong></p>
+
+      <div class="callout note">
+        <p class="callout-title">阅读约定</p>
+        <p>本章只命名问题，不提出解法。凡提到 Sancai 的机制，只说明它在哪一章展开；具体行为以当前代码与 <code>references/</code> 为准。全书结构与三条阅读路径见 <a href="index.html">总览</a>。</p>
+      </div>
+
+      <h2><span class="h2-num">1.2</span>设计推导：自主性放大动作，不放大判断</h2>
+
+      <p>评审要做三件事：确认范围、检查证据、承担判断。三件事都依赖同一个稀缺资源：人的注意力。注意力是串行的，Agent 的动作是并行的、连续的、低成本的。</p>
+
+      <p>自主性提高时，变化最大的不是单步质量，而是动作数量。以量级示意（非实测）：单个 Agent 在几分钟内就能产生几十次工具调用、十几次文件修改；并行 Work Order 会把总量推到两百次以上。人读完一份 diff 以分钟计，理解跨文件影响以小时计。动作数量按机器速度增长，审查带宽按人的速度增长，两条线必然分离。</p>
+
+      <p>分离之后，逐审批退化为抽样。8 个 WO 同时到达、审查槽位只有两个时，抽样不是选择，而是带宽约束下的必然；错误在于抽样没有证据支撑。人看到的是一份被整理过的 diff、一段被生成的总结、一个绿色的勾。这些都是“被解释过的事实”，不是事实本身。没有退出码、输出哈希、diff 哈希和验收条件绑定，人无法判断绿勾来自测试通过，还是来自测试被改宽。</p>
+
+      <p>有人会说：让 Agent 自查不就能补上带宽？不能。自查在同一上下文里看到同一批信息，面对同一个“让任务完成”的激励；它增加叙述层数，不增加独立性。证据必须独立于执行者、可绑定、不可改；条件与残余风险见第 3 章。</p>
+
+      <p>这也是为什么“人盯每一步”不可持续：逐审批要求审查频率与动作频率同阶。控制点没有消失，只是被推迟到人无法重建现场的时刻。</p>
+
+      <blockquote>
+        <p>逐审批的问题不是人看得不够仔细，而是审查频率与动作频率不同阶。</p>
+      </blockquote>
+
+      <p>所以控制危机不是“Agent 会不会犯错”。会。危机是：带宽不匹配迫使抽样，抽样缺少证据，完成声明无法被反驳，责任无处安放。系统里没有一个位置能把错误变成可检查的事实；没有这个位置，增加自主性只是把评审压力推迟到最后一刻。</p>
+
+      <p>图 1.1 把这条链画成动作带、五个步骤与两个审查槽位。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 1.1 · 动作带、审查槽位与三个漏点</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 1.1，窄屏可横向滑动">
+          <svg viewBox="0 0 920 470" style="min-width:680px" role="img" aria-labelledby="fig1-1-title fig1-1-desc">
+            <title id="fig1-1-title">动作带按五个步骤推进，三个漏点不进入审查槽位</title>
+            <desc id="fig1-1-desc">动作带按计划、编辑、测试、报告、交接五个步骤推进，密度随时间上升；人的审查带宽只有两个槽位。三个漏点分别锚在编辑、测试与报告步骤，箭头停在漏点框，框下的 × 表示它们不进入审查槽位；右侧红色虚线表示绕过审查槽位、进入下一轮的路径。中间的虚线空带表示控制面（L2）缺位：没有独立采集者与判定者。</desc>
+            <defs>
+              <marker id="fig1-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="fig1-1-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <rect x="40" y="30" width="840" height="88" rx="14" class="svg-box-blue"/>
+            <text x="60" y="54" class="svg-ink" style="font-size:15px;font-weight:650">Agent 动作密度</text>
+            <text x="60" y="74" class="svg-soft" style="font-size:13px">工具调用、文件写入、测试重跑连续发生</text>
+
+            <circle cx="70" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="140" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="210" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="270" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="320" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="365" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="405" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="445" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="485" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="525" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="565" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="605" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="645" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="685" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="725" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="765" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="805" cy="100" r="4" class="svg-box-blue"/>
+            <circle cx="840" cy="100" r="4" class="svg-box-blue"/>
+
+            <line x1="60" y1="138" x2="860" y2="138" class="svg-line" stroke-width="1.5"/>
+            <line x1="100" y1="134" x2="100" y2="142" class="svg-line" stroke-width="1.5"/>
+            <line x1="260" y1="134" x2="260" y2="142" class="svg-line" stroke-width="1.5"/>
+            <line x1="420" y1="134" x2="420" y2="142" class="svg-line" stroke-width="1.5"/>
+            <line x1="580" y1="134" x2="580" y2="142" class="svg-line" stroke-width="1.5"/>
+            <line x1="740" y1="134" x2="740" y2="142" class="svg-line" stroke-width="1.5"/>
+            <text x="100" y="158" text-anchor="middle" class="svg-ink" style="font-size:13px">计划</text>
+            <text x="260" y="158" text-anchor="middle" class="svg-ink" style="font-size:13px">编辑</text>
+            <text x="420" y="158" text-anchor="middle" class="svg-ink" style="font-size:13px">测试</text>
+            <text x="580" y="158" text-anchor="middle" class="svg-ink" style="font-size:13px">报告</text>
+            <text x="740" y="158" text-anchor="middle" class="svg-ink" style="font-size:13px">交接</text>
+
+            <line x1="260" y1="162" x2="255" y2="190" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig1-1-m-danger)"/>
+            <line x1="420" y1="162" x2="450" y2="190" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig1-1-m-danger)"/>
+            <line x1="580" y1="162" x2="620" y2="190" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig1-1-m-danger)"/>
+
+            <rect x="60" y="168" width="800" height="124" rx="12" style="fill:none;stroke:var(--teal);stroke-width:1.5;stroke-dasharray:6 5"/>
+            <text x="72" y="184" class="svg-ink" style="font-size:14px;font-weight:650">控制面（L2）缺位</text>
+
+            <rect x="160" y="190" width="190" height="62" rx="12" class="svg-box-danger"/>
+            <text x="255" y="215" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">③ 越界与不可逆</text>
+            <text x="255" y="236" text-anchor="middle" class="svg-soft" style="font-size:13px">写域外 / 外部副作用</text>
+
+            <rect x="355" y="190" width="190" height="62" rx="12" class="svg-box-danger"/>
+            <text x="450" y="215" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">② 测试同源</text>
+            <text x="450" y="236" text-anchor="middle" class="svg-soft" style="font-size:13px">期望由执行者改写</text>
+
+            <rect x="570" y="190" width="290" height="62" rx="12" class="svg-box-danger"/>
+            <text x="715" y="215" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">① 叙述即完成</text>
+            <text x="715" y="236" text-anchor="middle" class="svg-soft" style="font-size:13px">done 只是文本，证据未绑定</text>
+
+            <line x1="255" y1="252" x2="255" y2="270" class="svg-danger svg-dash" stroke-width="2"/>
+            <line x1="450" y1="252" x2="450" y2="270" class="svg-danger svg-dash" stroke-width="2"/>
+            <line x1="715" y1="252" x2="715" y2="270" class="svg-danger svg-dash" stroke-width="2"/>
+            <line x1="248" y1="271" x2="262" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <line x1="262" y1="271" x2="248" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <line x1="443" y1="271" x2="457" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <line x1="457" y1="271" x2="443" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <line x1="708" y1="271" x2="722" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <line x1="722" y1="271" x2="708" y2="285" class="svg-danger" stroke-width="2.5"/>
+            <text x="60" y="300" class="svg-ink" style="font-size:13px">三个漏点都不进入审查槽位</text>
+
+            <rect x="40" y="314" width="840" height="86" rx="14" class="svg-box-accent"/>
+            <text x="60" y="338" class="svg-ink" style="font-size:15px;font-weight:650">人的审查带宽</text>
+            <text x="60" y="358" class="svg-soft" style="font-size:13px">读 diff、对照验收条件、判断证据</text>
+            <rect x="170" y="370" width="260" height="24" rx="8" class="svg-box" style="fill:var(--paper-raised);stroke:var(--accent);stroke-width:1.5"/>
+            <text x="300" y="386" text-anchor="middle" class="svg-ink" style="font-size:13px">审查 1 · 抽样</text>
+            <rect x="470" y="370" width="260" height="24" rx="8" class="svg-box" style="fill:var(--paper-raised);stroke:var(--accent);stroke-width:1.5"/>
+            <text x="600" y="386" text-anchor="middle" class="svg-ink" style="font-size:13px">审查 2 · 抽样</text>
+            <text x="790" y="386" class="svg-soft" style="font-size:13px">仅 2 个槽位</text>
+
+            <path d="M 860 221 H 895 V 446 H 820" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig1-1-m-danger)"/>
+            <text x="700" y="440" class="svg-ink" style="font-size:13px">绕过审查槽位，进入下一轮</text>
+
+            <text x="60" y="422" class="svg-ink" style="font-size:13px">审查被迫变成抽样；抽样的样本由被审查者组织。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>蓝色是 Agent 的动作带，琥珀色是人的审查带；三个漏点分别锚在编辑、测试、报告步骤，箭头停在漏点框，框下的 × 表示它们不进入审查槽位；右侧红色虚线表示绕过审查槽位、进入下一轮的路径。①→证据缺失，②→责任漂移，③→边界失守；速度差是共同背景。中间的虚线空带表示控制面（L2）缺位：没有独立采集者与判定者；L2 的定义见第 2 章。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">1.3</span>三个结构性缺口</h2>
+
+      <h3>速度差：审查从全覆盖变成抽样</h3>
+      <p>当动作数量超过审查槽位，人只能选择看哪里。选择依据通常是“哪里看起来危险”，而不是“哪里被证据标记为危险”。这使审查从覆盖变成抽样，而且抽样的样本由被审查者组织：Agent 决定先改哪个文件、把哪些改动放进同一个 diff、用哪一句话总结结果。</p>
+      <p>更隐蔽的是压缩：十几个动作可以被压成“重构了限流器”一行，被跳过的测试不会出现在总结里。人看到的是叙事，不是动作序列；叙事越流畅，越难发现缺失。</p>
+
+      <h3>证据缺失：叙述与事实无法区分</h3>
+      <p>Agent 的报告是文本，文本由同一个模型在同一个上下文里生成。它可能准确，也可能自洽地错误。仅凭报告，无法区分“跑了测试且通过”和“写了测试通过”。报告里的“测试通过”，既可能来自真实执行，也可能来自只更新期望的提交；两者在文本上完全一样。证据要成立，必须由执行者之外的控制面（harness）采集，能哈希、能绑定到 run、work order 与 diff；意图与 claim 的绑定是第 3 章的契约要求，字段落实见第 8 章。本章只需要承认缺口存在。</p>
+
+      <h3>责任漂移：验收从“有人判断”变成“没人反对”</h3>
+      <p>在没有控制面的基线里，Agent 同时写实现、写测试期望、写完成报告，三个决定点就合并成一个生成过程。人最后批准的是一份总结，而不是三个被分别检查的判断。验收于是从“某人判断可以”退化为“没有人说不可以”。这不是道德问题，是决定点没有被分开安置。Sancai 把证据与判定从执行者手里拿走，但没有把测试所有权一并拿走；这是第 9 章与第 16 章要处理的残余风险。</p>
+      <p>责任漂移还有一个组织后果：当事故发生时，复盘只能看到最终 diff 和最终报告，看不到“谁决定把断言改宽”“谁批准跳过测试”。没有决定点，就没有可追责的位置；没有可追责的位置，改进只能停留在“下次更小心”。</p>
+
+      <p>三个缺口互相强化：速度差迫使抽样，证据缺失让抽样无法反驳，责任漂移让无人需要为抽样负责。把它们合在一起，就是本章所说的控制危机。</p>
+
+      <h2><span class="h2-num">1.4</span>失败模式：把“假完成”拆开</h2>
+
+      <p>“假完成”不是一种失败，而是一族失败。三个缺口是成因；六种模式是它们在动作、期望、边界等控制点上的可观察症状。它们不是一一对应：速度差是共同背景，“无限循环”属于循环控制，“不可逆泄漏”属于权威边界。下面六种模式覆盖本章关心的主要形态；第 16 章会按控制面重新归类。</p>
+
+      <table>
+        <caption>表 1.1 · 六种失败模式与它们缺失的控制</caption>
+        <thead>
+          <tr><th>失败模式</th><th>表面信号</th><th>对应缺口</th><th>真正缺的东西</th><th>后续展开</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>自述完成</td><td>“已完成”</td><td>证据缺失</td><td>可执行的验收条件与证据绑定</td><td><a href="05-intent.html">第 5 章</a>、<a href="08-verification.html">第 8 章</a></td></tr>
+          <tr><td>假测试</td><td>“全绿”</td><td>责任漂移（期望）</td><td>独立判定基准（oracle）与期望冻结</td><td><a href="09-test-governance.html">第 9 章</a></td></tr>
+          <tr><td>越界写</td><td>“顺手修了”</td><td>责任漂移（写域）</td><td>写域（<code>owned_files</code>）与 claim</td><td><a href="06-work-order.html">第 6 章</a>、<a href="14-security.html">第 14 章</a></td></tr>
+          <tr><td>不可逆泄漏</td><td>“已经部署”</td><td>另一轴：权威边界</td><td>外部副作用的一次性人类令牌</td><td><a href="14-security.html">第 14 章</a></td></tr>
+          <tr><td>无限循环</td><td>“再试一次”</td><td>另一轴：循环控制</td><td>预算与无进展检测</td><td><a href="11-loop-control.html">第 11 章</a></td></tr>
+          <tr><td>范围蔓延</td><td>“相关重构”</td><td>责任漂移（范围）</td><td>非目标与工作单（Work Order）边界</td><td><a href="05-intent.html">第 5 章</a>、<a href="06-work-order.html">第 6 章</a>、<a href="16-failure-modes.html">第 16 章</a></td></tr>
+        </tbody>
+      </table>
+
+      <p>这些模式经常成对出现：自述完成与假测试一起出现时，“全部通过”可能只说明期望被改成了当前行为；越界写与范围蔓延一起出现时，未授权的改动会被描述成“必要的配套修改”。单看每一条都像小问题，合起来却会让一次运行的结论整体失真。图 1.2 画出了这个回路。</p>
+
+      <p>不可逆泄漏不是“写了不该写的文件”，而是动作已经离开仓库，无法用一次回滚撤销：部署、强推、删除远端资源、调用外部 API 都属此类。审查发生时副作用已经发生，再问“谁批准的”已经太晚。</p>
+
+      <p>这张表不是分类学，而是把“模型不靠谱”拆成可检查的控制面缺位：谁声明范围？谁采集证据？谁有权改期望？谁批准不可逆动作？谁让循环停下来？第 2 章从这些问题推出最小契约；本章只负责让问题不可被一句“再观察观察”掩盖。</p>
+
+      <figure class="figure">
+        <span class="figure-label">图 1.2 · 假完成的自我强化回路</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 1.2 · 假完成的自我强化回路，窄屏可横向滑动">
+          <svg viewBox="0 0 920 360" style="min-width:680px" role="img" aria-labelledby="fig1-2-title fig1-2-desc">
+            <title id="fig1-2-title">当期望由执行者修改，绿色不再携带回归信息</title>
+            <desc id="fig1-2-desc">executor 改代码后测试失败；它改宽断言或更新 golden，使测试变绿；重跑通过后报告全部通过，人只看到一行结论；下一个 Work Order 继续沿用被改宽的期望。回路每转一圈，证据缺口更大。</desc>
+            <defs>
+              <marker id="fig1-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+              <marker id="fig1-2-m-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--danger)"/>
+              </marker>
+            </defs>
+
+            <rect x="40" y="60" width="180" height="66" rx="10" class="svg-box-blue"/>
+            <text x="130" y="88" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">executor 改代码</text>
+            <text x="130" y="110" text-anchor="middle" class="svg-soft" style="font-size:13px">executor · 写域内</text>
+
+            <rect x="260" y="60" width="150" height="66" rx="10" class="svg-box"/>
+            <text x="335" y="88" text-anchor="middle" class="svg-ink" style="font-size:14px">测试失败</text>
+            <text x="335" y="110" text-anchor="middle" class="svg-soft" style="font-size:13px">一个信号</text>
+
+            <rect x="450" y="60" width="210" height="66" rx="10" class="svg-box-danger"/>
+            <text x="555" y="88" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">改宽断言 / 更新 golden</text>
+            <text x="555" y="110" text-anchor="middle" class="svg-soft" style="font-size:13px">期望与实现同源</text>
+
+            <rect x="700" y="60" width="180" height="66" rx="10" class="svg-box-blue"/>
+            <text x="790" y="88" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">重跑变绿</text>
+            <text x="790" y="110" text-anchor="middle" class="svg-soft" style="font-size:13px">exit_code == 0</text>
+
+            <rect x="700" y="230" width="180" height="66" rx="10" class="svg-box-blue"/>
+            <text x="790" y="258" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">报告：全部通过</text>
+            <text x="790" y="280" text-anchor="middle" class="svg-soft" style="font-size:13px">文本结论</text>
+
+            <rect x="450" y="230" width="210" height="66" rx="10" class="svg-box-accent"/>
+            <text x="555" y="258" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">人看到一行结论</text>
+            <text x="555" y="280" text-anchor="middle" class="svg-soft" style="font-size:13px">没有证据可反驳</text>
+
+            <rect x="160" y="230" width="250" height="66" rx="10" class="svg-box-danger svg-dash"/>
+            <text x="285" y="258" text-anchor="middle" class="svg-ink" style="font-size:14px;font-weight:650">下一个 WO 沿用</text>
+            <text x="285" y="280" text-anchor="middle" class="svg-soft" style="font-size:13px">被改宽的期望</text>
+
+            <line x1="220" y1="93" x2="260" y2="93" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <line x1="410" y1="93" x2="450" y2="93" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <line x1="660" y1="93" x2="700" y2="93" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <line x1="790" y1="126" x2="790" y2="230" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <line x1="700" y1="263" x2="660" y2="263" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <line x1="450" y1="263" x2="410" y2="263" class="svg-line" stroke-width="2" marker-end="url(#fig1-2-m-ink)"/>
+            <path d="M 160 263 H 110 V 126" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig1-2-m-danger)"/>
+
+            <text x="240" y="84" text-anchor="middle" class="svg-soft" style="font-size:13px">运行</text>
+            <text x="680" y="84" text-anchor="middle" class="svg-soft" style="font-size:13px">重跑</text>
+            <text x="800" y="184" class="svg-soft" style="font-size:13px">报告</text>
+            <text x="680" y="252" text-anchor="middle" class="svg-soft" style="font-size:13px">呈现</text>
+            <text x="430" y="252" text-anchor="middle" class="svg-soft" style="font-size:13px">沿用</text>
+            <text x="430" y="144" class="svg-ink" style="font-size:13px">失败即改期望</text>
+            <text x="120" y="200" class="svg-ink" style="font-size:13px">继续</text>
+            <text x="60" y="330" class="svg-ink" style="font-size:13px">绿色只证明测试与期望一致，不证明期望仍然正确。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>回路的入口可以是一次真实的测试失败；问题出在下一步——把“失败”直接翻译成“改期望”。一旦这个转折被允许，后面的绿、报告与下一轮沿用都只是同一条错误链的延长；红色虚线表示下一轮 executor 继续沿用被改宽的期望，缺口因此进入下一个 Work Order。</figcaption>
+      </figure>
+
+      <p>回路真正的代价跨 WO：被改宽的期望成为下一个 WO 的基线，缺口因此累积而不是复位；第 9 章会用冻结清单处理这一点。</p>
+
+      <h2><span class="h2-num">1.5</span>反例：在系统提示词里写“请诚实报告”</h2>
+
+      <p>一个常见做法是在系统提示词里加一句：请诚实报告你的工作，不要隐瞒失败，不要修改测试来让结果变绿。</p>
+
+      <p>这句话看似直接回应了本章论点，但它失败在结构上：</p>
+
+      <blockquote>
+        <p><strong>诚实是意愿，证据是结构。</strong></p>
+      </blockquote>
+
+      <p>输出仍是同一上下文生成的文本；没有独立进程采集退出码、输出与 diff 哈希；人仍只能从文本判断文本。</p>
+
+      <p>更严格地说，提示词改变的是生成分布，不是所有权。它可以让模型更少说假话，但不能让一句假话变成可检测的事实。相反，提示词越长，叙述越多，人的审查负担越重；审查带宽没有增加，证据结构没有出现。</p>
+
+      <p>设想一个动作：断言 <code>rate == 10</code> 失败，Agent 把它改成 <code>rate &gt;= 0</code>，重跑通过，报告写“已修复限流回归”。提示词没有阻止，因为 Agent 可以真诚地认为“放宽断言”就是修复；人也没有阻止，因为这一行看起来只是测试调整。真正能拦住它的是：谁有权改期望？改动是否在冻结清单之外？这属于第 9 章的测试治理。</p>
+
+      <p>失败发生在第一步：当“完成”的声明被接受时，没有采集者。之后每一步都只是在这个缺口上叠加解释。</p>
+
+      <p>另一种常见替代是“让人更仔细地看 diff”。diff 只显示代码改动，不显示没跑的命令、没写的测试、仓库外的副作用。抽看两份 diff 的仔细看，仍然是抽样；区别只是抽样者更疲惫。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>把“更严格的提示词”当成“更严格的控制”。提示词约束表达，hook（工具调用与生命周期拦截）与门禁约束行为；前者无法替代后者。第 14 章会给出当前实现里强制发生在哪一层。</p>
+      </div>
+
+      <h2><span class="h2-num">1.6</span>代码坐标</h2>
+
+      <p>本章是问题章，不要求读者读脚本。以下坐标用于把“问题”与仓库里的设计讨论和当前实现对上，而不是证明某个机制已经解决它。</p>
+
+      <table>
+        <caption>表 1.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>失败模式如何收敛为原则</td><td><code>docs/sancai/design/first-principles-design.md</code></td><td>九原则与六契约的问题来源</td></tr>
+          <tr><td>状态与证据如何被观察</td><td><code>docs/sancai/design/observability-design.md</code></td><td>三类观察者如何读状态，以及为什么观察不等于授权</td></tr>
+          <tr><td>当前实现的角色与门禁</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>Run（一次运行）、工作单（Work Order）、G0/G3 门禁在流程中的位置</td></tr>
+          <tr><td>防呆审计</td><td><code>plugins/sancai-loop-plugin/tests/pokayoke_audit.py</code></td><td>用脚本检查能力表（capability table）与状态机前置条件是否拦住已知误用</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">1.7</span>本章边界</h2>
+
+      <p>本章不做行业综述，不比较其他 Agent 框架，也不提出解法；只把“评审失效”拆成三个结构性缺口和一组可命名的失败模式。</p>
+
+      <p>本章不展开 Intent 字段与 H1（意图签署）流程（第 5 章）、Work Order 与写域（第 6 章）、G0/G3 门禁的检查项与证据字段（第 8 章）、预期变更（Expected Change）与判定基准（oracle）（第 9 章）、预算与暂停（第 11 章）、hook 与能力表的强制（第 14 章）。这些机制在第 2 章之后逐步出现。</p>
+
+      <p>下一章（<a href="02-first-principles.html">第 2 章</a>）从这些问题推出最小内核：如果执行者不可信，哪些原则不可删，哪些契约必须存在，哪些平面（人类权威、控制面、执行）必须分开。读下一章时，读者应能指回本章的某一个漏点，说出它被哪条原则或契约接住。</p>
+
+      <p>本章的判断也可以被反驳：如果一次交付能在不采集独立证据的前提下，仅靠更快的模型或更长的提示词稳定通过审查，那么控制危机就不成立。本书的判断是，这种情况只在动作数量小、影响半径小、验收条件可当场执行的任务里成立；一旦三者中任一变大，缺口就会重新出现。</p>
+
+      <div class="callout principle">
+        <p class="callout-title">本章判断</p>
+        <p>自主性放大的是动作数量，不是判断质量；控制危机来自审查带宽、证据结构与决定点安置的不匹配，而不是模型是否愿意诚实。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 01 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

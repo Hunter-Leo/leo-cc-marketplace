@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 6 章 · Work Order：最小授权单元 · Sancai Loop 设计之书</title>
+<meta name="description" content="Work Order 如何把意图切成可授权、可评审、可回滚的最小写域。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="06" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">II · 运行机制 · 06</p>
+      <h1><span class="chapter-number">06</span>Work Order：最小授权单元</h1>
+      <p class="lead">Work Order 不是任务标题，而是一段被精确列举、被单独授权、可以被单独回滚的写域。它的价值不在描述工作，而在限制工作。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">6.1</span>本章问题</h2>
+      <p>假设项目经理把“稳定计费链路”写成一个 Work Order，<code>owned_files</code> 列了四十一个文件：限流器、账单聚合、重试策略、两个测试夹具，还有“顺手”修掉的日志格式。executor 干了两天，G3 的 verifier 在 diff 里发现一处受保护路径被改动。</p>
+      <p>这时评审需要回答三个问题。这处改动属于哪一条验收条件？它能否和同一 diff 里的另外三件事分开回滚？如果这个 Work Order 最终失败，应该恢复哪些文件？三个问题都答不上来。失败不在 verifier 不够仔细，而在授权单元从一开始就不可切片。</p>
+      <p>另一个更常见的场景是“为了省事而合并”。项目经理原本拆了两个 Work Order：一个改实现，一个补测试。第二个 Work Order 想顺手调整同一个实现文件里的常量，<code>add-wo</code> 因为路径重叠拒绝了。为了继续推进，两个 Work Order 被合并成一个，写域扩大到七个文件。合并本身没有触发任何门禁，但它让“实现是否正确”和“测试是否覆盖”变成同一个 verdict，一条通过、一条失败时没有合法状态可以表达。</p>
+      <p>本章回答一个具体问题：为什么一个 Work Order 必须是可授权的最小单元，而不是一个任务标题？以及当前实现用哪些字段、哪些检查，把这个单元钉在授权时刻。</p>
+
+      <h2><span class="h2-num">6.2</span>设计推导：从任务标题到可授权单元</h2>
+      <p>Intent 是 run 级合同，回答“整体做什么、凭什么算数”。它足够表达目标，却不够授权写文件：合同里的一句“修复计费”，无法告诉 hook 哪一个路径可以写、哪一个路径必须拒绝。</p>
+      <p>executor 需要的是一个比 intent 小、但比任务标题更硬的单位。这个单位至少要承担四件事：绑定需求（<code>req</code>），否则完成与否无法回到 AC；枚举写域（<code>owned_files</code>），否则越界只能事后发现；声明类型（<code>kind</code>），区分实现与集成返工；接受串行授权（claim），否则两个 executor 可以同时改同一片代码。</p>
+      <p>当前实现的约束更硬：MVP 单仓库、单写者、串行，而且插件<strong>不使用 worktree</strong>，所有 Work Order 共用当前工作树。没有分支隔离，两个重叠写域的后一次修改会直接覆盖前一次未提交的改动，评审看到的 diff 也会混在一起。因此冲突不能留到 review，必须在 <code>add-wo</code> 时刻拒绝。</p>
+      <p>这三个约束还可以从下游倒推。G3 要把 diff 映射到 AC，所以 WO 必须能回答“这条路径属于哪条 AC”；H3 要能回滚一次交付，所以 WO 必须能回答“失败时恢复哪些文件”；hook 要在写入前拒绝越界，所以 WO 必须提前列出精确路径。三者都要求同一个东西：授权单元必须在动作发生前就固定，而不是在评审时解释。</p>
+      <p>这四个要素合起来，才是“最小授权单元”。缺任何一项，问题都会从授权时刻推迟到评审时刻；而评审时刻已经太晚，因为代码已经写完，证据也已经采集。</p>
+
+      <h2><span class="h2-num">6.3</span>主图：生命周期与写作用域</h2>
+      <figure class="figure">
+        <span class="figure-label">图 6.1 · Work Order 生命周期与写域</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 6.1 · Work Order 生命周期与写域，窄屏可横向滑动">
+<svg viewBox="0 0 920 560" role="img" aria-labelledby="fig6-1-title fig6-1-desc">
+          <title id="fig6-1-title">Work Order 的状态标签与写权限是两条线，claim 才是授权事实</title>
+          <desc id="fig6-1-desc">上半部分是 WO 状态机：pending 经 claim 后仍可保持 pending，执行后进入 in_progress、for_review，只有 gate --apply 能写入 verified，verified 可手动 merged；for_review 可被 G3 退回 changes_requested，任意活动状态可 blocked。下半部分是嵌套写域：仓库根不是沙箱，run 由 intent 定义，WO.owned_files 是精确路径，本次 claim 再缩小可写范围；越界写入被 capability 拒绝。</desc>
+          <defs>
+            <marker id="fig6-1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--ink-soft)"/>
+            </marker>
+            <marker id="fig6-1-danger" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--danger)"/>
+            </marker>
+          </defs>
+
+          <text x="30" y="28" class="svg-ink" font-size="14">状态标签（不授予写权限）</text>
+
+          <rect x="30" y="48" width="125" height="56" rx="10" class="svg-box"/>
+          <text x="92" y="72" text-anchor="middle" class="svg-mono svg-ink" font-size="13">pending</text>
+          <text x="92" y="92" text-anchor="middle" class="svg-soft" style="font-size:12px">待领取</text>
+
+          <rect x="195" y="48" width="145" height="56" rx="10" class="svg-box-blue"/>
+          <text x="267" y="72" text-anchor="middle" class="svg-mono svg-ink" font-size="13">in_progress</text>
+          <text x="267" y="92" text-anchor="middle" class="svg-soft" style="font-size:12px">执行中（需持有 claim）</text>
+
+          <rect x="380" y="48" width="145" height="56" rx="10" class="svg-box-blue"/>
+          <text x="452" y="72" text-anchor="middle" class="svg-mono svg-ink" font-size="13">for_review</text>
+          <text x="452" y="92" text-anchor="middle" class="svg-soft" style="font-size:12px">等待 G3</text>
+
+          <rect x="565" y="48" width="140" height="56" rx="10" class="svg-box-teal" stroke-width="2.5"/>
+          <text x="635" y="72" text-anchor="middle" class="svg-mono svg-ink" font-size="13">verified</text>
+          <text x="635" y="92" text-anchor="middle" class="svg-soft" style="font-size:12px">只能由 gate 写入</text>
+
+          <rect x="745" y="48" width="140" height="56" rx="10" class="svg-box" stroke-width="2.5"/>
+          <text x="815" y="72" text-anchor="middle" class="svg-mono svg-ink" font-size="13">merged</text>
+          <text x="815" y="92" text-anchor="middle" class="svg-soft" style="font-size:12px">终态，清空 claim</text>
+
+          <line x1="155" y1="76" x2="195" y2="76" class="svg-line" stroke-width="2" marker-end="url(#fig6-1-arrow)"/>
+          <text x="175" y="66" text-anchor="middle" class="svg-ink" style="font-size:12px">开始</text>
+          <line x1="340" y1="76" x2="380" y2="76" class="svg-line" stroke-width="2" marker-end="url(#fig6-1-arrow)"/>
+          <text x="360" y="66" text-anchor="middle" class="svg-soft" style="font-size:12px">提交</text>
+          <line x1="525" y1="76" x2="565" y2="76" class="svg-line" stroke-width="2" marker-end="url(#fig6-1-arrow)"/>
+          <text x="545" y="66" text-anchor="middle" class="svg-soft" style="font-size:12px">G3 pass</text>
+          <line x1="705" y1="76" x2="745" y2="76" class="svg-line" stroke-width="2" marker-end="url(#fig6-1-arrow)"/>
+          <text x="725" y="66" text-anchor="middle" class="svg-soft" style="font-size:12px">手动</text>
+
+          <rect x="380" y="150" width="145" height="52" rx="10" class="svg-box-danger"/>
+          <text x="452" y="173" text-anchor="middle" class="svg-mono svg-ink" font-size="12">changes_requested</text>
+          <text x="452" y="191" text-anchor="middle" class="svg-soft" style="font-size:12px">工作未满足，不是协议错</text>
+
+          <rect x="195" y="150" width="145" height="52" rx="10" class="svg-box-danger"/>
+          <text x="267" y="173" text-anchor="middle" class="svg-mono svg-ink" font-size="12">blocked</text>
+          <text x="267" y="191" text-anchor="middle" class="svg-soft" style="font-size:12px">缺证据 / 升级 / 预算</text>
+
+          <line x1="452" y1="104" x2="452" y2="150" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig6-1-danger)"/>
+          <text x="462" y="132" class="svg-soft" style="font-size:12px">G3 不通过</text>
+          <path d="M 410 150 V 128 H 300 V 104" class="svg-line svg-dash" stroke-width="1.5" fill="none" marker-end="url(#fig6-1-arrow)"/>
+          <text x="352" y="122" text-anchor="middle" class="svg-soft" style="font-size:12px">重新 claim</text>
+          <line x1="220" y1="104" x2="220" y2="150" class="svg-danger svg-dash" stroke-width="1.5" marker-end="url(#fig6-1-danger)"/>
+          <text x="228" y="132" class="svg-soft" style="font-size:12px">升级</text>
+          <line x1="250" y1="150" x2="250" y2="104" class="svg-line" stroke-width="1.5" marker-end="url(#fig6-1-arrow)"/>
+          <text x="258" y="132" class="svg-soft" style="font-size:12px">解除</text>
+
+          <text x="30" y="238" class="svg-ink" font-size="14">写作用域（claim 转移所有权，不改状态标签）</text>
+
+          <rect x="30" y="252" width="860" height="242" rx="16" class="svg-box" stroke-dasharray="7 5"/>
+          <text x="46" y="274" class="svg-soft" style="font-size:12px">仓库根（不是沙箱；Bash 可执行仓库代码）</text>
+
+          <rect x="55" y="285" width="610" height="190" rx="14" class="svg-box-accent"/>
+          <text x="71" y="307" class="svg-soft" style="font-size:12px">run 边界（由已签 intent 定义）</text>
+
+          <rect x="80" y="322" width="360" height="132" rx="12" class="svg-box-teal"/>
+          <text x="96" y="344" class="svg-mono svg-ink" font-size="12">WO-006.owned_files（精确路径）</text>
+          <rect x="96" y="355" width="150" height="26" rx="6" class="svg-box"/>
+          <text x="171" y="373" text-anchor="middle" class="svg-mono svg-ink" font-size="12">src/billing/rate.py</text>
+          <rect x="256" y="355" width="165" height="26" rx="6" class="svg-box"/>
+          <text x="338" y="373" text-anchor="middle" class="svg-mono svg-ink" font-size="12">tests/test_rate.py</text>
+
+          <rect x="105" y="396" width="305" height="46" rx="9" class="svg-box-blue"/>
+          <text x="257" y="416" text-anchor="middle" class="svg-ink" font-size="13">本次 claim 的可写范围</text>
+          <text x="257" y="433" text-anchor="middle" class="svg-soft" style="font-size:12px">无 claim → 所有 Write/Edit 拒绝</text>
+
+          <rect x="470" y="322" width="180" height="100" rx="10" class="svg-box"/>
+          <text x="560" y="346" text-anchor="middle" class="svg-ink" font-size="12">只读区域</text>
+          <text x="560" y="366" text-anchor="middle" class="svg-soft" style="font-size:12px">仓库其他文件</text>
+          <text x="560" y="384" text-anchor="middle" class="svg-soft" style="font-size:12px">其他 WO 的写域</text>
+          <text x="560" y="402" text-anchor="middle" class="svg-soft" style="font-size:12px">.sancai/**</text>
+
+          <line x1="410" y1="410" x2="690" y2="410" class="svg-danger svg-dash" stroke-width="2" marker-end="url(#fig6-1-danger)"/>
+          <line x1="690" y1="402" x2="702" y2="418" class="svg-danger" stroke-width="2.5"/>
+          <line x1="702" y1="402" x2="690" y2="418" class="svg-danger" stroke-width="2.5"/>
+          <rect x="715" y="382" width="150" height="56" rx="10" class="svg-box-danger"/>
+          <text x="790" y="405" text-anchor="middle" class="svg-ink" font-size="12">越界写入</text>
+          <text x="790" y="423" text-anchor="middle" class="svg-soft" style="font-size:12px">capability deny</text>
+
+          <text x="715" y="330" class="svg-ink" font-size="12">重叠写域</text>
+          <text x="715" y="350" class="svg-soft" style="font-size:12px">add-wo 在请求时拒绝</text>
+
+          <text x="30" y="530" class="svg-soft" style="font-size:12px">实线 = 正常迁移　虚线 = 失败回流　嵌套框 = 授权范围；最内层不是“建议”，而是 capability 的实际判定单位。</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>上半部分的关键不是五个状态，而是 <code>verified</code> 只能由 gate 写入、claim 与状态标签互不等价；下半部分的关键不是“有边界”，而是边界缩到精确文件，且没有 claim 时连合法文件也写不进去。</figcaption>
+      </figure>
+      <p>如果只看状态名，很容易把 <code>for_review</code> 当成“已经通过评审”。当前实现里，<code>for_review</code> 只表示 executor 已提交、等待 G3；它不携带任何通过含义。真正的通过状态是 <code>verified</code>，而它只能由 gate 写入。这个命名差异是刻意保留的：状态描述阶段，不描述信心。</p>
+
+      <h2><span class="h2-num">6.4</span>机制：字段、claim 与生命周期</h2>
+      <p>当前实现里，一个 Work Order 是 <code>run.json</code> 中的一个对象。字段不多，但每个都对应一个失败分支。</p>
+
+      <table>
+        <caption>表 6.1 · Work Order 的实际字段与作用</caption>
+        <thead>
+          <tr><th>字段</th><th>写入时机</th><th>约束什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>id</code></td><td><code>add-wo</code></td><td>run 内唯一；<code>WO-INT-*</code> 表示集成返工</td></tr>
+          <tr><td><code>state</code></td><td>创建为 <code>pending</code></td><td>状态机迁移；<code>verified</code> 只能由 gate 写入</td></tr>
+          <tr><td><code>req</code></td><td><code>add-wo --req</code></td><td>绑定已选需求；integration WO 固定为 <code>null</code></td></tr>
+          <tr><td><code>kind</code></td><td><code>add-wo</code></td><td><code>work</code> 或 <code>integration</code></td></tr>
+          <tr><td><code>owned_files</code></td><td><code>add-wo --files</code></td><td>精确可写路径；普通 WO 之间不得重叠</td></tr>
+          <tr><td><code>reversible</code></td><td><code>add-wo</code></td><td>声明该写域是否可逆，供升级与人类判断</td></tr>
+          <tr><td><code>blast_radius</code></td><td><code>add-wo</code></td><td>声明影响面，供人类阅读</td></tr>
+        </tbody>
+      </table>
+
+      <!-- depends_on 与 WO 级 acceptance 目前都不是 WO 字段：顺序由串行 claim 与写域不重叠保证，验收由 intent.acceptance[] 承担。 -->
+
+      <p>表里有两个字段需要特别说明：<code>reversible</code> 与 <code>blast_radius</code> 是声明，不是授权谓词。它们帮助人和升级流程判断影响面，但当前 capability 的写入判定主要看 claim 与 <code>owned_files</code>，不会因为 <code>reversible=false</code> 就自动拒绝一个写操作。把声明字段当成强制开关，会高估它们的保护力。</p>
+
+      <h3>claim 是授权事实，不是状态标签</h3>
+      <p><code>run.json.claim</code> 是 run 级单一字段。<code>sancai_state.py claim</code> 只允许在 <code>executing</code> 状态、且当前没有其他 claim 时执行；目标 WO 必须处于 <code>pending</code>、<code>changes_requested</code> 或 <code>blocked</code>。claim 写入 <code>{wo, by, session_id, context_id, ts}</code>，消费一个 attempt，并归档该 WO 上一轮的 Expected Change 冻结。</p>
+      <p>关键在最后一句：claim 不修改 <code>wo.state</code>。一个 WO 可以仍是 <code>pending</code> 而已经被 claim；反过来，claim 被 <code>release</code> 后，WO 可能还停在 <code>in_progress</code>，但写入已经被拒绝。capability 检查的是 claim，不是状态名。所以“claim 转移的是所有权，不是任务状态标签”。</p>
+      <p>清空 claim 的路径不止一条：gate 写入 <code>verified</code> 或 <code>changes_requested</code>、手动把 WO 置为 <code>merged</code> 或 <code>blocked</code>、显式 <code>release</code>、以及 run 被 <code>abandon</code>。每一条都意味着下一次写入必须重新授权，而不是沿用上一轮的上下文。</p>
+
+      <h3>一个精确路径只能属于一个普通 WO</h3>
+      <p><code>cmd_add_wo</code> 的重叠检查遍历 run 中所有 Work Order，不按状态过滤。也就是说，即使前一个 WO 已经 <code>merged</code>，后续普通 WO 也不能再次认领同一个精确路径。这条规则比“同一时刻不重叠”更强：它在整个 run 的生命周期内维持“一个文件、一个普通 WO 所有者”。</p>
+      <p>这带来一个实际约束：需要继续修改同一文件时，要么在原 WO 内完成，要么开一个新的 run 重新授权。它牺牲了“随时补一个小改动”的便利，换来的是评审与回滚的边界稳定：G3 看到某条路径，就知道它属于哪个 WO、哪条 AC；H3 回滚时也不需要从多个 WO 的 diff 里拼出文件历史。</p>
+
+      <h3>claim 消耗的是 run 级 attempt</h3>
+      <p>每次 claim 都会调用 <code>control.consume_attempt</code>，消耗的是整个 run 的尝试预算，而不是某个 WO 的独立配额。这样设计是为了防止“每个 WO 都很努力”把总预算吃光：无论失败发生在哪个切片，重试总数都由同一个 <code>max_attempts</code> 约束。</p>
+      <p>预算耗尽时，run 进入 <code>paused</code>：写入被拒绝，需要人类通过 <code>budget-grant</code> 追加授权。claim 本身不会自动续期，也不会因为换了一个 WO 就重置计数。预算与暂停的完整规则归<a href="11-loop-control.html">第 11 章</a>，这里只需记住：claim 不是免费的，它是预算里的一个动作。</p>
+
+      <h3><code>add-wo</code> 在授权时刻拒绝什么</h3>
+      <ul>
+        <li><strong>路径出界</strong>：绝对路径、包含 <code>..</code> 的路径、指向 <code>.sancai</code> 的路径、逃出仓库的路径都被拒绝。</li>
+        <li><strong>写域重叠</strong>：普通 WO 之间只要有同名精确路径，<code>add-wo</code> 就报 <code>owned_files overlap with ...; split or serialize</code>。这是没有 worktree 时的替代方案：不能靠分支隔离，就只能靠请求时拒绝。</li>
+        <li><strong>需求悬空</strong>：intent 选择了 <code>requirements</code> 时，普通 WO 必须带 <code>--req</code>，且该 REQ 必须在选中集合中；没有选择任何 REQ 时，反而不能带 <code>--req</code>。</li>
+        <li><strong>集成 WO 的前置条件</strong>：<code>WO-INT-*</code> 只能在 <code>executing</code>、且存在一次失败的 integration attempt 后添加；它的 <code>req</code> 固定为 <code>null</code>，<code>kind</code> 为 <code>integration</code>，不计入 REQ 覆盖，但走同样的 claim、executor、G0、G3 路径。</li>
+      </ul>
+      <p>有一个容易忽略的细节：重叠检查只针对普通 WO。<code>WO-INT-*</code> 可以覆盖普通 WO 的写域，因为它本来就是为了修“组合起来坏了”的问题。这也说明“写域不重叠”不是全局不变量，而是普通工作切片之间的不变量。</p>
+
+      <h3>状态机的两条硬规则</h3>
+      <p>第一，<code>verified</code> 不能由 <code>wo-transition</code> 直接设置。<code>cmd_wo_transition</code> 对 <code>--to verified</code> 直接退出；只有 <code>sancai_gate.py --apply</code> 能写这个状态。第二，<code>in_progress</code> 与 <code>for_review</code> 都要求当前 claim 属于该 WO；claim 被清空后，这两个状态不能再被手动推进。</p>
+      <p>这两条把状态与授权绑在一起：没有 gate 的判定，不能声称验证通过；没有 claim，不能声称正在执行。状态不是标签，它是被证据或授权写入的结果。把它们当成可以手工编辑的字段，等于绕过整条证据链。</p>
+
+      <h3>没有 worktree 是取舍，不是遗漏</h3>
+      <p>插件就在当前工作树运行；<code>git worktree</code> 只被独立的 <code>evals/</code> harness 使用。好处是状态、证据与 diff 只有一个来源，H3 不需要合并多个分支；代价是写域冲突必须在授权时刻解决。把这条写进设计，才能解释为什么 <code>add-wo</code> 的重叠检查不是“过度严格”，而是单写者模型的必要条件。</p>
+
+      <h2><span class="h2-num">6.5</span>反例：宽写域与假分片</h2>
+      <div class="callout warning">
+        <p class="callout-title">常见反例写法需要修正</p>
+        <p>常见反例写法：<code>owned_files: ["src/**"]</code>，把它当作“巨型 WO”。按当前实现，这个反例并不成立：<code>validate_owned_files</code> 只做路径规范化，不做 glob 展开；<code>sancai_capability.py</code> 的 <code>_in_owned</code> 用规范化后的精确字符串比较。因此 <code>src/**</code> 不是“整个 src”，而是一个几乎不会存在的文件名。它不会造成宽授权，只会让 executor 连一个正常文件都写不进去。</p>
+      </div>
+      <p>真正的反例有三个。第一，把一个 WO 写成四十个精确文件的清单，理由是“顺便一起改”。<code>add-wo</code> 会接受，因为没有重叠，也没有文件数量上限。失败点在 G3：verifier 无法把四十个文件的 diff 映射到少数 AC，<code>affected_cases</code> 与回滚边界同时失去意义。</p>
+      <p>第二，把两个本应独立的 WO 合并成一个，来绕过重叠拒绝。claim 的互斥仍然成立，但评审和回滚的切片没了。更糟的是，合并后的 WO 往往会把两条不相关的 AC 绑在一起，G3 只能给一个整体 verdict；一条通过、一条失败时，没有合法状态可以表达。</p>
+      <p>第三，把验收条件写在 WO 标题里。比如标题是“限流器在突发流量下不丢请求”，但 WO 本身没有 <code>acceptance</code> 字段，这句话也不会进入 intent 的 <code>acceptance[]</code>。G0 没有命令可跑，G3 没有 AC 可映射；标题读起来像合同，实际只是一句描述。正确的做法是让 WO 通过 <code>req</code> 指向 intent 中已有的 REQ，由 REQ 携带可执行的验收条件。</p>
+      <p>这三个反例暴露了同一件事：<code>add-wo</code> 能拒绝“写域重叠”，但不能判断“这个 WO 是否内聚”。后者是 PM 的设计责任。机制只能把冲突前移，不能替人做分解。</p>
+
+      <h2><span class="h2-num">6.6</span>代码坐标</h2>
+      <table>
+        <caption>表 6.2 · 本章涉及的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th><th>读什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>WO 状态机</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code></td><td><code>WO_TRANSITIONS</code>；<code>cmd_wo_transition</code> 对 <code>verified</code> 的拒绝</td></tr>
+          <tr><td>写域校验</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code></td><td><code>validate_owned_files</code> 与 <code>cmd_add_wo</code> 的重叠检查</td></tr>
+          <tr><td>claim</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code></td><td><code>cmd_claim</code>、<code>cmd_release</code> 与 attempt 消费</td></tr>
+          <tr><td>实际写权限</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_capability.py</code></td><td><code>_in_owned</code> 的精确路径比较；无 claim 时的 deny</td></tr>
+          <tr><td>集成 WO</td><td><code>plugins/sancai-loop-plugin/references/integration-gate.md</code></td><td><code>WO-INT-*</code> 的前置条件与 <code>req: null</code></td></tr>
+          <tr><td>执行纪律</td><td><code>plugins/sancai-loop-plugin/references/execution-discipline.md</code></td><td>写前检查 claim、读后写、禁止跨 WO 重构</td></tr>
+        </tbody>
+      </table>
+      <p>读这些文件的顺序建议是：先看 <code>WO_TRANSITIONS</code> 与 <code>cmd_claim</code>，再看 <code>cmd_add_wo</code> 与 <code>_in_owned</code>。前者解释状态与授权如何分离，后者解释写域如何被精确比较。</p>
+
+      <h2><span class="h2-num">6.7</span>本章边界</h2>
+      <p>本章也不回答“一个 run 应该切几个 WO”。当前实现没有 <code>depends_on</code>，也没有 WO 级 <code>acceptance</code> 字段；顺序由串行 claim 与写域不重叠保证，验收由 intent 的 <code>acceptance[]</code> 承担。它没有文件数量上限，只能拒绝写域重叠，不能评价切分是否内聚。切分质量最终由 G3 的可映射性与 H3 的回滚边界检验。把“机制能拒绝重叠”误当成“机制能保证分解正确”，是本章最需要避免的过度承诺。</p>
+      <p>本章只讲“授权单元怎么划、claim 怎么给、写域怎么守”。它不解释 executor 进入 WO 之后如何读、改、测、修，也不解释 G0/G3 如何判定；这两件事分别由<a href="07-execution.html">第 7 章</a>与<a href="08-verification.html">第 8 章</a>接手。需求账本的冻结与发布不在本章，归<a href="10-integration-closeout.html">第 10 章</a>。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 06 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

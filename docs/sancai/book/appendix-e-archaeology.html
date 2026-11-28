@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>附录 E · 设计文档考古 · Sancai Loop 设计之书</title>
+<meta name="description" content="docs/sancai/design 下各文档的地层、状态、已知冲突与阅读顺序；current code wins。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="E" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">附录 · E</p>
+      <h1><span class="chapter-number">E</span>设计文档考古</h1>
+      <p class="lead">设计文档有地层。读旧文档时先标注它属于哪一层：解释当前实现、设计意图、已被取代，还是仅历史参考。冲突时，当前代码与 <code>references/</code> 优先。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">E.1</span>考古方法</h2>
+
+      <p>考古不是按日期从旧读到新，而是先给每份文档贴状态标签，再决定它能回答什么问题。四类状态必须分开：</p>
+
+      <table>
+        <caption>表 E.1 · 文档状态的四个标签</caption>
+        <thead>
+          <tr><th>标签</th><th>能回答什么</th><th>不能回答什么</th><th>例子</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="pill ok">解释当前实现</span></td><td>当前脚本的行为、字段与路径</td><td>为什么这样取舍；未来是否会变</td><td><code>run-closeout-design.md</code></td></tr>
+          <tr><td><span class="pill warn">设计意图</span></td><td>目标、原则、取舍与边界</td><td>某字段是否已实现；当前默认值</td><td><code>first-principles-design.md</code>、<code>observability-design.md</code></td></tr>
+          <tr><td><span class="pill bad">已被取代</span></td><td>旧结构为何被替换；迁移线索</td><td>当前状态机与门禁名称</td><td><code>loop-design.md</code> 的 G0–G4</td></tr>
+          <tr><td><span class="pill info">仅历史参考</span></td><td>问题来源、早期约束、已放弃方案</td><td>任何“当前行为”</td><td><code>v0.11-reliability-design.md</code></td></tr>
+        </tbody>
+      </table>
+
+      <p>裁决规则只有一条：<strong>current code wins</strong>。文档与代码冲突时，以 <code>plugins/sancai-loop-plugin/scripts/</code> 的读取点、<code>references/</code> 的当前说明与本书 <code>SOURCE-NOTES.md</code> 的 <code>[code-verified]</code> 条目为准。文档里的“Implemented 0.10.0-rc.8”不能证明它在 <code>0.12.0-rc.1</code> 仍然逐字成立。</p>
+
+      <div class="callout warning">
+        <p class="callout-title">最常见的考古错误</p>
+        <p>把 <code>loop-design.md</code> 的 G0–G4 当成当前门禁；把 <code>v0.11-reliability-design.md</code> 的 Draft 字段当成已实现；把 <code>verification-standard.md</code> 的旧 evidence 示例当成当前 schema。三者都会让正文写出“代码里不存在”的结构。</p>
+      </div>
+
+      <h2><span class="h2-num">E.2</span>文档地层</h2>
+
+      <figure class="figure">
+        <span class="figure-label">图 E.1 · 从 v0.4 到 0.12.0-rc.1 的文档地层</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 E.1 · 从 v0.4 到 0.12.0-rc.1 的文档地层，窄屏可横向滑动">
+          <svg viewBox="0 0 920 380" style="min-width:680px" role="img" aria-labelledby="figE-1-title figE-1-desc">
+            <title id="figE-1-title">设计文档按时间形成五层，越靠近右侧越接近当前实现</title>
+            <desc id="figE-1-desc">2026-11-19 的 loop-design v0.4 是历史架构，含 G0–G4；11-24 的可观测性设计是意图层；11-25 提交的第一性原理（文档未标日期）与 v0.11 可靠性草案是原则与边界层；11-25 至 11-27 的需求、预算与测试治理文档已实现但版本头过期；11-28 的 run-closeout 与当前 0.12.0-rc.1 最接近当前行为。</desc>
+            <defs>
+              <marker id="figE-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+              </marker>
+            </defs>
+
+            <line x1="50" y1="190" x2="870" y2="190" class="svg-line" stroke-width="2" marker-end="url(#figE-1-m-ink)"/>
+            <text x="870" y="214" text-anchor="end" class="svg-small">时间 →</text>
+
+            <circle cx="100" cy="190" r="7" class="svg-danger"/>
+            <line x1="100" y1="190" x2="100" y2="130" class="svg-danger" stroke-width="1.5"/>
+            <text x="100" y="96" text-anchor="middle" class="svg-label">11-19</text>
+            <text x="100" y="114" text-anchor="middle" class="svg-small">loop-design v0.4</text>
+            <text x="100" y="252" text-anchor="middle" class="svg-small">G0–G4 · 历史架构</text>
+
+            <circle cx="220" cy="190" r="7" class="svg-accent"/>
+            <line x1="220" y1="190" x2="220" y2="250" class="svg-accent" stroke-width="1.5"/>
+            <text x="220" y="272" text-anchor="middle" class="svg-small">11-24 可观测性</text>
+            <text x="220" y="290" text-anchor="middle" class="svg-small">设计意图</text>
+
+            <circle cx="340" cy="190" r="7" class="svg-accent"/>
+            <line x1="340" y1="190" x2="340" y2="130" class="svg-accent" stroke-width="1.5"/>
+            <text x="340" y="96" text-anchor="middle" class="svg-small">无日期 · 11-25 提交</text>
+            <text x="340" y="114" text-anchor="middle" class="svg-small">第一性原理 · 四触发器</text>
+
+            <circle cx="460" cy="190" r="7" class="svg-blue"/>
+            <line x1="460" y1="190" x2="460" y2="250" class="svg-blue" stroke-width="1.5"/>
+            <text x="460" y="272" text-anchor="middle" class="svg-small">11-25 v0.11 可靠性</text>
+            <text x="460" y="290" text-anchor="middle" class="svg-small">Draft · 部分未落地</text>
+
+            <circle cx="580" cy="190" r="7" class="svg-teal"/>
+            <line x1="580" y1="190" x2="580" y2="130" class="svg-teal" stroke-width="1.5"/>
+            <text x="580" y="96" text-anchor="middle" class="svg-small">11-25/26 需求 / 预算</text>
+            <text x="580" y="114" text-anchor="middle" class="svg-small">已实现 · 头版本旧</text>
+
+            <circle cx="700" cy="190" r="7" class="svg-teal"/>
+            <line x1="700" y1="190" x2="700" y2="250" class="svg-teal" stroke-width="1.5"/>
+            <text x="700" y="272" text-anchor="middle" class="svg-small">11-27 测试治理</text>
+            <text x="700" y="290" text-anchor="middle" class="svg-small">已实现 · 头版本旧</text>
+
+            <circle cx="820" cy="190" r="8" class="svg-accent"/>
+            <line x1="820" y1="190" x2="820" y2="130" class="svg-accent" stroke-width="2"/>
+            <text x="820" y="96" text-anchor="middle" class="svg-small">11-28 closeout</text>
+            <text x="820" y="114" text-anchor="middle" class="svg-small">当前实现 0.12.0-rc.1</text>
+
+            <rect x="55" y="330" width="810" height="36" rx="8" class="svg-box"/>
+            <text x="460" y="353" text-anchor="middle" class="svg-small">越靠右越接近当前代码；靠左的文档可以解释“为什么”，不能解释“现在是什么”。</text>
+          </svg>
+        </div>
+        <figcaption><strong>读法：</strong>时间轴不是可信度轴。11-19 的文档最老，但仍能解释早期取舍；11-27 的文档较新，版本头却写着 <code>0.11.0-rc.1</code>。判断可信度看状态标签与代码核对，不看日期新旧。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">E.3</span>文档清单与状态</h2>
+
+      <table>
+        <caption>表 E.2 · <code>docs/sancai/design/</code> 文档状态</caption>
+        <thead>
+          <tr><th>文档</th><th>标注状态</th><th>当前可信的部分</th><th>使用限制</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>loop-design.md</code></td><td>Draft v0.4 · 部分已被取代</td><td>L3/L2/L1、H1/H2/H3、能力表、卡片与“不做 trust ledger / worktree / 多 agent”的边界</td><td>G0–G4 不是当前门禁；G1 已并入 G0，G2 未作为独立门落地，G4 是 H3 人类接口而非 L2 gate</td></tr>
+          <tr><td><code>first-principles-design.md</code></td><td>设计意图 · 原则参考</td><td>六契约、三平面、九不变量；对多 agent、信任账本、图数据库的延期判断</td><td>“四个升级触发器”是设计措辞；当前 escalation 只有三类</td></tr>
+          <tr><td><code>observability-design.md</code></td><td>v0.1 · 设计意图</td><td>状态视图、<code>next</code>、时间线与卡片的问题定义</td><td>具体字段以 <code>sancai_graph.py</code> 的 <code>sancai.status.v1</code> 为准，不按文档示例逐字实现</td></tr>
+          <tr><td><code>requirements-management.md</code></td><td>Implemented 0.10.0-rc.8 · 头版本过期</td><td>项目账本、run 快照、冻结与 H3 发布点</td><td>头版本早于当前 <code>0.12.0-rc.1</code>；内容需与 <code>sancai_requirements.py</code> 交叉核对</td></tr>
+          <tr><td><code>loop-control-design.md</code></td><td>Implemented 0.10.0-rc.8 · 头版本过期</td><td>三个预算字段、暂停与 grant 的设计</td><td>不证明 <code>accept</code> 的 human-round 计数已受上限约束</td></tr>
+          <tr><td><code>test-governance-design.md</code></td><td>Implemented 0.11.0-rc.1 · 头版本过期</td><td>覆盖率、EC、冻结与 oracle 分类</td><td>80% 是示例门槛，不是代码默认；以 <code>minimum_core_percent</code> 为准</td></tr>
+          <tr><td><code>v0.11-reliability-design.md</code></td><td>Draft v0.11 · 仅历史参考 / 部分未落地</td><td>等待、派发、授权、验收四类边界的问题清单</td><td>写作时当前实现是 <code>0.10.0-rc.8</code>；不能把草案字段当成已实现</td></tr>
+          <tr><td><code>run-closeout-design.md</code></td><td>P0 已实现 v0.12.0-rc.1 · 最接近当前</td><td>G0-R、closeout 事务、journal、resume 与唯一发布点</td><td>仍应与 <code>sancai_closeout.py</code> 的字段逐项核对</td></tr>
+          <tr><td><code>docs/sancai/eval/phase-minus-1-eval.md</code></td><td>评估计划 · 非设计权威</td><td>如何把失败变成可重复 eval 的问题框架</td><td>不定义运行时 schema；不替代第 18 章</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">E.4</span>已裁决的冲突</h2>
+
+      <table>
+        <caption>表 E.3 · 旧文档与当前实现的已裁决差异</caption>
+        <thead>
+          <tr><th>旧说法</th><th>当前实现</th><th>裁决</th><th>写作规则</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>G0–G4 五道门</td><td>G0、G3、G0-R；H3 是验收阶段，不是 L2 gate</td><td>G1 并入 G0；G2 未作为独立门落地；G4 改称 H3</td><td>只写 G0/G3/G0-R；旧 G0–G4 只能作为历史引用</td></tr>
+          <tr><td>四触发器 escalation</td><td><code>irreversible</code>、<code>out_of_scope</code>、<code>spec_ambiguous</code> 三类</td><td>价值/优先级歧义映射到 <code>spec_ambiguous</code>；权威扩张映射到 <code>out_of_scope</code>；残余风险接受走 H3 的 <code>defer:</code> / <code>waive:</code></td><td>不写“代码里有四类 escalation”；区分设计措辞与触发类型</td></tr>
+          <tr><td>每个 WO 用独立 worktree</td><td>直接在当前 worktree 执行；G0-R 检查前后 worktree 哈希不变</td><td>MVP 不使用 worktree；worktree 哈希是内容绑定，不是隔离环境</td><td>不写“worktree 隔离”；写“当前 worktree + 内容绑定”</td></tr>
+          <tr><td>多 Agent 并行写</td><td>单仓库、单写者、串行；同时只有一个 claim</td><td>并行是吞吐优化，不是 MVP 前提</td><td>不写“多个 executor 并行”；写单 claim 与串行</td></tr>
+          <tr><td>数值信任账本 / 自动升降级</td><td>没有 trust ledger；只有离散 policy 状态与 capability</td><td>没有 eval 数据前不引入数值信任</td><td>不把“信任分”写成现有机制</td></tr>
+          <tr><td>图数据库存储历史</td><td><code>graph.json</code> 是 read model；事实源是 <code>events.jsonl</code></td><td>不引入图数据库</td><td>不写“图数据库是状态源”</td></tr>
+          <tr><td>旧 evidence schema：<code>schema_version</code>、<code>wo</code>、<code>commands[]</code>、<code>artifacts[]</code></td><td><code>run</code>、<code>work_order</code>、<code>collected_by</code>、<code>checks[]</code>、<code>hidden[]</code>、<code>tests</code>、<code>coverage</code></td><td>旧示例是 legacy，不是当前格式</td><td>只按当前 evidence 字段写</td></tr>
+          <tr><td>核心覆盖率默认 80%</td><td>由 <code>test_policy.coverage.minimum_core_percent</code> 决定；<code>enforce=true</code> 时必填</td><td>80% 是示例建议，不是代码默认</td><td>写“policy 驱动”，不写“系统默认 80%”</td></tr>
+          <tr><td>H3 要求所有 WO <code>verified</code></td><td><code>verified</code> 或 <code>merged</code> 都可接受</td><td>代码允许已合并的 WO</td><td>写“verified / merged”，不只写 verified</td></tr>
+          <tr><td><code>hidden_checks</code> 对 agent 隐藏</td><td>存放在 <code>intent.json</code>，agent 可读；只是 harness 侧兜底</td><td>“hidden”不表示保密</td><td>写“兜底检查”，不写“secret”</td></tr>
+          <tr><td><code>manual_ac_ratio</code> 是必填 schema 字段</td><td><code>validate_intent</code> 不读取它；manual 比例按 acceptance 条目重算</td><td>示例字段，不参与校验</td><td>不把它写成必填或被校验字段</td></tr>
+          <tr><td>科学审计缺失是 <code>fail</code></td><td>缺失/非法/unverifiable 进入 <code>problems</code>，gate 为 <code>blocked</code>；明确 <code>fail</code> 才是 <code>changes_requested</code></td><td>协议/证据问题与工作问题分开</td><td>写“blocked vs changes_requested”，不笼统说失败</td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">E.5</span>仍未关闭的冲突与风险</h2>
+
+      <table>
+        <caption>表 E.4 · 考古时仍需标注的不确定项</caption>
+        <thead>
+          <tr><th>问题</th><th>现状</th><th>写作时怎么处理</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Science-required run 的角色闭环</td><td><code>executing</code> 的 Task 白名单不允许 spawn <code>sancai-science-auditor</code>；但 G3 又要求审计，未审计的 WO 不能 <code>verified</code></td><td>不要把“自动 spawn auditor 并闭环”写成已实现；明确当前可能需要 PM/verifier 直接 <code>record-audit</code> 的张力</td></tr>
+          <tr><td>科学审计的独立性</td><td><code>record-audit</code> 只校验 verdict 值，没有 token、claim、session 或 transcript 校验</td><td>写“设计意图 + 当前约束”，不写“已强制独立”</td></tr>
+          <tr><td>Verifier token 的 secret 暴露</td><td><code>prepare</code> 把 token 打到 stdout；PostToolUse 可能把命令写入 <code>events.jsonl</code></td><td>不把 token 描述成“对 agent 保密”；标为残余风险</td></tr>
+          <tr><td>已提交的 protected change</td><td><code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked；G0 前 commit 的改动可能不在 diff 中</td><td>写“EC 覆盖 diff 中的 protected change”，加限定；不写“覆盖所有”</td></tr>
+          <tr><td><code>accept</code> 的 human-round 上限</td><td><code>cmd_accept</code> 直接 <code>human_rounds += 1</code>，未先做预算检查</td><td>不写“accept 严格受 max_human_rounds 约束”；标为已知缺口</td></tr>
+          <tr><td>Gate 是否复验 token</td><td>gate 只检查 verdict 中有 token id；MAC、一次性与 evidence 绑定在 <code>verdict.py write</code> 时校验</td><td>不写“gate 验证 token 真实性”</td></tr>
+          <tr><td>Teammate 模式对 verifier / auditor 的禁止</td><td>角色卡与 SKILL 明确禁止；hook 只按 <code>Task</code> / <code>Agent</code> 的 <code>subagent_type</code> 检查，未做运行验证</td><td>写“文档禁止 + 代码按类型检查”，不写“已完全强制”</td></tr>
+          <tr><td>旧文档版本头</td><td><code>loop-control</code>、<code>requirements</code>、<code>test-governance</code> 分别写 0.10.0-rc.8 / 0.11.0-rc.1；当前是 0.12.0-rc.1</td><td>引用时注明“头版本过期”；以内容与代码核对结果为准</td></tr>
+        </tbody>
+      </table>
+
+      <p>这些不是“书里的待办”，而是写作时必须保留的限定。把未关闭项写成已解决，会让读者在复现时找不到对应代码；反过来，把已裁决项写成“仍有争议”，会让正文失去结论。</p>
+
+      <h2><span class="h2-num">E.6</span>推荐阅读顺序</h2>
+
+      <ol>
+        <li>先读 <code>run-closeout-design.md</code>：它最接近当前 <code>0.12.0-rc.1</code>，先建立 G0-R 与 H3 的当前图景。</li>
+        <li>再读 <code>test-governance-design.md</code> 与 <code>requirements-management.md</code>：补上 EC、覆盖率、账本与冻结。</li>
+        <li>读 <code>loop-control-design.md</code>：理解三个预算与暂停，但记住 <code>accept</code> 的计数缺口。</li>
+        <li>读 <code>observability-design.md</code>：把状态视图、next 与 timeline 当作设计意图，字段以代码为准。</li>
+        <li>读 <code>first-principles-design.md</code>：只取原则与边界，不取“四触发器”的字面数量。</li>
+        <li>最后读 <code>loop-design.md</code> 与 <code>v0.11-reliability-design.md</code>：前者解释早期架构，后者是草案；两者都不能直接当当前实现。</li>
+      </ol>
+
+      <p>如果时间只够读一份，读 <code>run-closeout-design.md</code>；如果只够读一段代码，读 <code>plugins/sancai-loop-plugin/scripts/sancai_state.py</code> 的 <code>RUN_TRANSITIONS</code>、<code>WO_TRANSITIONS</code> 与 <code>cmd_accept</code>。文档给动机，代码给当前事实。</p>
+
+      <h2><span class="h2-num">E.7</span>引用规则与附录边界</h2>
+
+      <div class="callout principle">
+        <p class="callout-title">三条引用规则</p>
+        <p>一，引用历史文档必须带状态标签，例如“<code>loop-design.md</code>（Draft v0.4，部分已被取代）”。二，涉及字段、默认值、状态名时，优先引用脚本路径，不引用旧文档示例。三，遇到文档与代码冲突，写“文档说 X，当前代码是 Y”，不要折中成第三个说法。</p>
+      </div>
+
+      <p>本附录不重写任何设计文档，也不评判哪份文档“更好”。它只做三件事：标注地层、列出已裁决冲突、把未关闭项留给正文以限定语气处理。文档的完整论证见原文；当前实现的字段与状态见 <a href="appendix-a-schema.html">附录 A</a> 与 <a href="appendix-b-states.html">附录 B</a>，命令入口见 <a href="appendix-c-commands.html">附录 C</a>。</p>
+
+      <div class="callout note">
+        <p class="callout-title">事实口径</p>
+        <p>本附录的“当前实现”以 <code>plugins/sancai-loop-plugin</code> 的 <code>0.12.0-rc.1</code> 为准；文档状态头与代码不一致时，以代码与 <code>references/</code> 为准。任何无法从当前脚本确认的主张，都应标注“需资料编辑确认”，不写成既成事实。</p>
+      </div>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 附录 E · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 13 章 · 角色与协作：星形拓扑 · Sancai Loop 设计之书</title>
+<meta name="description" content="六个角色、一个主会话：星形拓扑如何用 lane、产物与会话新鲜度阻止多 Agent 互相背书。">
+<link rel="stylesheet" href="assets/book.css">
+</head>
+<body data-chapter="13" id="top">
+<div class="progress" aria-hidden="true"><span></span></div>
+<button class="menu-toggle" type="button" aria-label="打开目录" aria-expanded="false">☰</button>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="全书目录"></aside>
+
+  <main class="main">
+    <header class="chapter-header">
+      <p class="eyebrow">III · 控制与观察 · 13</p>
+      <h1><span class="chapter-number">13</span>角色与协作：星形拓扑</h1>
+      <p class="lead">多 Agent 的风险不是数量，而是互相背书。Sancai 用星形拓扑、文件交接与会话新鲜度，把“独立判断”变成可检查的组织结构。</p>
+    </header>
+
+    <article>
+      <h2><span class="h2-num">13.1</span>本章问题</h2>
+
+      <p>一个团队为了“提高质量”，让写代码的 Agent 写完后再 review 一遍，并把 review 结论直接当作验证。review 写得很认真：列出了改动、解释了取舍、最后说“未发现问题”。但这份 review 与实现共享同一个上下文：它看过实现者的计划、辩解和“这样应该没问题”的自我评估。它没有独立的信息，只有更客气的语气。</p>
+
+      <p>更隐蔽的做法是把 verifier 作为长期 teammate 复用。第一轮它确实独立；第二轮它已经记得上一轮的实现思路，甚至记得自己上次给过 pass。独立性不是一次性的声明，而是每次判定都要重新满足的条件。</p>
+
+      <p>本章的问题是：<strong>多个角色协作时，如何避免“多 Agent 互相背书”，同时不让协调本身变成新的瓶颈？</strong></p>
+
+      <h2><span class="h2-num">13.2</span>设计推导：星形，而不是网状</h2>
+
+      <p>如果角色之间可以自由对话，最省力的协作方式就是互相说服：executor 向 verifier 解释为什么这个测试失败可以接受，verifier 向 executor 透露自己关注哪几条 AC，science-auditor 从 verifier 那里继承“已经差不多了”的判断。每一条捷径都在削弱独立性。</p>
+
+      <p>所以拓扑先收紧：PM 是主会话与唯一协调者，六个角色只与 PM 交换产物，不彼此直接派发或背书。子代理不递归派生，避免出现“Agent 再找 Agent”的失控树。协作不靠上下文传递，而靠文件：上游把结论写进 <code>L3-intent/research/</code> 或 verdict 文件，下游读文件，不读 PM 的记忆。</p>
+
+      <p>第二个约束是会话新鲜度。它解决的不是“角色名是否正确”，而是“这个会话看过什么”。一个看过 executor 工作、早先 verdict 或早先 audit 的会话，不得再 verify 或 audit。新鲜度让独立性从“我相信它会保持客观”变成“它没有机会被污染”。</p>
+
+      <p>第三，角色必须有唯一 lane 与唯一产物。explorer 给事实，design-critic 给取舍，researcher 给外部证据，executor 写代码，verifier 判证据，science-auditor 判科学主张。没有唯一产物的角色，最后都会变成第二个 PM。</p>
+      <p>“文件胜于上下文”不是一句偏好，而是可检查的交接规则：explorer 必须把调用图与 <code>file:line</code> 写进 <code>inspect.md</code>；design-critic 把备选方案、取舍与被拒理由写进 <code>design-review.md</code>；researcher 把结论、来源、适用条件与置信度写进 <code>research.md</code>；executor 的产物是 <code>owned_files</code> 内的代码与测试；verifier 的产物是 verdict；auditor 的产物是 science audit。下游只读这些文件，不读 PM 的对话记忆，也不通过 peer SendMessage 向另一个角色“口头”同步。</p>
+
+      <p>不让子代理彼此直接对话，还有一个组织上的理由：一旦允许 peer 通道，协调责任就从 PM 扩散到每一条边，谁批准了什么、谁把哪条假设带进了判定，都会变得难以重建。星形拓扑牺牲一点并行度，换来的是一条可审计的路径——任何结论都能追到某个文件、某个 Run 与某个角色。</p>
+
+
+      <figure class="figure">
+        <span class="figure-label">图 13.1 · 星形拓扑与会话策略</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 13.1 · 星形拓扑与会话策略，窄屏可横向滑动">
+<svg viewBox="0 0 920 460" role="img" aria-labelledby="fig13-1-title fig13-1-desc">
+          <title id="fig13-1-title">六个角色只与 PM 交换产物，executor 与 verifier 之间没有直接通道</title>
+          <desc id="fig13-1-desc">PM 在主会话中编排；explorer、design-critic、researcher 在 H1 内复用同一会话并写研究产物；executor 每个 Work Order 一个会话；verifier 与 science-auditor 每次判定都是 fresh one-shot。所有箭头经过 PM，executor 与 verifier 之间被标为无直接通道。</desc>
+          <defs>
+            <marker id="fig13-1-m-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--accent)"/>
+            </marker>
+            <marker id="fig13-1-m-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--teal)"/>
+            </marker>
+          </defs>
+
+          <rect x="360" y="190" width="200" height="72" rx="14" class="svg-box-accent" stroke-width="2.5"/>
+          <text x="460" y="218" text-anchor="middle" class="svg-ink" style="font-size:15px;font-weight:650">PM · 主会话</text>
+          <text x="460" y="240" text-anchor="middle" class="svg-soft" style="font-size:12px">意图 / 派发 / 门禁编排 / 升级</text>
+          <text x="460" y="256" text-anchor="middle" class="svg-soft" style="font-size:12px">不写代码，不写证据，不替人验收</text>
+
+          <rect x="55" y="45" width="180" height="76" rx="10" class="svg-box-blue"/>
+          <text x="145" y="70" text-anchor="middle" class="svg-ink" style="font-size:13px">explorer</text>
+          <text x="145" y="90" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 事实 · inspect.md</text>
+          <text x="145" y="108" text-anchor="middle" class="svg-soft" style="font-size:12px">同一 H1 任务内复用</text>
+
+          <rect x="280" y="30" width="180" height="76" rx="10" class="svg-box-blue"/>
+          <text x="370" y="55" text-anchor="middle" class="svg-ink" style="font-size:13px">design-critic</text>
+          <text x="370" y="75" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 取舍 · design-review.md</text>
+          <text x="370" y="93" text-anchor="middle" class="svg-soft" style="font-size:12px">同一 H1 任务内复用</text>
+
+          <rect x="555" y="45" width="210" height="76" rx="10" class="svg-box-blue"/>
+          <text x="660" y="70" text-anchor="middle" class="svg-ink" style="font-size:13px">researcher</text>
+          <text x="660" y="90" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 外部证据 · research.md</text>
+          <text x="660" y="108" text-anchor="middle" class="svg-soft" style="font-size:12px">同一 H1 任务内复用</text>
+
+          <rect x="60" y="350" width="180" height="76" rx="10" class="svg-box-blue"/>
+          <text x="150" y="375" text-anchor="middle" class="svg-ink" style="font-size:13px">executor</text>
+          <text x="150" y="395" text-anchor="middle" class="svg-soft" style="font-size:12px">L1 写代码 · owned_files</text>
+          <text x="150" y="413" text-anchor="middle" class="svg-soft" style="font-size:12px">每个 WO 一个会话</text>
+
+          <rect x="340" y="380" width="180" height="76" rx="10" class="svg-box-blue"/>
+          <text x="430" y="405" text-anchor="middle" class="svg-ink" style="font-size:13px">verifier</text>
+          <text x="430" y="425" text-anchor="middle" class="svg-soft" style="font-size:12px">G3 判定 · verdict</text>
+          <text x="430" y="443" text-anchor="middle" class="svg-soft" style="font-size:12px">每次 fresh one-shot</text>
+
+          <rect x="640" y="350" width="210" height="76" rx="10" class="svg-box-blue"/>
+          <text x="745" y="375" text-anchor="middle" class="svg-ink" style="font-size:13px">science-auditor</text>
+          <text x="745" y="395" text-anchor="middle" class="svg-soft" style="font-size:12px">G3 科学主张 · audit</text>
+          <text x="745" y="413" text-anchor="middle" class="svg-soft" style="font-size:12px">每次 fresh one-shot</text>
+
+          <line x1="360" y1="210" x2="235" y2="115" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+          <line x1="410" y1="190" x2="380" y2="106" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+          <line x1="520" y1="190" x2="610" y2="121" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+          <line x1="400" y1="262" x2="210" y2="350" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+          <line x1="460" y1="262" x2="435" y2="380" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+          <line x1="520" y1="262" x2="680" y2="350" class="svg-line" stroke-width="2" marker-end="url(#fig13-1-m-teal)"/>
+
+          <line x1="240" y1="388" x2="340" y2="418" class="svg-danger svg-dash" stroke-width="2"/>
+          <line x1="240" y1="418" x2="340" y2="388" class="svg-danger svg-dash" stroke-width="2"/>
+          <text x="290" y="370" text-anchor="middle" class="svg-danger" style="font-size:12px">无直接通道</text>
+
+          <text x="460" y="160" text-anchor="middle" class="svg-ink" style="font-size:12px">派发与回收都经过 PM；子代理不递归派生</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>所有连线都经过 PM，executor 与 verifier 之间没有边。角色框里的第三行就是会话策略：H1 研究角色可复用，executor 按 Work Order 换新，verifier 与 auditor 每次都是 fresh one-shot。</figcaption>
+      </figure>
+
+      <h2><span class="h2-num">13.3</span>机制一：PM 的能与不能</h2>
+
+      <p>PM 是主会话，不是第七个子代理。它拥有问题框定、H1 上下文综合、intent 草稿与对齐、Work Order 拆分、claim 与派发、G0/G3 编排、Run 级集成、H2/H3 报告。它必须把决定落盘，因为“只存在于 PM 上下文里的决定”在下一轮就不存在了。</p>
+
+      <p>PM 不能写业务代码或测试，不能写 evidence、verdict、science audit、integration evidence 或 closeout journal，不能替人签署、批准或接受，不能扩大 <code>owned_files</code> 或绕过门禁，也不能把子代理的建议当成人已经做出的决定。这些禁止不是礼节，而是把“执行”和“判定”从同一个会话里拆出去。</p>
+      <div class="grid-2">
+        <div class="card">
+          <p><span class="card-kicker">PM owns</span></p>
+          <p>问题框定、H1 综合、intent 草稿与对齐、<code>test_policy</code> / <code>change_policy</code> 声明、WO 拆分、claim 与派发、G0/G3 编排、G0-R 与 <code>WO-INT-*</code> 返工、H2/H3 报告、把决定落盘。</p>
+        </div>
+        <div class="card">
+          <p><span class="card-kicker">PM must not</span></p>
+          <p>写业务代码或测试；写 evidence / verdict / science audit / integration evidence / closeout journal；替人签署、批准或接受；扩大 <code>owned_files</code>；绕过门禁；把子代理建议当成人已做的决定。</p>
+        </div>
+      </div>
+
+
+      <table>
+        <caption>表 13.1 · 六个角色的 lane、产物与会话策略</caption>
+        <thead>
+          <tr><th>角色</th><th>阶段 / lane</th><th>唯一产物</th><th>会话策略</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>sancai-explorer</code></td><td>H1 · 只读代码</td><td><code>L3-intent/research/inspect.md</code></td><td>同一 H1 任务内复用</td></tr>
+          <tr><td><code>sancai-design-critic</code></td><td>H1 · 只读代码</td><td><code>design-review.md</code>、<code>intent-review.md</code></td><td>同一 H1 任务内复用</td></tr>
+          <tr><td><code>sancai-researcher</code></td><td>H1 · 外部证据</td><td><code>L3-intent/research/</code></td><td>同一 H1 任务内复用</td></tr>
+          <tr><td><code>sancai-executor</code></td><td>L1 · 写 <code>owned_files</code></td><td>代码与测试</td><td>每个 WO 一个会话，修复可复用</td></tr>
+          <tr><td><code>sancai-verifier</code></td><td>G3 · 只读判定</td><td>verdict（经脚本写入）</td><td>每次 fresh one-shot</td></tr>
+          <tr><td><code>sancai-science-auditor</code></td><td>G3 · 科学审计</td><td>science audit（经脚本写入）</td><td>每次 fresh one-shot</td></tr>
+        </tbody>
+      </table>
+
+      <p>派发由 PM 发起：PM 决定是否 spawn、选哪个角色，并把上游产物、lane 与停止条件交给子代理。字段清单与输出契约见 13.4；13.3 只界定谁可以派发、谁不能写。</p>
+
+      <h2><span class="h2-num">13.4</span>机制二：派发包与输出契约</h2>
+
+      <p>角色卡定义了“能做什么”，派发包定义“这一次做什么”。每个 spawn prompt 必含七项：角色、阶段、run、上游产物路径、lane、输出路径、停止条件；会话策略单独写明是“同一 H1 任务内复用”“每个 WO 一个会话”还是“fresh one-shot”。缺上游路径，子代理只能猜；缺输出路径，结论只留在它的上下文里；缺停止条件，它会在信息不足时继续编。</p>
+
+      <p>输出契约统一为四段：<code>verdict</code>（结论与置信度）、<code>artifacts</code>（写出的文件路径）、<code>findings</code>（带严重度与 <code>file:line</code>）、<code>open_questions</code>（未解决项）。必要时加 <code>next_action</code>。这四段让 PM 能判断“是否阻塞”，也让下游能只读文件而不读叙述。verifier 与 auditor 的输出必须经脚本写入，而不是直接写 verdict 目录；脚本负责 token、哈希与 attestation。</p>
+
+      <p>派发不是越多越好。小型、清晰、单模块的任务由 PM 直接读代码，不 spawn；explorer 用于不熟悉的模块、跨模块调用或冲突检查；design-critic 用于两条以上技术路线、算法/数据模型/API 选择或新模块边界；researcher 用于公式、数值、统计或外部证据。H1 最多三个研究代理，且子代理不递归派生。</p>
+
+      <h2><span class="h2-num">13.5</span>机制三：会话新鲜度的边界</h2>
+
+      <p>新鲜度在图上是一条时间轴，而不是一句形容词。H1 研究角色可以在一个任务内复用，因为它们在同一个问题上连续追问；executor 可以在一个 Work Order 内复用，因为实现与修复需要连续上下文；verifier 与 science-auditor 每次判定都必须是新的，因为它们要看的正是“上一轮有没有被解释污染”。</p>
+      <p>“污染”不是抽象说法，它有具体来源：executor 的计划、辩解与“这个失败可以接受”的判断；上一轮 verifier 的 verdict 与它当时放过的 finding；PM 在派发时说过的“应该没问题”。这些内容一旦进入判定会话，verifier 就很难区分“证据显示通过”与“我记得它说通过”。所以 verifier 的输入被收窄到 evidence、AC、diff 与标准，连 executor 的报告都不在其中。</p>
+
+
+      <figure class="figure">
+        <span class="figure-label">图 13.2 · 会话生命周期</span>
+        <div class="figure-scroll" tabindex="0" role="group" aria-label="图 13.2 · 会话生命周期，窄屏可横向滑动">
+<svg viewBox="0 0 920 340" role="img" aria-labelledby="fig13-2-title fig13-2-desc">
+          <title id="fig13-2-title">不同角色的会话复用范围不同，判定角色的每次判定都是新实例</title>
+          <desc id="fig13-2-desc">H1 研究角色在一个 H1 任务内共享一段会话；executor 按 Work Order 分段，WO 之间必须换新；verifier 与 science-auditor 在每次判定处是独立圆点，不能连成一段。</desc>
+          <defs>
+            <marker id="fig13-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
+            </marker>
+          </defs>
+
+          <line x1="60" y1="295" x2="860" y2="295" class="svg-line" stroke-width="2" marker-end="url(#fig13-2-m-ink)"/>
+          <text x="60" y="322" class="svg-soft" style="font-size:12px">时间 →</text>
+          <text x="170" y="322" text-anchor="middle" class="svg-soft" style="font-size:12px">H1 任务</text>
+          <text x="300" y="322" text-anchor="middle" class="svg-soft" style="font-size:12px">WO-001</text>
+          <text x="520" y="322" text-anchor="middle" class="svg-soft" style="font-size:12px">WO-002</text>
+          <text x="835" y="322" text-anchor="middle" class="svg-soft" style="font-size:12px">H3</text>
+
+          <text x="90" y="80" class="svg-ink" style="font-size:13px">H1 研究角色</text>
+          <rect x="210" y="60" width="230" height="34" rx="8" class="svg-box-blue"/>
+          <text x="325" y="82" text-anchor="middle" class="svg-ink" style="font-size:12px">同一 H1 任务内复用</text>
+
+          <text x="90" y="145" class="svg-ink" style="font-size:13px">executor</text>
+          <rect x="210" y="125" width="180" height="34" rx="8" class="svg-box-blue"/>
+          <text x="300" y="147" text-anchor="middle" class="svg-ink" style="font-size:12px">WO-001 会话</text>
+          <rect x="430" y="125" width="180" height="34" rx="8" class="svg-box-blue"/>
+          <text x="520" y="147" text-anchor="middle" class="svg-ink" style="font-size:12px">WO-002 新会话</text>
+          <text x="405" y="147" text-anchor="middle" class="svg-danger" style="font-size:12px">×</text>
+
+          <text x="90" y="210" class="svg-ink" style="font-size:13px">verifier</text>
+          <circle cx="300" cy="205" r="7" class="svg-box-teal"/>
+          <text x="300" y="232" text-anchor="middle" class="svg-soft" style="font-size:12px">WO-001 判定</text>
+          <circle cx="520" cy="205" r="7" class="svg-box-teal"/>
+          <text x="520" y="232" text-anchor="middle" class="svg-soft" style="font-size:12px">WO-002 判定</text>
+
+          <text x="90" y="270" class="svg-ink" style="font-size:13px">science-auditor</text>
+          <circle cx="520" cy="265" r="7" class="svg-box-teal"/>
+          <text x="520" y="288" text-anchor="middle" class="svg-soft" style="font-size:12px">每次审计新实例</text>
+
+          <text x="700" y="80" class="svg-ink" style="font-size:12px">可复用 = 同一问题内连续追问</text>
+          <text x="700" y="104" class="svg-ink" style="font-size:12px">fresh = 不得看过上一轮上下文</text>
+        </svg>
+</div>
+        <figcaption><strong>读法：</strong>蓝色长条表示可以复用的会话，红色 × 表示 Work Order 之间必须断开，圆点表示每次判定都重新开始。判定角色的圆点从不连成线，这就是独立性在时间上的形状。</figcaption>
+      </figure>
+
+      <div class="callout note">
+        <p class="callout-title">当前实现的强制程度</p>
+        <p>“fresh verifier / auditor”首先是角色卡与流程约束，不是进程级隔离。代码能做的是：<code>sancai_gate.py</code> 要求 verdict 的 <code>context_id</code> 不等于 executor 或 claim 的 context；<code>SubagentStop</code> 要求 verifier 的 transcript 才写 attestation；hook 按 Run 状态限制可派生的子代理类型。代码没有检查“同一个 verifier 会话是否被复用”，teammate 模式对 verifier/auditor 的禁止也主要靠角色卡与流程。书里不应把新鲜度写成密码学保证。</p>
+      </div>
+
+      <p>科学审计还有一处必须直说的张力：当前 hook 在 <code>executing</code> 只允许派生 executor 与 verifier，<code>reviewing</code> 才允许 science-auditor；但 G3 又要求 science-required 的 WO 先有 <code>pass</code> 审计。实际路径可能需要 PM 或 verifier 直接调用 <code>sancai_science.py record-audit</code>，这会绕开“独立 auditor”的角色设计。设计意图是独立审计；当前实现尚未把这个闭环完全落地。</p>
+
+      <h2><span class="h2-num">13.6</span>反例</h2>
+
+      <p>把 verifier 作为 teammate 长期复用，是最常见的失败。第一轮它独立；第二轮它记得上一轮的 verdict，甚至记得自己上次给过 pass。它仍然会写出一份格式正确的判定，但独立性已经归零。</p>
+
+      <p>另一种失败是让 executor 在报告里附上“给 verifier 的建议关注点”。这看起来像协作，实际上是把执行者的假设提前塞进判定者的输入。verifier 的输入应只有 evidence、AC、diff 与标准，不读 executor 的叙述。</p>
+      <p>science-auditor 的复用同样危险，但更少被注意：它可能记得上一轮“公式基本对”的结论，于是这一轮只做形式检查。审计的独立性依赖“每次重新建立判断”，而不是“上次已经建立过”。这也是为什么角色卡把 fresh one-shot 写成硬规则，而不是建议。</p>
+      <p>还有一种组织性错误：让 PM 在缺少 verifier 时“先替它判一下”。PM 可以编排、可以读 evidence、可以解释为什么阻塞，但它不能写 verdict。原因不是 PM 不可信，而是 PM 的上下文里已经有派发时的假设、executor 的进度与它自己的取舍；它一旦写下 verdict，判定权就回到了协调者手里，星形拓扑也就退化成一个更长的自我 review。</p>
+
+
+
+      <div class="callout warning">
+        <p class="callout-title">常见误读</p>
+        <p>“六个角色”不等于“七个 Agent 并行”。PM 是主会话，不是子代理；MVP 仍是单仓库、单写者、串行。角色数量增加的是职责分离，不是并发度。</p>
+      </div>
+
+      <p>读这些文件时，顺序也对应角色生命周期：先读 <code>pm-role.md</code> 确认谁不能做什么，再读 <code>agent-onboarding.md</code> 确认子代理的通用约束，最后读具体角色卡确认 lane、产物与会话策略。角色卡不是提示词模板，而是可检查的契约；spawn prompt 必须从这些契约里取字段，而不是临时发挥。</p>
+
+      <h2><span class="h2-num">13.7</span>代码坐标</h2>
+
+      <table>
+        <caption>表 13.2 · 角色与会话策略的真实文件</caption>
+        <thead>
+          <tr><th>概念</th><th>路径</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>PM owns / must-not</td><td><code>plugins/sancai-loop-plugin/references/pm-role.md</code></td></tr>
+          <tr><td>子代理通用约束</td><td><code>plugins/sancai-loop-plugin/references/agent-onboarding.md</code></td></tr>
+          <tr><td>六个角色卡</td><td><code>plugins/sancai-loop-plugin/agents/sancai-executor.md</code>、<code>sancai-verifier.md</code>、<code>sancai-explorer.md</code>、<code>sancai-design-critic.md</code>、<code>sancai-researcher.md</code>、<code>sancai-science-auditor.md</code></td></tr>
+          <tr><td>派发与门禁编排</td><td><code>plugins/sancai-loop-plugin/commands/sancai.md</code></td></tr>
+          <tr><td>会话相关的 hook 限制</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td></tr>
+        </tbody>
+      </table>
+
+      <h2><span class="h2-num">13.8</span>本章边界</h2>
+
+      <p>本章只讲组织与 session 策略：谁产生哪类产物、谁的判断不能被复用污染。能力表如何真正拒绝一次调用、hook 在哪个事件上拦截，归第 14 章；science 检测的算法细节，也只讲到“路由到哪个角色”为止。下一章从“角色应该独立”转向“当它不守规则时，什么在阻止它”。</p>
+    </article>
+
+    <nav class="chapter-nav" id="chapter-nav"></nav>
+
+    <footer class="book-footer">
+      <p>Sancai Loop 设计之书 · 第 13 章 · 对应实现 v0.12.0-rc.1</p>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/book.js"></script>
+</body>
+</html>
