@@ -7,7 +7,8 @@ docs/
 ├── sancai/
 │   ├── design/      设计稿与架构文档
 │   ├── research/    调研、对标与参考报告
-│   └── eval/        评估方案与实验计划
+│   ├── eval/        评估方案与实验计划
+│   └── book/        可视化设计之书（静态 HTML，入口 index.html）
 └── leo-team/
     └── design/      过渡期插件的设计与流程图
 ```
@@ -28,11 +29,22 @@ docs/
 | [design/observability-design.md](sancai/design/observability-design.md) | v0.1 | run 状态、阶段迁移、人工卡点、运行时感知 |
 | [design/v0.11-reliability-design.md](sancai/design/v0.11-reliability-design.md) | Draft v0.11 | 等待、派发、授权、验收四个边界状态 |
 | [design/requirements-management.md](sancai/design/requirements-management.md) | v0.10.0-rc.4 | 项目账本、REQ/TODO 状态机、intent 快照、H3 coverage |
+| [design/test-governance-design.md](sancai/design/test-governance-design.md) | v0.12.0-rc.1 | 结构化测试/覆盖率报告与 expected-change 协议 |
+| [design/loop-control-design.md](sancai/design/loop-control-design.md) | v0.11 | 三参数预算、progress fingerprint、no-progress pause |
+| [design/run-closeout-design.md](sancai/design/run-closeout-design.md) | v0.12.0-rc.1 | G0-R 集成门与 H3 closeout 事务、journal、resume |
 | [research/harness-vibe-coding-research-2026-11.md](sancai/research/harness-vibe-coding-research-2026-11.md) | 2026-11 | Harness / Vibe Coding 前沿研究 |
 | [research/harness-vibe-coding-research-2026-11.html](sancai/research/harness-vibe-coding-research-2026-11.html) | 2026-11 | 上述研究的可视化版本 |
 | [research/hitl-to-aitl-research-2026-11.html](sancai/research/hitl-to-aitl-research-2026-11.html) | 2026-11 | HITL → AITL 范式迁移调研 |
 | [research/hookify-proofloop-reference-report.md](sancai/research/hookify-proofloop-reference-report.md) | 2026-11-24 | Hookify / Proofloop 对标与借鉴评估 |
 | [eval/phase-minus-1-eval.md](sancai/eval/phase-minus-1-eval.md) | Draft | AITL Phase -1 可执行评估方案 |
+
+## Sancai 设计之书
+
+| 文档 | 形态 | 说明 |
+|---|---|---|
+| [book/index.html](sancai/book/index.html) | 静态 HTML | 《Sancai Loop 设计之书：Agent-in-the-Loop 的工程控制论》入口，18 章 + 附录 A–E，离线可读、可打印 |
+
+书籍源码与审校记录也放在 `sancai/book/`：`OUTLINE.md`（章节契约）、`SOURCE-NOTES.md`（事实台账）、`STYLE-GUIDE.md` / `VISUAL-GRAMMAR.md`（写作与图示规范）、`reviews/`（G3/G4 审校报告与闭环账本）、`tools/check_book.py`（静态检查）。
 
 ## Leo Team（过渡期）
 

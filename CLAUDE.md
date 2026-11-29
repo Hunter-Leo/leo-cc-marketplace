@@ -27,11 +27,11 @@ plugins/
   │       └── spec-coding-team-skill/← Team workflow (phases, references, templates)
   └── sancai-loop-plugin/                   ← Agent-in-the-loop harness (MVP)
       ├── .claude-plugin/plugin.json
-      ├── agents/                    ← sancai-executor, sancai-verifier
+      ├── agents/                    ← sancai-explorer, sancai-design-critic, sancai-researcher, sancai-executor, sancai-verifier, sancai-science-auditor
       ├── commands/                  ← sancai (start / approve / accept / status / abandon)
       ├── hooks/hooks.json           ← Sancai guards (no-op unless .sancai/active)
-      ├── references/                ← coding standards, git workflow, progress updates, capability table
-      ├── scripts/                   ← sancai_paths.py, sancai_state.py, sancai_check_ac.py, sancai_capability.py, sancai_gate.py, sancai_hook.py, sancai_decide.py
+      ├── references/                ← intent alignment, requirements, coding standards, verification, expected-change, integration gate, closeout, pm role
+      ├── scripts/                   ← sancai_paths/state/intent/requirements/check_ac/capability/control/science/gate/verdict/escalate/hook/graph/card/cards/decide/human/change/tests/integration/closeout.py
       └── skills/
           └── sancai-loop/          ← Three-layer loop (L3 Intent → L2 Harness → L1 Code)
 ```
@@ -58,7 +58,7 @@ plugins/
 |--------|----------|
 | `leo-dev-plugin` | `agnes-json-img` (Agnes AI JSON prompt command), `calm` (debug pause command), `spec-coding-skill` (spec-driven round-based coding workflow with references and utility scripts) |
 | `leo-team-plugin` | `agent-team-authoring` (how to design an agent team), `spec-coding-team-skill` (PM-led multi-agent workflow), `spec-team` / `team-status` commands, 6 `spec-*` team roles, flow-enforcement hooks |
-| `sancai-loop-plugin` | `sancai-loop` (Agent-in-the-loop three-layer loop), `/sancai` entrypoint with `start` / `approve` / `accept` / `status` / `abandon`, `sancai-executor` / `sancai-verifier` agents, harness-owned evidence and capability tokens |
+| `sancai-loop-plugin` | `sancai-loop` (Agent-in-the-loop three-layer loop), `/sancai` entrypoint with `start` / `approve` / `accept` / `status` / `abandon`, six `sancai-*` agents (explorer / design-critic / researcher / executor / verifier / science-auditor), harness-owned evidence, capability tokens, test and expected-change governance, run integration gate (G0-R), H3 closeout transaction |
 
 ## Spec-Driven Development
 
@@ -75,8 +75,8 @@ Implemented in **`plugins/sancai-loop-plugin`** (the classic `leo-team-plugin` i
 Runtime state is physical: `.sancai/runs/<run>/{L3-intent,L2-harness,L1-code,audit}/`. Cross-run requirements live in `.sancai/project/{requirements.json,backlog.json,blueprint.md}`; a run's intent snapshots the accepted `REQ-*` it covers, Work Orders bind one with `add-wo --req`, and H3 refuses acceptance until every selected requirement has a verified Work Order.
 
 Commands: `/sancai start`, `/sancai approve`, `/sancai accept`, `/sancai status`, `/sancai abandon`.
-`run` and `check` are internal: after H1 the PM agent runs add-wo → claim → executor → G0 → G3 → gate automatically.
+`run` and `check` are internal: after H1 the PM agent runs add-wo → claim → executor → G0 → G3 → gate automatically, then G0-R integration when `integration_policy` is set, and H3 closes out through the journaled closeout transaction.
 
-Design: [docs/sancai/design/loop-design.md](docs/sancai/design/loop-design.md) · Eval plan: [docs/sancai/eval/phase-minus-1-eval.md](docs/sancai/eval/phase-minus-1-eval.md) · Eval harness: [evals/](evals/).
+Design book: [docs/sancai/book/index.html](docs/sancai/book/index.html) · Design: [docs/sancai/design/loop-design.md](docs/sancai/design/loop-design.md) · Integration/closeout: [docs/sancai/design/run-closeout-design.md](docs/sancai/design/run-closeout-design.md) · Eval plan: [docs/sancai/eval/phase-minus-1-eval.md](docs/sancai/eval/phase-minus-1-eval.md) · Eval harness: [evals/](evals/).
 
 MVP is single-repository, single-writer, serial — **no worktree**. Key invariants: harness-owned evidence, independent verifier, fail-closed tool capability table, one-time capability tokens for irreversible actions. The plugin is **not a sandbox**; pair it with OS-level isolation.

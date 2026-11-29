@@ -4,6 +4,8 @@ Sancai Loop — an Agent-in-the-loop (AITL) harness for Claude Code.
 
 **Agent runs the loop. Human designs the loop. System decides when work is verified. Human decides when the outcome is accepted.**
 
+For the complete design narrative, read the [Sancai Loop design book](../../docs/sancai/book/index.html).
+
 ## Quick start
 
 Before the first card or verifier token, export a secret outside the repository:
@@ -473,6 +475,10 @@ For high-risk repos: enable `SANCAI_REQUIRE_TTY_SIGN=1`, run `mint`/`sign` in a 
 | `sancai_cards.py` | card payload signing, verification, single-use, dwell, findings hash |
 | `sancai_decide.py` | native decision entrypoint: sign / approve / reject / accept / mint; hook turns it into the host permission prompt |
 | `sancai_human.py` | TTY-only T4/terminal fallback for sign / approve / reject / accept |
+| `sancai_change.py` | expected-change (EC) drafts, freeze under L2, protected-path comparison |
+| `sancai_tests.py` | run test/coverage commands and parse structured reports |
+| `sancai_integration.py` | G0-R run-scope integration evidence, bound to policy / intent / WO state / worktree |
+| `sancai_closeout.py` | H3 closeout plan, journal, idempotent apply, and crash resume |
 
 ## Standards and versioning
 
@@ -487,14 +493,19 @@ reference set lives in `references/`:
 - `data-model-standard.md` — schemas, IDs, validation, migration
 - `documentation-standard.md` — durable docs and size matrix
 - `verification-standard.md` — G0/G3 and evidence
+- `expected-change.md` — protected-path changes, EC drafts, frozen manifests
+- `integration-gate.md` — G0-R run integration evidence and freshness binding
+- `closeout.md` — H3 project ledger publish, journal, and resume
 - `execution-discipline.md` — read-before-write and WO scope
+- `pm-role.md` — PM responsibilities across H1/H2/H3 and integration repair
+- `agent-onboarding.md` — how the sancai-* agents learn the workflow
 - `git-workflow.md` — branches, commits, merge, versioning
 - `progress-updates.md` — progress protocol
 - `capability-table.md` — tool capability policy
 - `method-playbooks.md` — trigger-gated methods
 
 Versions follow semver. Release candidates use `X.Y.Z-rc.N` (for example
-`0.10.0-rc.8`); `plugin.json`, `marketplace.json`, the tag, and the changelog
+`0.12.0-rc.1`); `plugin.json`, `marketplace.json`, the tag, and the changelog
 must match. Promote to `X.Y.Z` only after H3 acceptance. See
 `references/git-workflow.md`.
 
