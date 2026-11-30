@@ -269,8 +269,28 @@ def save(path, data):
     os.replace(tmp, path)
 
 
+def _file_sha(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _evidence_sha(evidence):
+    stable = {k: v for k, v in evidence.items() if k not in ("collected_at", "ts")}
+    return hashlib.sha256(
+        json.dumps(stable, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 def run_dir(root, run):
     return paths.run_dir(root, run)
+
+
+def _signed_intent(root, run, data):
+    try:
+        intent = load(paths.intent_path(root, run, data))
+    except (OSError, ValueError):
+        return False
+    return bool(intent.get("approval"))
 
 
 def load_run(root, run):
@@ -292,7 +312,7 @@ def cmd_init(args):
     root = find_root()
     validate_id(args.run, "run")
     active = sancai_graph.read_active(root)
-    if active and active.get("run") != args.run and not args.takeover:
+    if active and active.get("run") != args.run:
         previous_path = paths.run_path(root, active.get("run"))
         if os.path.isfile(previous_path):
             try:
@@ -300,10 +320,17 @@ def cmd_init(args):
             except (OSError, ValueError):
                 previous = {}
             if previous.get("state") not in ("accepted", "abandoned"):
-                sys.exit(
-                    f"active run is still open: {active.get('run')}; "
-                    "use --takeover to replace it"
-                )
+                if args.takeover:
+                    if _signed_intent(root, active.get("run"), previous):
+                        sys.exit(
+                            f"active run {active.get('run')} has a signed intent; "
+                            "abandon it before takeover"
+                        )
+                else:
+                    sys.exit(
+                        f"active run is still open: {active.get('run')}; "
+                        "use --takeover to replace it"
+                    )
     src = os.path.abspath(args.intent)
     intent = load(src)
     validate_intent(intent, root, args.run)
@@ -316,11 +343,17 @@ def cmd_init(args):
             previous = load(run_path)
         except (OSError, ValueError):
             previous = {}
-        if previous.get("state") not in ("accepted", "abandoned") and not args.takeover:
-            sys.exit(
-                f"refusing to reset active run {args.run} in state "
-                f"{previous.get('state')}; use --takeover after explicit human approval"
-            )
+        if previous.get("state") not in ("accepted", "abandoned"):
+            if args.takeover:
+                if _signed_intent(root, args.run, previous):
+                    sys.exit(
+                        f"run {args.run} has a signed intent; abandon it before takeover"
+                    )
+            else:
+                sys.exit(
+                    f"refusing to reset active run {args.run} in state "
+                    f"{previous.get('state')}; use --takeover after explicit human approval"
+                )
     if args.force and os.path.isdir(rd):
         suffix = re.sub(r"[^0-9A-Za-z_.-]", "-", now())
         os.replace(rd, f"{rd}.superseded-{suffix}")
@@ -577,6 +610,10 @@ def cmd_transition(args):
             sys.exit("only an executing run can enter integrating")
         if not integration.required(intent):
             sys.exit("intent.integration_policy is not required; transition to reviewing")
+        wos = data.get("work_orders", {})
+        bad = [wid for wid, wo in wos.items() if wo.get("state") not in ("verified", "merged")]
+        if not wos or bad:
+            sys.exit(f"integration requires all work orders verified; not verified: {bad or 'none'}")
     if nxt == "reviewing":
         wos = data.get("work_orders", {})
         if not wos:
@@ -616,6 +653,11 @@ def cmd_add_wo(args):
     validate_id(args.id, "work order")
     path, data = load_run(root, run)
     require_nonterminal(data, "add a work order to")
+    if data.get("state") not in ("planning", "executing"):
+        sys.exit(
+            f"work orders can only be added while planning or executing, "
+            f"currently {data.get('state')}"
+        )
     require_control(root, run, path, data, "add a work order")
     if args.id in data["work_orders"]:
         sys.exit(f"work order already exists: {args.id}")
@@ -772,11 +814,22 @@ def cmd_abandon(args):
     print(f"abandoned {run}: {args.reason}")
 
 
+RESERVED_EVENTS = {
+    "abandoned", "budget_exhausted", "budget_granted", "claimed",
+    "decision_recorded", "escalation_raised", "findings_acknowledged",
+    "gate_result", "intent_aligned", "intent_signed", "outcome_accepted",
+    "progress", "released", "requirements_selected", "run_initialized",
+    "run_transition", "wo_transition", "work_order_added",
+}
+
+
 def cmd_event(args):
     root = find_root()
     run = resolve_run(root, args)
     _, data = load_run(root, run)
     require_nonterminal(data, "record an event in")
+    if args.type in RESERVED_EVENTS:
+        sys.exit(f"event type '{args.type}' is reserved for the harness")
     path = paths.run_path(root, run)
     require_control(root, run, path, data, "record an event")
     try:
@@ -896,7 +949,6 @@ def cmd_accept(args):
     if data["state"] != "reviewing":
         sys.exit(f"run must be reviewing, currently {data['state']}")
     ctl = control.control_of(data)
-    ctl["human_rounds"] = ctl.get("human_rounds", 0) + 1
     expected = accept_payload(root, run, data)
     wos = data.get("work_orders", {})
     if not wos or any(wo.get("state") not in ("verified", "merged") for wo in wos.values()):
@@ -920,21 +972,30 @@ def cmd_accept(args):
         if not os.path.isfile(verdict_path):
             sys.exit(f"verdict missing for {wid}")
         verdict = load(verdict_path)
+        if verdict.get("verdict") != "pass":
+            sys.exit(f"verdict is not pass for {wid}: {verdict.get('verdict')}")
         blockers = [
             f for f in verdict.get("findings", [])
             if f.get("severity") in BLOCKING_SEVERITIES
         ]
         if blockers:
             sys.exit(f"blocking findings remain for {wid}: {blockers}")
+        evidence_path = os.path.join(paths.evidence_dir(root, run), f"{wid}.json")
+        if not os.path.isfile(evidence_path):
+            sys.exit(f"evidence missing for {wid}")
+        evidence = load(evidence_path)
+        # The gate must still refer to the exact evidence and verdict it judged.
+        if gate.get("evidence_sha") and gate["evidence_sha"] != _evidence_sha(evidence):
+            sys.exit(f"evidence changed after the gate for {wid}")
+        if gate.get("evidence_file_sha") and gate["evidence_file_sha"] != _file_sha(evidence_path):
+            sys.exit(f"evidence file changed after the gate for {wid}")
+        if gate.get("verdict_file_sha") and gate["verdict_file_sha"] != _file_sha(verdict_path):
+            sys.exit(f"verdict changed after the gate for {wid}")
+        if verdict.get("evidence_sha") and verdict["evidence_sha"] != _evidence_sha(evidence):
+            sys.exit(f"verdict evidence hash drifted for {wid}")
         frozen = change.check_frozen_manifest(root, run, wid, require=True)
         if not frozen["ok"]:
             sys.exit(f"expected-change freeze invalid for {wid}: {frozen['reason']}")
-        evidence_path = os.path.join(paths.evidence_dir(root, run), f"{wid}.json")
-        if not os.path.isfile(evidence_path):
-            if frozen.get("required"):
-                sys.exit(f"evidence missing for {wid}; cannot verify expected-change freeze")
-            continue
-        evidence = load(evidence_path)
         expected_sha = "sha256:" + frozen["sha"] if frozen["sha"] else None
         if evidence.get("expected_change_manifest_sha") != expected_sha:
             sys.exit(f"evidence expected-change manifest hash drift for {wid}")
@@ -1009,6 +1070,7 @@ def cmd_accept(args):
             )
         except sancai_cards.CardError as exc:
             sys.exit(str(exc))
+        ctl["human_rounds"] = ctl.get("human_rounds", 0) + 1
         closeout.advance(root, run, "card_consumed", card_id=card["card_id"])
         latency = round(sancai_cards.card_age_seconds(card), 3)
 

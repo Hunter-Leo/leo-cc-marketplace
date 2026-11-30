@@ -263,11 +263,11 @@ def build_card(graph, kind, esc_id=None, wo_id=None):
                 + ", ".join(f"{item['id']} ({item.get('relation')})" for item in captured)
             )
         card["why"] = "Acceptance is a human decision, not the agent's self-assessment."
-        card["impact"] = "Accepting ends the request; sending back re-enters execution."
+        card["impact"] = "Accepting ends the request; declining abandons it."
         card["options"] = [
             {"n": 1, "label": "accept", "consequence": "End this request"},
             {"n": 2, "label": "Show evidence", "consequence": "Show gate / evidence / findings"},
-            {"n": 3, "label": "Send back for changes", "consequence": "State the reason and return to execution"},
+            {"n": 3, "label": "Abandon", "consequence": "Close this request without acceptance"},
         ]
         return card
 

@@ -207,7 +207,7 @@
 
       <p><code>expected_failures</code> 的语义是“这次变更预期会让这些测试失败”。声明了却没有失败，记为 stale expectation——说明要么变更没有真正发生，要么 scope 写错了。没有声明却失败了，记为 regression。测试命令非零退出但报告里没有任何 failure，也算 unclassified：这通常意味着命令在测试框架启动前就失败了，不能当作“没有回归”。</p>
 
-      <p>科学路由是 EC 之上的一层。<code>corpus_rebaseline</code> 一律需要科学审计；所有 EC 的 <code>affected_cases</code> 之和达到 <code>science_audit_above</code> 时也触发。审计文件必须列出被冻结的 EC id 集合，gate 会用集合比较；审计说的是另一组 EC，等于没有覆盖这次变更。</p>
+      <p>科学路由是 EC 之上的一层。<code>corpus_rebaseline</code> 一律需要科学审计；EC 数量达到 <code>science_audit_above</code> 时也触发。审计文件必须列出被冻结的 EC id 集合，gate 会用集合比较；审计说的是另一组 EC，等于没有覆盖这次变更。</p>
 
       <p>这里有一条当前实现的张力必须写明：science-required 的 Work Order 在 <code>executing</code> 阶段无法派生 <code>sancai-science-auditor</code>，而 G3 又要求通过的科学审计；实际路径可能由 PM 或 verifier 直接调用 <code>record-audit</code>。因此这里的“审计”是流程要求，不是代码强制的独立角色闭环；<code>record-audit</code> 也没有 token、claim 或身份校验。把它写成“自动派生独立审计”会超出当前实现。</p>
 

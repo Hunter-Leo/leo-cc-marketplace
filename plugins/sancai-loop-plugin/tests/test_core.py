@@ -113,6 +113,8 @@ class SancaiCoreTest(unittest.TestCase):
         unsigned.pop("approval", None)
         unsigned_path = pathlib.Path(self.tmp) / "unsigned-intent.json"
         unsigned_path.write_text(json.dumps(unsigned))
+        self.run_script("sancai_state.py", "abandon", "--run", "001-test",
+                        "--reason", "superseded by 002-tty", check=True)
         self.run_script("sancai_state.py", "init", "--run", "002-tty",
                         "--intent", str(unsigned_path), "--takeover", check=True)
         self.run_script("sancai_intent.py", "record", "--run", "002-tty",
@@ -634,6 +636,8 @@ class SancaiCoreTest(unittest.TestCase):
         self.assertNotEqual(denied.returncode, 0)
         self.assertIn("verifier token required", denied.stderr + denied.stdout)
 
+        self.run_script("sancai_state.py", "wo-transition", "--wo", "WO-001",
+                        "--to", "for_review", check=True)
         prepare = self.run_script(
             "sancai_verdict.py", "prepare",
             "--run", "001-test", "--wo", "WO-001", check=True,
@@ -657,6 +661,8 @@ class SancaiCoreTest(unittest.TestCase):
             "sancai_check_ac.py", "--run", "001-test", "--wo", "WO-001",
         )
         self.env.pop("SANCAI_ALLOW_UNATTESTED_VERDICT", None)
+        self.run_script("sancai_state.py", "wo-transition", "--wo", "WO-001",
+                        "--to", "for_review", check=True)
         token = self.run_script(
             "sancai_verdict.py", "prepare",
             "--run", "001-test", "--wo", "WO-001", check=True,
@@ -1050,6 +1056,48 @@ class SancaiCoreTest(unittest.TestCase):
         self.assertEqual(card.returncode, 0, card.stderr)
         self.assertIn("Sancai progress", card.stdout)
         self.assertIn("read-only", card.stdout)
+
+    def _verified_wo(self):
+        self.start_execution()
+        (pathlib.Path(self.tmp) / "a.txt").write_text("changed\n")
+        self.run_script("sancai_state.py", "wo-transition", "--wo", "WO-001",
+                        "--to", "for_review", check=True)
+        self.run_script("sancai_check_ac.py", "--run", "001-test", "--wo", "WO-001", check=True)
+        self.run_script("sancai_verdict.py", "write", "--run", "001-test",
+                        "--wo", "WO-001", "--verdict", "pass",
+                        "--session-id", "sess-v", "--context-id", "ctx-v",
+                        "--prompt-hash", "sha256:x", check=True)
+        self.run_script("sancai_gate.py", "--run", "001-test",
+                        "--wo", "WO-001", "--apply", check=True)
+
+    def test_gate_refuses_to_downgrade_a_verified_work_order(self):
+        self._verified_wo()
+        self.run_script("sancai_verdict.py", "write", "--run", "001-test",
+                        "--wo", "WO-001", "--verdict", "fail",
+                        "--session-id", "sess-v", "--context-id", "ctx-v",
+                        "--prompt-hash", "sha256:x", check=True)
+        proc = self.run_script("sancai_gate.py", "--run", "001-test",
+                               "--wo", "WO-001", "--apply")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("refusing to overwrite the verified gate", proc.stderr)
+        status = json.loads(self.run_script(
+            "sancai_state.py", "status", "--run", "001-test", "--json"
+        ).stdout)
+        self.assertEqual(status["work_orders"]["WO-001"]["state"], "verified")
+
+    def test_accept_rejects_evidence_changed_after_the_gate(self):
+        self._verified_wo()
+        evidence = pathlib.Path(self.tmp) / ".sancai" / "runs" / "001-test" / "L2-harness" / "evidence" / "WO-001.json"
+        data = json.loads(evidence.read_text())
+        data["success"] = False
+        evidence.write_text(json.dumps(data))
+        card = self.bind_card("accept", "--run", "001-test")
+        proc = self.run_script("sancai_state.py", "accept", "--message", "confirmed",
+                               "--session-id", "s-accept",
+                               "--card-id", card["card_id"],
+                               "--card-code", card["card_code"])
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("changed after the gate", proc.stderr)
 
     def test_deny_reason_includes_status_line(self):
         self.start_execution()

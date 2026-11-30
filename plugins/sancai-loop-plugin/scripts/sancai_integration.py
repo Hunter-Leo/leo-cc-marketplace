@@ -284,6 +284,7 @@ def run_check(root, run, run_data, intent):
             result.get("exit_code") == 0
             and not result.get("timed_out")
             and before == after
+            and (not report or bool(report_sha))
         ),
         "output_head": output[:4000],
         "output_sha": sha(output),
@@ -306,8 +307,9 @@ def run_check(root, run, run_data, intent):
 def _record_progress(root, run, run_data, intent):
     fp = control.fingerprint(root, run, run_data, intent)
     ctrl = control.control_of(run_data)
-    control.observe_progress(ctrl, fp, control.budget_of(intent)["max_attempts"])
-    cap = control.no_progress_cap(control.budget_of(intent)["max_attempts"])
+    budget = control.effective_budget(intent, ctrl)
+    control.observe_progress(ctrl, fp, budget["max_attempts"])
+    cap = control.no_progress_cap(budget["max_attempts"])
     if ctrl.get("no_progress_streak", 0) >= cap:
         control.pause(
             ctrl,
@@ -344,6 +346,14 @@ def cmd_check(args):
 
     evidence = run_check(root, args.run, run_data, intent)
     _record_progress(root, args.run, run_data, intent)
+    if not evidence["success"] and run_data.get("state") == "integrating":
+        run_data["state"] = "executing"
+        run_data["updated_at"] = control.now()
+        state.append_event(
+            root, args.run, "run_transition",
+            {"from": "integrating", "to": "executing", "reason": "integration failed"},
+        )
+        state.write_active(root, args.run, "executing")
     state.save(path, run_data)
     state.append_event(
         root,

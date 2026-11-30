@@ -206,7 +206,7 @@
           <tr><td><code>prompt_hash</code></td><td><span class="pill ok">必填</span></td><td>verifier 提示词哈希</td><td>gate 检查非空</td></tr>
           <tr><td><code>tools</code></td><td><span class="pill ok">固定</span></td><td>固定 <code>read_only</code></td><td>gate 逐字比较</td></tr>
           <tr><td><code>saw_executor_reasoning</code></td><td><span class="pill ok">固定</span></td><td>固定 <code>false</code></td><td>gate 逐字比较</td></tr>
-          <tr><td><code>verifier_token</code></td><td><span class="pill info">条件必填</span></td><td>一次性 token id；escape hatch 可跳过</td><td><code>verdict.py write</code> 校验 MAC、一次性、evidence 绑定</td></tr>
+          <tr><td><code>verifier_token</code></td><td><span class="pill info">条件必填</span></td><td>一次性 token id；escape hatch 可跳过</td><td><code>verdict.py write</code> 校验 payload hash、一次性、evidence 绑定</td></tr>
           <tr><td><code>evidence_sha</code></td><td><span class="pill ok">必填</span></td><td>对应 G0 evidence 的稳定哈希</td><td>必须等于当前 evidence 哈希</td></tr>
           <tr><td><code>findings[]</code></td><td><span class="pill ok">必填</span></td><td><code>severity|file:line|evidence|fix</code></td><td>四个字段都非空</td></tr>
           <tr><td><code>findings_hash</code> / <code>written_at</code></td><td><span class="pill ok">必填</span></td><td>findings 的内容哈希与写入时间</td><td>accept card 与时间顺序检查</td></tr>

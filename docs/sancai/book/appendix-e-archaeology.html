@@ -162,7 +162,7 @@
           <tr><td>Verifier token 的 secret 暴露</td><td><code>prepare</code> 把 token 打到 stdout；PostToolUse 可能把命令写入 <code>events.jsonl</code></td><td>不把 token 描述成“对 agent 保密”；标为残余风险</td></tr>
           <tr><td>已提交的 protected change</td><td><code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked；G0 前 commit 的改动可能不在 diff 中</td><td>写“EC 覆盖 diff 中的 protected change”，加限定；不写“覆盖所有”</td></tr>
           <tr><td><code>accept</code> 的 human-round 上限</td><td><code>cmd_accept</code> 直接 <code>human_rounds += 1</code>，未先做预算检查</td><td>不写“accept 严格受 max_human_rounds 约束”；标为已知缺口</td></tr>
-          <tr><td>Gate 是否复验 token</td><td>gate 只检查 verdict 中有 token id；MAC、一次性与 evidence 绑定在 <code>verdict.py write</code> 时校验</td><td>不写“gate 验证 token 真实性”</td></tr>
+          <tr><td>Gate 是否复验 token</td><td>gate 复验 token 的 <code>used_at</code> 与 run/wo/evidence 绑定；payload hash 在 <code>verdict.py write</code> 时校验</td><td>不写“gate 验证 token 真实性”</td></tr>
           <tr><td>Teammate 模式对 verifier / auditor 的禁止</td><td>角色卡与 SKILL 明确禁止；hook 只按 <code>Task</code> / <code>Agent</code> 的 <code>subagent_type</code> 检查，未做运行验证</td><td>写“文档禁止 + 代码按类型检查”，不写“已完全强制”</td></tr>
           <tr><td>旧文档版本头</td><td><code>loop-control</code>、<code>requirements</code>、<code>test-governance</code> 分别写 0.10.0-rc.8 / 0.11.0-rc.1；当前是 0.12.0-rc.1</td><td>引用时注明“头版本过期”；以内容与代码核对结果为准</td></tr>
         </tbody>

@@ -84,15 +84,14 @@ class IntegrationGateTest(IntegrationMixin, Phase1CardTest):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.run_data()["state"], "accepted")
 
-    def test_failed_integration_keeps_run_integrating(self):
+    def test_failed_integration_returns_run_to_executing(self):
         self.prepare_gated_run("grep -q absent a.txt")
         proc = self.integration("check", "--run", self.run_id)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertEqual(self.run_data()["state"], "integrating")
+        self.assertEqual(self.run_data()["state"], "executing")
         blocked = self.run_script("sancai_state.py", "transition",
                                   "--to", "reviewing")
         self.assertNotEqual(blocked.returncode, 0)
-        self.assertIn("integration", blocked.stderr)
 
     def test_mutating_integration_command_fails(self):
         self.prepare_gated_run("sh -c 'echo x >> a.txt'")
@@ -124,9 +123,7 @@ class IntegrationGateTest(IntegrationMixin, Phase1CardTest):
         )
         self.assertNotEqual(early.returncode, 0)
         self.integration("check", "--run", self.run_id)
-        back = self.run_script("sancai_state.py", "transition",
-                               "--to", "executing")
-        self.assertEqual(back.returncode, 0, back.stdout + back.stderr)
+        self.assertEqual(self.run_data()["state"], "executing")
         added = self.run_script(
             "sancai_state.py", "add-wo", "--run", self.run_id,
             "--integration", "--id", "WO-INT-001", "--files", "a.txt",

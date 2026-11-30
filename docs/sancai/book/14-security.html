@@ -93,7 +93,7 @@
           <rect x="430" y="270" width="200" height="68" rx="10" class="svg-box-danger"/>
           <text x="530" y="295" text-anchor="middle" class="svg-ink" style="font-size:13px">不可逆动作 → token</text>
           <text x="530" y="316" text-anchor="middle" class="svg-soft" style="font-size:12px">绑定 action + diff_sha</text>
-          <text x="530" y="333" text-anchor="middle" class="svg-soft" style="font-size:12px">HMAC · TTL 600s · 一次</text>
+          <text x="530" y="333" text-anchor="middle" class="svg-soft" style="font-size:12px">完整性哈希 · TTL 600s · 一次</text>
 
           <rect x="680" y="270" width="200" height="68" rx="10" class="svg-box-accent"/>
           <text x="780" y="295" text-anchor="middle" class="svg-ink" style="font-size:13px">人类 permission prompt</text>
@@ -167,10 +167,10 @@
 
       <h2><span class="h2-num">14.5</span>机制三：一次性能力令牌</h2>
 
-      <p>令牌由 <code>sancai_capability.py mint</code> 生成，但 Agent 不能直接调用这个 CLI；它必须走 <code>sancai_decide.py mint</code>，由 hook 转成人类 permission prompt。<code>mint</code> 需要 <code>SANCAI_SECRET</code>，默认要求交互式确认；payload 包含 <code>run</code>、<code>action</code>、<code>diff_sha</code>、<code>nonce</code>、<code>issued_at</code>、<code>expires_at</code>，用 HMAC-SHA256 签名，默认 TTL 600 秒。</p>
+      <p>令牌由 <code>sancai_capability.py mint</code> 生成，但 Agent 不能直接调用这个 CLI；它必须走 <code>sancai_decide.py mint</code>，由 hook 转成人类 permission prompt。<code>mint</code> 不依赖 secret，默认要求交互式确认；payload 包含 <code>run</code>、<code>action</code>、<code>diff_sha</code>、<code>nonce</code>、<code>issued_at</code>、<code>expires_at</code>，文件只保存 payload，默认 TTL 600 秒。</p>
 
       <p>消费时，<code>find_token</code> 要求 action 与当前 <code>git diff HEAD</code> 的 sha 都匹配；成功后令牌文件改名为 <code>.used</code>，重复使用会被检测。diff 一变，旧令牌立即失效。这解决的是“批准了一次 force push，却被拿去执行另一次”的问题，不是“Agent 永远无法伪造令牌”的问题——同用户进程仍可读环境变量。</p>
-      <p>一次不可逆动作的完整路径是：人类在 H2 看到原始操作与 diff；<code>sancai_decide.py mint</code> 在 permission prompt 后签发 token；PM 把 token 交给执行者；执行者在命令中消费 token；<code>find_token</code> 校验 action、diff sha、MAC 与过期时间；成功后 token 改名为 <code>.used</code>。任何一步缺失，动作都不应执行。token 不是“对 Agent 保密”的，它只是把“这一类工具”收窄成“这一次动作”。</p>
+      <p>一次不可逆动作的完整路径是：人类在 H2 看到原始操作与 diff；<code>sancai_decide.py mint</code> 在 permission prompt 后签发 token；PM 把 token 交给执行者；执行者在命令中消费 token；<code>find_token</code> 校验 action、diff sha、payload hash 与过期时间；成功后 token 改名为 <code>.used</code>。任何一步缺失，动作都不应执行。token 不是“对 Agent 保密”的，它只是把“这一类工具”收窄成“这一次动作”。</p>
 
 
       <h2><span class="h2-num">14.6</span>反例</h2>
@@ -203,9 +203,9 @@
         </thead>
         <tbody>
           <tr><td>不是沙箱</td><td>Bash 策略是 best-effort</td><td><code>npm test</code>、<code>make test</code>、<code>pytest</code> 会执行仓库代码，恶意代码可越过工具层</td></tr>
-          <tr><td>同用户 Agent 越权</td><td><code>SANCAI_SECRET</code> 在环境变量里，同用户进程可读</td><td>威胁模型是同一个人的失误/过度行为，不是被攻陷的同用户进程</td></tr>
+          <tr><td>同用户 Agent 越权</td><td>agent 可绕过 hook 直接写 <code>.sancai</code> 或伪造 token/verdict</td><td>威胁模型是同一个人的失误/过度行为，不是被攻陷的同用户进程</td></tr>
           <tr><td>测试脚本执行仓库代码</td><td>测试命令本身是任意代码入口</td><td>hook 能限制启动哪条命令，不能限制命令内部做什么</td></tr>
-          <tr><td>verifier token 进日志</td><td><code>prepare</code> 把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout；PostToolUse 记录整条 command</td><td>同用户可读 <code>events.jsonl</code></td></tr>
+          <tr><td>verifier token 进日志</td><td><code>prepare</code> 把 <code>&lt;token-id&gt;:&lt;token-value&gt;</code> 打到 stdout；PostToolUse 记录整条 command</td><td>同用户可读 <code>events.jsonl</code></td></tr>
           <tr><td>verdict 字段自报</td><td><code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code>、<code>tools</code> 由调用者提供</td><td>gate 只做一致性检查，没有进程级身份</td></tr>
           <tr><td>science audit 可伪造</td><td><code>record-audit</code> 只校验 verdict 值</td><td>任何能跑 Bash 的 Agent 都能写一个 <code>pass</code></td></tr>
           <tr><td>claim 身份自报</td><td><code>claim.by</code>、<code>session_id</code>、<code>context_id</code> 由调用者提供</td><td>没有“claim 的人必须是实际执行器”的校验</td></tr>
@@ -237,7 +237,7 @@
           <tr><td>hook 实现</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td>--pre-tool / --post-tool / --subagent-stop / --stop / --status-line</td></tr>
           <tr><td>能力表与 token</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_capability.py</code></td><td><code>DEFAULT_TABLE</code>、<code>_bash_policy</code>、<code>find_token</code></td></tr>
           <tr><td>人类决策入口</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_decide.py</code></td><td>record-intent / sign / approve / accept / mint</td></tr>
-          <tr><td>卡片签名</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>MAC、dwell tier、单次使用</td></tr>
+          <tr><td>卡片完整性</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>payload hash、dwell tier、单次使用</td></tr>
           <tr><td>能力表说明</td><td><code>plugins/sancai-loop-plugin/references/capability-table.md</code></td><td>允许项与 fail-closed 原则</td></tr>
           <tr><td>边界声明</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>MVP 不变量与“不是沙箱”</td></tr>
         </tbody>

@@ -9,6 +9,7 @@ Run:
   python3 -m unittest discover -s plugins/sancai-loop-plugin/tests -v
 """
 import pathlib
+import shlex
 import sys
 import tempfile
 import unittest
@@ -37,6 +38,11 @@ class CapabilityGuardTest(unittest.TestCase):
 
     def script(self, name):
         return str(SCRIPTS / name)
+
+    def bash_policy(self, command):
+        return sancai_capability._bash_policy(
+            self.root, "001-x", shlex.split(command)
+        )
 
     def test_state_accept_denied(self):
         self.deny(f"python3 {self.script('sancai_state.py')} accept --run 001-x")
@@ -88,6 +94,37 @@ class CapabilityGuardTest(unittest.TestCase):
 
     def test_requirements_accept_direct_denied(self):
         self.deny(f"python3 {self.script('sancai_requirements.py')} accept REQ-001")
+
+    def test_uv_sync_requires_token(self):
+        decision, reason = self.bash_policy("uv sync")
+        self.assertEqual(decision, "token")
+        self.assertIn("human token", reason)
+
+    def test_sed_in_place_variants_require_token(self):
+        for command in ("sed -i.bak 's/a/b/' f.py", "sed --in-place=.bak 's/a/b/' f.py"):
+            decision, reason = self.bash_policy(command)
+            self.assertEqual(decision, "token", command)
+            self.assertIn("human token", reason)
+
+    def test_git_branch_force_and_upstream_are_denied(self):
+        for command in (
+            "git branch -f main HEAD~1",
+            "git branch --force main HEAD~1",
+            "git branch -u origin/main",
+            "git branch --set-upstream-to=origin/main",
+        ):
+            decision, reason = self.bash_policy(command)
+            self.assertEqual(decision, "deny", command)
+            self.assertIn("git branch mutation", reason)
+
+    def test_sed_write_script_requires_token(self):
+        decision, reason = self.bash_policy("sed -n 'w out.txt' f.py")
+        self.assertEqual(decision, "token")
+        self.assertIn("sed script", reason)
+
+    def test_sed_print_script_allowed(self):
+        decision, reason = self.bash_policy("sed -n '1,20p' f.py")
+        self.assertEqual(decision, "allow", reason)
 
     def test_decide_requirements_promote_allowed(self):
         self.allow(

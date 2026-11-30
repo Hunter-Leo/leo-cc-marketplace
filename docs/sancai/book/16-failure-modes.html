@@ -42,7 +42,7 @@
       <ul>
         <li><strong>阻止</strong>：动作发生前被拒绝。例如无 claim 时的 <code>Write</code>，或表外工具。阻止发生在执行点，失败不会留下业务副作用。</li>
         <li><strong>检测</strong>：动作已经发生，但证据或门禁在之后把它标出来。例如 G3 发现测试被改宽，或 G0-R 发现集成命令改写了工作树。检测依赖证据的完整性与采集时机。</li>
-        <li><strong>只能声明</strong>：机制无法阻止也无法可靠检测，只能在文档与流程里写明残余风险。例如同用户进程读取 <code>SANCAI_SECRET</code>，或 H1 不是密码学人类证明。</li>
+        <li><strong>只能声明</strong>：机制无法阻止也无法可靠检测，只能在文档与流程里写明残余风险。例如同用户 agent 可绕过 hook 直接改写 <code>.sancai</code>，或 H1 不是密码学人类证明。</li>
       </ul>
 
       <p>三者不是严重度阶梯，而是控制面的位置差异。同一类失败可能同时被阻止和检测：越界写被 <code>owned_files</code> 与 capability 阻止，也会在 diff 路径里留下可检测的痕迹；而过度信任既不在工具层，也不在证据层，只能靠部署约束与人的复核来降低。</p>
@@ -84,7 +84,7 @@
             <text x="212" y="144" class="svg-ink" font-size="11.5">hash 绑定 · token 单次</text>
             <text x="212" y="161" class="svg-soft" font-size="10.5">检测 + 阻止</text>
             <rect x="440" y="124" width="265" height="48" class="svg-box"/>
-            <text x="452" y="144" class="svg-ink" font-size="11.5">同用户可读 secret</text>
+            <text x="452" y="144" class="svg-ink" font-size="11.5">同用户可写 .sancai</text>
             <text x="452" y="161" class="svg-soft" font-size="10.5">gate 不复验 token 本身</text>
             <rect x="710" y="124" width="180" height="48" class="svg-box"/>
             <text x="722" y="144" class="svg-ink" font-size="11.5">sha 不一致 · .used</text>
@@ -206,7 +206,7 @@
 
       <p>假完成之所以被压缩，不是因为 Agent 被要求诚实，而是因为“完成”不再由 executor 的叙述定义。G0 由 harness 采集证据：AC 的退出码、输出哈希、diff 哈希、测试报告与覆盖率；G3 由 fresh verifier 只读 evidence、AC 与 diff，不读 executor 的报告。executor 写“已完成”不会改变 gate 的结果。</p>
 
-      <p>但这条链的残余缺口同样明确。verdict 里的 <code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code>、<code>saw_executor_reasoning</code> 都由调用者提供，gate 只做一致性检查，没有进程级身份；<code>sancai_verdict.py prepare</code> 会把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout，PostToolUse 又把整条命令写进 <code>events.jsonl</code>，同用户进程可读。因此“证据由 harness 采集”降低的是叙述污染，不是证据伪造。</p>
+      <p>但这条链的残余缺口同样明确。verdict 里的 <code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code>、<code>saw_executor_reasoning</code> 都由调用者提供，gate 只做一致性检查，没有进程级身份；<code>sancai_verdict.py prepare</code> 会把 <code>&lt;token-id&gt;:&lt;token-value&gt;</code> 打到 stdout，PostToolUse 又把整条命令写进 <code>events.jsonl</code>，同用户进程可读。因此“证据由 harness 采集”降低的是叙述污染，不是证据伪造。</p>
 
       <p>测试弱化在 <a href="09-test-governance.html">第 9 章</a>有完整协议：EC 必须在跑测试前冻结，G3 比对 live draft 与 frozen manifest。它同样有一个已知缺口：<code>sancai_change.changed_files</code> 只取 <code>git diff HEAD --name-status</code> 与未跟踪文件；如果 executor 在 G0 之前 commit 了 <code>owned_files</code> 内的受保护文件，这次改动就不会进入 <code>changed_files</code>，protected-change 与 EC 检查看不到它。capability 允许在 claim 且 staged 文件属于 <code>owned_files</code> 时 commit，所以这个缺口在当前实现里是可达的。</p>
 
@@ -218,7 +218,7 @@
 
       <p>阻止的边界在于“被工具包装的行为”。插件不是沙箱：构建与测试命令本身会执行仓库代码，恶意脚本可以越过工具层；同一用户下的其他进程也不经过 hook。范围蔓延则更微妙：<code>add-wo</code> 会拒绝越界路径与重叠写域，但一个合法 <code>owned_files</code> 内的 WO 仍可以不断堆叠改动；<code>change_policy.max_changed_files</code> 能给出上限，却不能判断这些改动是否仍然服务于原目标。这属于“检测得到规模，检测不到意图”。</p>
 
-      <p>第 1 章列出的“不可逆泄漏”严格说不在写域内：部署、强推、删除远端资源、调用外部 API，副作用已经离开仓库，无法用一次 <code>git revert</code> 撤销。当前实现把它放在能力表与 token 层：不可逆工具即使被表允许，仍需一次性 capability token，绑定 action、<code>git diff HEAD --binary</code> 的 sha、nonce 与 TTL；diff 变化、过期、重放都会失败。残余风险也要写清：token 的 secret 会出现在 <code>prepare</code> 的 stdout 与 <code>events.jsonl</code>，同用户可读；它证明的是“这次动作被批准过”，不是“批准者一定是人”。</p>
+      <p>第 1 章列出的“不可逆泄漏”严格说不在写域内：部署、强推、删除远端资源、调用外部 API，副作用已经离开仓库，无法用一次 <code>git revert</code> 撤销。当前实现把它放在能力表与 token 层：不可逆工具即使被表允许，仍需一次性 capability token，绑定 action、<code>git diff HEAD --binary</code> 的 sha、nonce 与 TTL；diff 变化、过期、重放都会失败。残余风险也要写清：token 值会出现在 <code>prepare</code> 的 stdout 与 <code>events.jsonl</code>，同用户可读；它主要防重放，不证明“批准者一定是人”。</p>
 
       <h3>时间面：无限循环与无进展</h3>
 
@@ -267,7 +267,7 @@
 
       <p>这句话在演示里很容易成立：Agent 试图写一个不在 <code>owned_files</code> 里的文件，hook 返回 deny，观众看到“被拦住了”。但它把三种不同的东西混成了一句承诺。</p>
 
-      <p>第一，它只约束被工具包装的行为。Agent 通过 <code>Bash</code> 运行一个仓库里的脚本，脚本可以写任何进程有权限写的位置；构建与测试命令本身就会执行仓库代码。第二，它默认同一用户的信任边界。<code>SANCAI_SECRET</code> 在环境变量里，同用户进程可读；能读 secret 的进程可以伪造 token，或直接改 <code>.sancai</code> 下的文件。第三，它把“阻止”与“检测”混为一谈：受保护文件在 G0 前被 commit 时，后续检查看不到这次改动，这不是阻止失败，而是检测范围没有覆盖。</p>
+      <p>第一，它只约束被工具包装的行为。Agent 通过 <code>Bash</code> 运行一个仓库里的脚本，脚本可以写任何进程有权限写的位置；构建与测试命令本身就会执行仓库代码。第二，它默认同一用户的信任边界。同用户 agent 可以绕过 hook 直接改 <code>.sancai</code> 下的文件，或伪造卡片/token/verdict。第三，它把“阻止”与“检测”混为一谈：受保护文件在 G0 前被 commit 时，后续检查看不到这次改动，这不是阻止失败，而是检测范围没有覆盖。</p>
 
       <p>准确的写法是：Sancai 对<strong>经过 hook 与 capability 的工具调用</strong>执行 fail-closed 的写域约束；对<strong>证据链覆盖范围内</strong>的改动提供独立判定；它不提供进程隔离，也不证明人类身份。越权风险被降低，但没有被消除。</p>
 

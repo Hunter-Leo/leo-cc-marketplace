@@ -727,6 +727,12 @@ def next_work_order(graph):
             return {"action": "review", "wo": None}
         return {"action": "integration", "wo": None}
     if state == "reviewing":
+        if not all(
+            n.get("state") in ("verified", "merged")
+            for n in graph["nodes"]
+            if n.get("type") == "work_order"
+        ):
+            return {"action": "inconsistent", "wo": None}
         integ = run.get("integration") or {}
         if integ.get("required") and not integ.get("valid"):
             if integ.get("present") and not integ.get("success"):
@@ -749,6 +755,9 @@ def next_work_order(graph):
     for wo in wos:
         if wo.get("state") in ("pending", "changes_requested"):
             return {"action": "dispatch", "wo": wo["id"]}
+    for wo in wos:
+        if wo.get("state") == "blocked":
+            return {"action": "blocked", "wo": wo["id"]}
     if wos and all(w.get("state") in ("verified", "merged") for w in wos):
         integ = run.get("integration") or {}
         if integ.get("required"):
@@ -938,7 +947,7 @@ def infer_transition(event):
     if name == "run_initialized":
         return "—", "planning"
     if name == "intent_signed":
-        return "planning", "executing"
+        return "—", "—"
     if name == "work_order_added":
         return "—", "pending"
     if name == "claimed":

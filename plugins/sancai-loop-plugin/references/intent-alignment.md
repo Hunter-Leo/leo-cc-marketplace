@@ -3,7 +3,7 @@
 > H1 is not a yes/no dialog. The run must first make the intent clear enough to
 > test, then record how the human resolved every ambiguity. The alignment record
 > is part of `intent.json`; changing it changes the intent snapshot and
-> invalidates any card signed against the old snapshot.
+> invalidates any card bound to the old snapshot hash.
 
 ## Flow
 
@@ -138,7 +138,7 @@ question instead of inventing options.
 
 `sign` and `record-intent` refuse when `alignment.status` is neither `aligned`
 nor `deferred`. `aligned` also refuses unless `resolutions` covers every
-current signal. `intent_snapshot` includes the alignment block, so a card signed
+current signal. `intent_snapshot` includes the alignment block, so a card bound
 before a later alignment edit is stale.
 
 ## H1 card

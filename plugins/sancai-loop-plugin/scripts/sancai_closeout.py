@@ -280,6 +280,29 @@ def advance(root, run, phase, **meta):
     return journal
 
 
+def _lock_pid(path):
+    try:
+        raw = open(path, encoding="utf-8").read()
+    except OSError:
+        return None
+    try:
+        return int(raw.split(":", 1)[0])
+    except ValueError:
+        return None
+
+
+def _pid_alive(pid):
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def acquire_lock(root, run, stale_seconds=3600):
     path = paths.closeout_lock_path(root, run)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
@@ -287,12 +310,12 @@ def acquire_lock(root, run, stale_seconds=3600):
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         age = _now_ts() - os.path.getmtime(path)
-        if age > stale_seconds:
+        if not _pid_alive(_lock_pid(path)) or age > stale_seconds:
             os.unlink(path)
             return acquire_lock(root, run, stale_seconds)
         raise CloseoutError("closeout lock is held: " + path)
     else:
-        os.write(fd, _now().encode("utf-8"))
+        os.write(fd, f"{os.getpid()}:{_now()}".encode("utf-8"))
         os.close(fd)
     return path
 
@@ -393,6 +416,9 @@ def _resume_locked(root, run):
         phase = "card_consumed"
     if authorized.get("plan_sha") != plan.get("plan_sha"):
         raise CloseoutError("closeout plan changed before resume")
+    payload = authorized.get("accept_payload") or {}
+    if payload.get("closeout_sha") != plan.get("effect_sha"):
+        raise CloseoutError("accepted closeout effect does not match the plan")
     if phase in ("card_consumed", "project_applied"):
         apply_plan(root, plan)
         advance(root, run, "project_applied", effect_sha=plan.get("effect_sha"))

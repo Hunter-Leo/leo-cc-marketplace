@@ -53,9 +53,12 @@ def find_root(cwd=None):
 def read_payload():
     try:
         raw = sys.stdin.read()
-        return json.loads(raw) if raw.strip() else {}
-    except json.JSONDecodeError:
-        return {}
+        if not raw.strip():
+            return None
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, OSError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def active_run(root):
@@ -350,6 +353,26 @@ def _requirements_detail(root, sub, opts, state):
     return detail
 
 
+def card_brief(root, run, card_id):
+    """Short, display-safe summary of the card the human is approving."""
+    if not card_id:
+        return ""
+    path = os.path.join(paths.cards_dir(root, run), card_id + ".json")
+    if not os.path.isfile(path):
+        return " card=<not found>"
+    try:
+        card = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return " card=<unreadable>"
+    payload = json.dumps(card.get("payload") or {}, ensure_ascii=False, sort_keys=True)
+    if len(payload) > 240:
+        payload = payload[:237] + "..."
+    return (
+        f" card_kind={card.get('kind')} card_tier={card.get('tier')} "
+        f"card_payload={payload}"
+    )
+
+
 def ask_decision(decision, run, root, state=None):
     """Show one native prompt for a sancai_decide.py call."""
     sub, opts = decision
@@ -376,8 +399,9 @@ def ask_decision(decision, run, root, state=None):
         detail = f" field={opts.get('field')} to={opts.get('to')}"
     if sub in CARD_SUBS:
         tail = (
-            f" card={opts.get('card-id') or '<missing card>'}. "
-            "Allow only if the card above matches what you intend."
+            f" card={opts.get('card-id') or '<missing card>'}"
+            + card_brief(root, run_arg, opts.get("card-id"))
+            + ". Allow only if the card above matches what you intend."
         )
     else:
         tail = " Allow only if the action above matches what you intend."
@@ -406,6 +430,10 @@ def main():
     args = ap.parse_args()
 
     payload = read_payload()
+    if payload is None:
+        if args.pre_tool:
+            deny("malformed hook payload; failing closed")
+        return
     root = find_root(payload.get("cwd"))
     run = active_run(root)
     if args.pre_tool:
@@ -659,6 +687,7 @@ def main():
             "evidence_sha": verdict_data.get("evidence_sha"),
             "verdict_sha": verdict_sha,
             "transcript_sha": transcript_sha,
+            "transcript": str(transcript),
             "stopped_at": now(),
         }
         _write_status_last(os.path.join(attest_dir, f"{wo}.attest.json"), attest)

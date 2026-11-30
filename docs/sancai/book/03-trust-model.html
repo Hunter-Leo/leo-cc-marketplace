@@ -93,9 +93,9 @@
             <rect x="30" y="215" width="860" height="275" rx="14" class="svg-box-danger svg-dash"/>
             <text x="50" y="246" class="svg-ink" style="font-size:14px;font-weight:650">仍未证明的缝：链越完整，可争辩空间越小；但下面七项仍然存在</text>
             <text x="50" y="276" class="svg-ink" style="font-size:13px">① 不是沙箱：Bash 策略是 best-effort，测试/构建会执行仓库代码。</text>
-            <text x="50" y="302" class="svg-ink" style="font-size:13px">② 同用户进程：<tspan class="svg-mono">SANCAI_SECRET</tspan> 在环境变量里，同用户可读。</text>
+            <text x="50" y="302" class="svg-ink" style="font-size:13px">② 同用户 agent：可绕过 hook 直接写 <tspan class="svg-mono">.sancai</tspan>，插件不是沙箱。</text>
             <text x="50" y="328" class="svg-ink" style="font-size:13px">③ 字段自报：verdict 的 <tspan class="svg-mono">session_id</tspan> / <tspan class="svg-mono">context_id</tspan> 由调用者提供。</text>
-            <text x="50" y="354" class="svg-ink" style="font-size:13px">④ token 泄漏：verifier token 的 secret 会进入 stdout 与 <tspan class="svg-mono">events.jsonl</tspan>。</text>
+            <text x="50" y="354" class="svg-ink" style="font-size:13px">④ token 泄漏：verifier token 的值会进入 stdout 与 <tspan class="svg-mono">events.jsonl</tspan>。</text>
             <text x="50" y="380" class="svg-ink" style="font-size:13px">⑤ 科学审计：<tspan class="svg-mono">record-audit</tspan> 只校验 verdict 值，没有 token、claim 或身份校验。</text>
             <text x="50" y="406" class="svg-ink" style="font-size:13px">⑥ 已提交改动：已提交的 protected change 不在 <tspan class="svg-mono">git diff HEAD</tspan> 里。</text>
             <text x="50" y="432" class="svg-ink" style="font-size:13px">⑦ Escape hatch：<tspan class="svg-mono">SANCAI_ALLOW_UNATTESTED_VERDICT=1</tspan> 等会跳过检查。</text>
@@ -146,9 +146,9 @@
 
       <p>Bash 不是简单的前缀匹配。当前实现先做参数切分，含 shell 元字符的命令直接拒绝；harness 脚本必须以 <code>python3</code> 调用；<code>sign</code>、<code>accept</code>、<code>abandon</code>、<code>record-intent</code> 等人类决策子命令不允许 agent 直接执行。这些规则不追求“覆盖所有攻击”，只追求“未知动作不自动放行”。</p>
 
-      <p>一次性 token 的完整生命周期值得单独看。<code>verifier-prepare</code> 需要 <code>SANCAI_SECRET</code> 或 <code>SANCAI_CARD_SECRET</code>，消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>；payload 绑定 run、wo、<code>evidence_sha</code>、创建时间与 token 哈希，用 HMAC 签名，默认 TTL 600 秒。文件里只存 secret 的 sha256，<code>write</code> 时校验 MAC、run/wo、evidence 与一次性 <code>.used</code> 标记；消费还要求 action 与当前 <code>git diff HEAD</code> 的 sha 匹配。diff 变了，token 就失效。</p>
+      <p>一次性 token 的完整生命周期值得单独看。<code>verifier-prepare</code> 消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>；payload 绑定 run、wo、<code>evidence_sha</code>、创建时间与 token 哈希，无需 secret，默认 TTL 600 秒。文件里只存 token 值的 sha256，<code>write</code> 时校验哈希、run/wo、evidence、TTL 与一次性 <code>.used</code> 标记；消费还要求 action 与当前 <code>git diff HEAD</code> 的 sha 匹配。diff 变了，token 就失效。</p>
 
-      <p>这条链的边界也要说清：token 不是对人类身份的密码学证明，它证明的是“这次动作、这份 diff、这个时间窗内，有人批准过”。<code>prepare</code> 会把 token secret 打到 stdout，写入 verdict 时整条命令又会进入事件日志；同用户进程仍可能读到它。它降低的是重放与误用，不是消除同用户越权。</p>
+      <p>这条链的边界也要说清：token 不是对人类身份的密码学证明，也不防伪造；它主要防重放与误用。<code>prepare</code> 会把 token 值打到 stdout，写入 verdict 时整条命令又会进入事件日志；能写 <code>.sancai</code> 的同用户进程可以直接伪造 token 文件或 verdict。它降低的是误用，不是消除同用户越权。</p>
 
       <h3>残余风险：必须写出来的七项</h3>
 
@@ -159,9 +159,9 @@
         </thead>
         <tbody>
           <tr><td>不是沙箱</td><td>Bash 策略是 best-effort，测试/构建会执行仓库代码</td><td>不能推出“恶意代码被隔离”</td></tr>
-          <tr><td>同用户进程</td><td><code>SANCAI_SECRET</code> 在环境变量里，同用户可读</td><td>不能推出“agent 无法拿到密钥”</td></tr>
+          <tr><td>同用户进程</td><td>hook 可被绕过，<code>.sancai</code> 可被直接改写</td><td>不能推出“agent 无法伪造状态”</td></tr>
           <tr><td>字段自报</td><td><code>session_id</code>、<code>context_id</code>、<code>prompt_hash</code> 由调用者提供</td><td>不能推出“身份已被密码学证明”</td></tr>
-          <tr><td>token 泄漏</td><td><code>prepare</code> 把 token secret 打到 stdout，命令进入事件日志</td><td>不能推出“token 对 agent 保密”</td></tr>
+          <tr><td>token 泄漏</td><td><code>prepare</code> 把 token 值打到 stdout，命令进入事件日志</td><td>不能推出“token 对 agent 保密”</td></tr>
           <tr><td>科学审计</td><td><code>record-audit</code> 只校验 verdict 值</td><td>不能推出“审计者一定独立”</td></tr>
           <tr><td>已提交改动</td><td><code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked</td><td>不能推出“EC 覆盖所有 protected change”</td></tr>
           <tr><td>Escape hatch</td><td><code>SANCAI_ALLOW_UNATTESTED_VERDICT=1</code> 等会跳过检查</td><td>不能推出“生产环境也应关闭这些开关”</td></tr>
@@ -194,7 +194,7 @@
           <tr><td>证据采集</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_check_ac.py</code></td><td>G0 字段与 <code>success</code> 合成</td></tr>
           <tr><td>verdict</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_verdict.py</code></td><td>token、哈希、一次性消费</td></tr>
           <tr><td>G3 判定</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_gate.py</code></td><td>独立性、证据绑定、attestation</td></tr>
-          <tr><td>卡片签名</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>卡片 MAC 与一次性校验</td></tr>
+          <tr><td>卡片完整性</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_cards.py</code></td><td>卡片 payload hash 与一次性校验</td></tr>
           <tr><td>信任边界</td><td><code>plugins/sancai-loop-plugin/README.md</code></td><td>不变量与残余风险</td></tr>
         </tbody>
       </table>

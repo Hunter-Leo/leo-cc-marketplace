@@ -571,8 +571,7 @@ def requires_science(intent, expected_changes):
     policy = intent.get("change_policy") or {}
     threshold = policy.get("science_audit_above")
     if threshold is not None and expected_changes:
-        total = sum(item.get("affected_cases", 0) for item in expected_changes)
-        if total >= threshold:
+        if len(expected_changes) >= threshold:
             return True
     return False
 

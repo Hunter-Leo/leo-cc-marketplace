@@ -173,11 +173,11 @@ integrity = integrity_violations 为空</code></pre>
       <p>verdict 的 findings 使用固定格式 <code>severity|file:line|evidence|fix</code>，严重度为 <code>blocker</code>、<code>critical</code>、<code>major</code>、<code>minor</code>、<code>info</code>。<code>pass</code> 不能携带 blocker/critical；<code>sancai_verdict.py write</code> 会直接拒绝这种组合。</p>
 
       <h3>token、verdict 与 attestation</h3>
-      <p>verifier 不能手写 verdict。流程是：PM 通过 <code>sancai_decide.py verifier-prepare</code> 触发 <code>sancai_verdict.py prepare</code>；后者需要 <code>SANCAI_SECRET</code> 或 <code>SANCAI_CARD_SECRET</code>，消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>，把 run、WO、<code>evidence_sha</code>、时间与 secret 的 sha256 绑进 payload，用 HMAC 签名，然后把 <code>&lt;token-id&gt;:&lt;secret&gt;</code> 打到 stdout，交给被派生的 verifier。token 文件只存 secret 的 sha256。</p>
-      <p>verifier 用这个 token 调用 <code>sancai_verdict.py write</code>。write 校验 MAC、secret 哈希、run/WO、<code>evidence_sha</code>，并创建一次性 <code>.used</code> 标记；成功后写入 verdict。token 与当前 evidence 绑定，evidence 变了就不能复用。</p>
+      <p>verifier 不能手写 verdict。流程是：PM 通过 <code>sancai_decide.py verifier-prepare</code> 触发 <code>sancai_verdict.py prepare</code>；后者消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>，把 run、WO、<code>evidence_sha</code>、创建时间与 token 值的 sha256 绑进 payload，无需 secret，然后把 <code>&lt;token-id&gt;:&lt;token-value&gt;</code> 打到 stdout，交给被派生的 verifier。token 文件只存 token 哈希，TTL 600 秒。</p>
+      <p>verifier 用这个 token 调用 <code>sancai_verdict.py write</code>。write 校验 token 哈希、run/WO、<code>evidence_sha</code> 与 TTL，并创建一次性 <code>.used</code> 标记；成功后写入 verdict。token 与当前 evidence 绑定，evidence 变了就不能复用。</p>
       <p>这带来一个可检查的后果：如果 G0 重跑，<code>evidence_sha</code> 变化，之前准备的 token 立即失效；verifier 不能拿旧 token 给新证据背书。反过来，如果 evidence 没变，token 也只能用一次；重复使用会被 <code>.used</code> 标记拒绝。它保证的是“这一份证据被这一次判定消费”，不是“判定者身份可信”。</p>
       <p>attestation 来自 <code>SubagentStop</code>。只有当存在 claim、且 <code>agent_type</code> 含 <code>verifier</code> 时，hook 才处理：没有 verdict，它把 <code>in_progress</code>/<code>for_review</code> 的 WO 置为 <code>changes_requested</code>、清空 claim、记录事件，然后允许停止，不会伪造通过；有 verdict，它要求 transcript path，写 <code>verifier/&lt;WO&gt;.attest.json</code>，记录 run、WO、agent id/type、session、<code>evidence_sha</code>、<code>verdict_sha</code>、<code>transcript_sha</code>。</p>
-      <p>这些机制提高的是伪造门槛，不是密码学信任根。gate 只检查 verdict 里有没有 token id，不重新验证 MAC；token secret 会出现在 stdout 与 PostToolUse 记录的 Bash 命令里；独立性是 context 级、且多个字段由调用者自报。把它们写成“进程级隔离”或“不可伪造的身份”都超出当前实现。</p>
+      <p>这些机制提高的是伪造门槛，不是密码学信任根。卡片与 token 只做完整性哈希，没有 MAC；gate 会复验 token 的 <code>used_at</code> 与 run/wo/evidence 绑定，但仍不校验密码学签名；token 值会出现在 stdout 与 PostToolUse 记录的 Bash 命令里；独立性是 context 级、且多个字段由调用者自报。把它们写成“进程级隔离”或“不可伪造的身份”都超出当前实现。</p>
 
       <h3>gate：状态写入口，不是第三票</h3>
       <p>gate 的判定顺序是固定的。只要存在协议问题，就先阻断；否则按证据、科学审计、findings、verdict 依次判断。</p>
@@ -259,7 +259,7 @@ integrity = integrity_violations 为空</code></pre>
 
       <div class="callout warning">
         <p class="callout-title">三个不能写成“已保证”的点</p>
-        <p>第一，gate 不复验 token 的 MAC，只检查 verdict 里有没有 token id；token 的校验发生在 <code>sancai_verdict.py write</code>。第二，科学审计可以被任何能跑 Bash 的 agent 写成 pass，没有身份或 transcript 校验。第三，<code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked；如果 executor 在 G0 前把受保护文件 commit 掉，EC 检查可能看不到它。这三点都是残余风险，不是“设计上已经解决”。</p>
+        <p>第一，token 的 payload hash、TTL 与一次性消费在 <code>sancai_verdict.py write</code> 校验，gate 再复验 <code>used_at</code> 与 run/wo/evidence 绑定，但没有 MAC 或密码学签名。第二，科学审计可以被任何能跑 Bash 的 agent 写成 pass，没有身份或 transcript 校验。第三，<code>changed_files</code> 只看 <code>git diff HEAD</code> 与 untracked；如果 executor 在 G0 前把受保护文件 commit 掉，EC 检查可能看不到它。这三点都是残余风险，不是“设计上已经解决”。</p>
       </div>
 
       <h2><span class="h2-num">8.6</span>代码坐标</h2>
@@ -272,7 +272,7 @@ integrity = integrity_violations 为空</code></pre>
           <tr><td>G0 采集</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_check_ac.py</code></td><td>evidence 字段、<code>success</code> 合取、<code>expect</code> 的三种模式</td></tr>
           <tr><td>测试与覆盖率</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_tests.py</code></td><td>报告解析、<code>unclassified</code>/<code>stale</code>、覆盖率</td></tr>
           <tr><td>G3 与 gate</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_gate.py</code></td><td><code>validate_verifier</code>、<code>validate_attestation</code>、判定优先级</td></tr>
-          <tr><td>verdict 与 token</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_verdict.py</code></td><td><code>prepare</code> 的 stdout、<code>write</code> 的 MAC/一次性校验</td></tr>
+          <tr><td>verdict 与 token</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_verdict.py</code></td><td><code>prepare</code> 的 stdout、<code>write</code> 的 payload hash/一次性校验</td></tr>
           <tr><td>attestation</td><td><code>plugins/sancai-loop-plugin/scripts/sancai_hook.py</code></td><td><code>--subagent-stop</code> 的 verdict/transcript 处理</td></tr>
           <tr><td>判断标准</td><td><code>plugins/sancai-loop-plugin/references/verification-standard.md</code></td><td>19 条检查与 verdict 规则</td></tr>
           <tr><td>verifier 角色</td><td><code>plugins/sancai-loop-plugin/agents/sancai-verifier.md</code></td><td>fresh one-shot、只读、不读执行器叙述</td></tr>
@@ -280,7 +280,7 @@ integrity = integrity_violations 为空</code></pre>
       </table>
 
       <h2><span class="h2-num">8.7</span>本章边界</h2>
-      <p>本章不展开 Expected Change 的分类、冻结时间轴与 oracle 类型，也不展开 Run 级集成门 G0-R 与 H3 closeout；它们分别归<a href="09-test-governance.html">第 9 章</a>与<a href="10-integration-closeout.html">第 10 章</a>。本章也不把 G0/G3 描述成密码学信任根或沙箱：它们能降低“叙述污染”和“自证通过”的概率，不能阻止同用户进程读取 secret、伪造自报字段或直接改写状态文件。</p>
+      <p>本章不展开 Expected Change 的分类、冻结时间轴与 oracle 类型，也不展开 Run 级集成门 G0-R 与 H3 closeout；它们分别归<a href="09-test-governance.html">第 9 章</a>与<a href="10-integration-closeout.html">第 10 章</a>。本章也不把 G0/G3 描述成密码学信任根或沙箱：它们能降低“叙述污染”和“自证通过”的概率，不能阻止同用户进程伪造自报字段或直接改写状态文件。</p>
       <p>还要区分 WO 级与 Run 级证据。一个 WO 通过 G3，只证明这个切片的证据满足它的 AC；它不证明多个切片组合后仍工作。组合证据由 G0-R 在 <code>integrating</code> 状态采集，绑定 policy 哈希、intent revision、WO 状态哈希、HEAD 与前后 worktree。把 G3 的 verdict 当成 Run 的结论，会让一个切片承担它无法承担的判断。</p>
       <p>下一章处理一个本章刻意悬置的问题：当测试失败时，凭什么判断是代码错了、测试错了，还是行为本来就应该变？</p>
     </article>

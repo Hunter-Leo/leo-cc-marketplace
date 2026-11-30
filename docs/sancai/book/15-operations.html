@@ -139,7 +139,7 @@
           <tr><th>入口</th><th>成功信号</th><th>常见失败信号</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>start</code></td><td>intent card 渲染；对齐记录覆盖全部信号；工作树干净；进入 <code>executing</code></td><td>歧义未解、manual AC 超 20%、工作树脏、没有 <code>SANCAI_SECRET</code></td></tr>
+          <tr><td><code>start</code></td><td>intent card 渲染；对齐记录覆盖全部信号；工作树干净；进入 <code>executing</code></td><td>歧义未解、manual AC 超 20%、工作树脏、intent 未签名</td></tr>
           <tr><td><code>status</code></td><td>输出 state / layer / progress / claim / trigger / next</td><td>active 指针指向终态；脚本报错；状态行与记忆冲突</td></tr>
           <tr><td><code>approve</code></td><td>escalation 被记录；需要时签发一次性 token</td><td>确认词缺失；卡片过期或已用；diff 在批准后改变</td></tr>
           <tr><td><code>accept</code></td><td>closeout 完成；REQ 升级；TODO 发布；Run 进入 <code>accepted</code></td><td>仍有未 verified 的 WO；findings 未 ack；baseline 漂移；卡片不匹配</td></tr>

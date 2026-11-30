@@ -60,7 +60,7 @@ the run to `integrating` instead of `reviewing`.
 ```text
 sancai_integration.py check --run <run>
   pass → transition --to reviewing
-  fail → transition --to executing → add-wo --integration --id WO-INT-…
+  fail → automatic return to executing → add-wo --integration --id WO-INT-…
 ```
 
 Success requires exit 0 and an unchanged worktree, bound to HEAD, Work Order
@@ -120,7 +120,7 @@ init → intent assess → alignment record → intent card → interactive conf
       → sancai_gate.py --apply
       → [last WO] integrating → sancai_integration.py check
       → [pass] transition reviewing → H3 accept
-      → [fail] transition executing → WO-INT → loop
+      → [fail] automatic back to executing → WO-INT → loop
 ```
 
 `requirements select` is optional; when present, every `add-wo` must bind one
@@ -231,7 +231,7 @@ sancai_human.py      TTY-only T4/terminal fallback for sign / approve / reject /
 sancai_hook.py       PreToolUse / PostToolUse / SubagentStop / Stop guards
 sancai_graph.py      derive graph.json; fixed queries (position/next/attempts/metrics/timeline/show)
 sancai_card.py       render cards; `status` renders a read-only progress card
-sancai_cards.py      card payload signing, verification, single-use, dwell, findings hash
+sancai_cards.py      card payload hashing, verification, single-use, dwell, findings hash
 ```
 
 Progress updates are mandatory:

@@ -29,6 +29,7 @@ import sancai_cards
 os.umask(0o077)
 
 SEVERITIES = {"blocker", "critical", "major", "minor", "info"}
+TOKEN_TTL_SECONDS = 600
 
 
 
@@ -50,6 +51,20 @@ def find_root():
 def load(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _expired(payload):
+    created = payload.get("created_at")
+    if not created:
+        return True
+    try:
+        started = datetime.datetime.fromisoformat(created)
+    except ValueError:
+        return True
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=datetime.timezone.utc)
+    age = (datetime.datetime.now(datetime.timezone.utc) - started).total_seconds()
+    return age > TOKEN_TTL_SECONDS
 
 
 def save(path, data):
@@ -112,6 +127,13 @@ def cmd_prepare(args):
     run_data = load(paths.run_path(root, args.run))
     if run_data.get("state") in ("accepted", "abandoned"):
         sys.exit(f"cannot prepare a verifier token for a {run_data['state']} run")
+    wo = (run_data.get("work_orders") or {}).get(args.wo)
+    if not wo:
+        sys.exit(f"unknown work order: {args.wo}")
+    if wo.get("state") != "for_review":
+        sys.exit(
+            f"{args.wo} is {wo.get('state')}; verifier tokens require a for_review work order"
+        )
     intent = load(paths.intent_path(root, args.run, run_data))
     ctl = control.control_of(run_data)
     ok, reason = control.consume_human_round(
@@ -154,6 +176,8 @@ def _consume_verifier_token(root, run, token_arg, wo, evidence_sha):
         sys.exit("verifier token does not match this run/work order")
     if payload.get("evidence_sha") != evidence_sha:
         sys.exit("verifier token does not match the current evidence")
+    if _expired(payload):
+        sys.exit(f"verifier token expired (TTL {TOKEN_TTL_SECONDS}s)")
     if token.get("used_at"):
         sys.exit("verifier token already used")
     marker = path + ".used"

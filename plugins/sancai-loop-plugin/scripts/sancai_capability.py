@@ -203,10 +203,14 @@ def _git_policy(root, run, tokens):
     if sub in READ_ONLY_GIT:
         if any(t == "--output" or t.startswith("--output=") for t in tokens[2:]):
             return "deny", "git output redirection is not allowed"
-        if sub == "branch" and any(
-            t in ("-d", "-D", "--delete", "-m", "-M", "--move",
-                  "-c", "--copy", "--edit-description")
-            for t in tokens[2:]
+        if sub == "branch" and (
+            any(
+                t in ("-d", "-D", "--delete", "-m", "-M", "--move",
+                      "-c", "--copy", "--edit-description", "-f", "--force",
+                      "-u", "--set-upstream-to", "--unset-upstream")
+                for t in tokens[2:]
+            )
+            or any(t.startswith("--set-upstream-to=") for t in tokens[2:])
         ):
             return "deny", "git branch mutation is not allowed"
         if sub in ("diff", "show") and any(
@@ -297,6 +301,39 @@ def human_decision_command(command):
     return _human_decision(tokens)
 
 
+def _sed_scripts(tokens):
+    scripts = []
+    i = 1
+    while i < len(tokens):
+        token = tokens[i]
+        if token in ("-e", "--expression") and i + 1 < len(tokens):
+            scripts.append(tokens[i + 1])
+            i += 2
+            continue
+        if token.startswith("--expression="):
+            scripts.append(token.split("=", 1)[1])
+        elif token.startswith("-") or token in ("--",):
+            pass
+        elif not scripts:
+            scripts.append(token)
+        i += 1
+    return scripts
+
+
+def _sed_script_safe(script):
+    for clause in script.replace("\n", ";").split(";"):
+        clause = clause.strip()
+        if not clause:
+            continue
+        clause = clause.lstrip("0123456789$,/! ")
+        if not clause:
+            continue
+        if clause[0] in ("s", "p", "d", "="):
+            continue
+        return False
+    return True
+
+
 def _bash_policy(root, run, tokens):
     base = os.path.basename(tokens[0])
     decision = _human_decision(tokens)
@@ -328,7 +365,7 @@ def _bash_policy(root, run, tokens):
         ):
             return "allow", "allowed uv python test runner"
         if len(tokens) >= 2 and tokens[1] == "sync":
-            return "allow", "allowed uv sync"
+            return "token", "uv sync changes dependencies; requires a human token"
         return "deny", "uv is limited to test/lint tools"
     if base == "npx":
         if len(tokens) >= 2 and tokens[1] in ("tsc", "eslint", "prettier", "jest", "vitest"):
@@ -367,8 +404,14 @@ def _bash_policy(root, run, tokens):
             return "deny", "reading outside the repository is not allowed"
         return "allow", "read-only find"
     if base == "sed":
-        if "-i" in tokens or "--in-place" in tokens:
+        if any(
+            t.startswith("--in-place") or (t.startswith("-") and "i" in t[1:])
+            for t in tokens[1:]
+        ):
             return "token", "in-place edit requires a human token"
+        scripts = _sed_scripts(tokens)
+        if not scripts or not all(_sed_script_safe(s) for s in scripts):
+            return "token", "sed script may execute commands or write files; human token required"
         if not _read_paths_ok(root, tokens[1:]):
             return "deny", "reading outside the repository is not allowed"
         return "allow", "read-only sed"
@@ -424,7 +467,7 @@ def find_token(root, run, action, consume=True):
             continue
         path = os.path.join(token_dir, name)
         ok, _, payload = verify_token(path)
-        if not ok or payload.get("action") != action or payload.get("diff_sha") != current:
+        if not ok or payload.get("action") != action or payload.get("run") != run or payload.get("diff_sha") != current:
             continue
         if consume:
             try:
@@ -459,6 +502,8 @@ def check(root, tool, command=None, path=None, run=None, token_path=None):
                 return False, f"invalid token: {why}"
             if payload.get("action") != action:
                 return False, "token action mismatch"
+            if payload.get("run") != run:
+                return False, "token run mismatch"
             if payload.get("diff_sha") != git_diff_sha(root):
                 return False, "token diff mismatch; the working tree changed after approval"
             try:
@@ -477,6 +522,8 @@ def check(root, tool, command=None, path=None, run=None, token_path=None):
                 return False, f"invalid token: {why}"
             if payload.get("action") != action:
                 return False, "token action mismatch"
+            if payload.get("run") != run:
+                return False, "token run mismatch"
             if payload.get("diff_sha") != git_diff_sha(root):
                 return False, "token diff mismatch; the working tree changed after approval"
             try:

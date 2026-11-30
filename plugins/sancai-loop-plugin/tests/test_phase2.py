@@ -245,18 +245,14 @@ class Phase2Test(unittest.TestCase):
                           / "L3-intent" / "decisions" / "escalations" / "ESC-001.json").read_text())
         self.assertGreater(esc["approved_latency_seconds"], 0)
 
-    def test_graph_metrics_counts_human_minutes(self):
-        self.run_script(
+    def test_state_event_rejects_reserved_harness_types(self):
+        proc = self.run_script(
             "sancai_state.py", "event", "--run", "001-test",
             "--type", "decision_recorded",
             "--meta", json.dumps({"latency_seconds": 120}),
-            check=True,
         )
-        proc = self.run_script("sancai_graph.py", "metrics",
-                               "--run", "001-test", "--json", check=True)
-        metrics = json.loads(proc.stdout)
-        self.assertEqual(metrics["human_minutes"], 2.0)
-        self.assertEqual(metrics["decisions"], 1)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("reserved for the harness", proc.stderr)
 
 
 if __name__ == "__main__":

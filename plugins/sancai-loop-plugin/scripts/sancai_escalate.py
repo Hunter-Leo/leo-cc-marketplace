@@ -192,8 +192,8 @@ def cmd_approve(args):
     e = load(path)
     if e.get("status") != "open":
         sys.exit(f"escalation is {e.get('status')}, not open")
-    consume_human_round(root, args.run, "escalation decision")
     card = consume_bound_card(root, e, args.card_id, args.card_code)
+    consume_human_round(root, args.run, "escalation decision")
     latency = round(sancai_cards.card_age_seconds(card), 3)
     e["status"] = "approved"
     e["approved_at"] = now()
@@ -228,8 +228,8 @@ def cmd_reject(args):
     e = load(path)
     if e.get("status") != "open":
         sys.exit(f"escalation is {e.get('status')}, not open")
-    consume_human_round(root, args.run, "escalation decision")
     card = consume_bound_card(root, e, args.card_id, args.card_code)
+    consume_human_round(root, args.run, "escalation decision")
     latency = round(sancai_cards.card_age_seconds(card), 3)
     e["status"] = "rejected"
     e["rejected_at"] = now()

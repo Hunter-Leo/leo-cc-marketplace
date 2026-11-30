@@ -459,8 +459,8 @@ tool_capabilities:
 1. L1 检测到不可逆动作 → 只能发起 request
 2. harness 写 pending request，展示原始操作
 3. 人执行 /sancai approve <id> → 铸造一次性 token
-     HMAC(secret, action + args + diff_sha + nonce + expiry)
-     secret 存放在 workspace 之外
+     payload = {run, action, args, diff_sha, nonce, issued_at, expires_at}
+     token 文件只存 payload；一次性 .used 标记防重放
 4. 特权执行器校验并消费 token
 5. agent 无法铸造、无法复用
 ```
@@ -1615,8 +1615,8 @@ CREATE TABLE wodeps (
    亲自运行 mint / sign，而不是让 agent 代跑。
 3. verifier 的独立性是「自报 + 结构校验」，不是进程证明。
    需要强保证时，用独立机器/独立模型/人工抽查。
-4. SANCAI_SECRET 放在环境变量里会被同用户进程读取；生产环境建议
-   keychain / secret manager。
+4. 卡片与 token 只做完整性哈希，不防同用户伪造；同用户 agent 可以
+   绕过 hook 直接改写 .sancai。需要强保证时应使用 OS 级隔离。
 5. npm test / make test 等构建命令可以执行仓库内任意代码；
    capability 只保证「命令类别」，不保证「脚本内容」。owned_files
    与 G3 才是内容边界。
@@ -1657,7 +1657,7 @@ agent 侧防的是「agent 乱来」；人类侧防的是「人批错、批快�
 | 层 | 问题 | 机制 |
 |---|---|---|
 | L1 注意力 | 审批疲劳、连续批准、冷却缺失 | 风险分级 T0–T4；一次一卡；T2 dwell 3s；T3 dwell 10s + 冷却 60s；连续 T2 上限；注意力预算耗尽即 blocked；疲劳检测 |
-| L2 真实性 | agent 可伪造卡片文本、旧卡重放 | `card_id` / `card_hash` / 8 位 `card_code` / HMAC；写 `cards/<id>.json`；`used_at` 防重放；人可自行 `verify --card-id`；决策必须绑定 `--card-id --card-code` |
+| L2 真实性 | agent 可伪造卡片文本、旧卡重放 | `card_id` / `card_hash` / 8 位 `card_code`；写 `cards/<id>.json`；`used_at` 防重放；人可自行 `verify --card-id`；决策必须绑定 `--card-id --card-code`。哈希只保证完整性，不防同用户伪造 |
 | L3 确认 | 非阻塞 findings 被静默接受 | `findings_hash`；blocker/critical 硬失败；major 必须 `defer` 或 `waive:<reason>`；minor/info 必须 `--ack-findings`；defer 生成 follow-up WO |
 | L4 人证 | session id 不能证明人在场 | `ApprovalProvider`：`tty` / `gpg` / `os-biometric` / `webauthn` / `two-person`；T3 要求人跑 TTY（GPG 可选）；T4 双人 + 独立环境 |
 
@@ -1690,13 +1690,11 @@ Phase 1 把「人的决定必须绑定到它看到的那张卡」落成代码。
   `card_id` 形如 `CARD-<12 hex>`。
 - 卡片包含 `kind`（`intent` / `approve` / `out-of-scope` / `ambiguous` /
   `accept` / `blocked`）、`tier`、`payload`、`options`、`created_at`、
-  `card_hash`、`card_code`、`mac`、`used_at`。
+  `card_hash`、`card_code`、`used_at`。
 - `card_hash = sha256(canonical({kind,tier,payload,options,created_at}))`；
-  `card_code = sha256(card_hash)[:8]`；`mac = HMAC-SHA256(secret, card_hash)`，
-  secret 取 `SANCAI_SECRET` 或 `SANCAI_CARD_SECRET`。`verify_card` 重算
-  hash/code，校验 mac（卡有 mac 但无 secret 也算失败），并递归做
-  `expected_payload` 子集比对。`used_at` 不参与真伪判定，只由
-  `consume_card` 判重。
+  `card_code = sha256(card_hash)[:8]`。`verify_card` 重算 hash/code，并递归做
+  `expected_payload` 子集比对；没有 secret，也没有 MAC。`used_at` 不参与
+  完整性判定，只由 `consume_card` 判重。
 - 渲染尾部固定输出
   `卡片编号  CARD-...   校验码  xxxxxxxx` 与回复示例；模型只能原样转述，
   不得自行生成或猜码。
@@ -1768,11 +1766,11 @@ Phase 2 的 TTY 入口可用，但要求人复制命令，体验不可接受。v
 | 唯一 agent 可用入口 | `sancai_decide.py sign/approve/reject/accept/mint`，转发到底层脚本 |
 | 人类确认 | `PreToolUse` 对 `sancai_decide.py` 返回 `permissionDecision: "ask"`；Claude Code 弹出 Allow/Deny，人点击即可，不复制命令 |
 | 决策记录 | 底层 `sign/approve/reject/accept` 仍写 session、phrase、card pair、latency |
-| token 签发 | `sancai_decide.py mint` 设置 `SANCAI_NATIVE_UI=1`，`mint` 跳过 TTY/手输确认，但仍要求 `SANCAI_SECRET`；提示词显示 action/diff/ttl |
+| token 签发 | `sancai_decide.py mint` 设置 `SANCAI_NATIVE_UI=1`，`mint` 跳过 TTY/手输确认，不要求 secret；提示词显示 action/diff/ttl |
 | 直接调用 | `sancai_state.py sign/accept`、`sancai_escalate.py approve/reject`、`sancai_human.py` 仍被 agent Bash 拒绝；`sancai_verdict.py write` 允许 |
 | T4 回退 | `sancai_human.py` 保留为真实 TTY 进程的终端路径，不再是默认路径 |
 
-安全边界：`ask` 是宿主级确认，不是密码学证明；`permissionDecisionReason` 展示卡片/动作/run，但卡片本身仍由 `sancai_cards.py` 签名和单次消费。残余风险是宿主提示可能被用户习惯性快速批准，Phase 3 的 dwell/attention budget 仍需保留。
+安全边界：`ask` 是宿主级确认，不是密码学证明；`permissionDecisionReason` 展示卡片/动作/run，卡片由 `sancai_cards.py` 做完整性哈希和单次消费，但不防同用户伪造。残余风险是宿主提示可能被用户习惯性快速批准，Phase 3 的 dwell/attention budget 仍需保留。
 
 ## 21. 开放问题
 
@@ -1781,7 +1779,7 @@ Phase 2 的 TTY 入口可用，但要求人复制命令，体验不可接受。v
 3. 多仓库 / 多 agent 的 A2A 权限与上下文？
 4. 长期记忆记什么、忘什么、如何审计？
 5. verifier 自己如何被持续评估？
-6. plugin 分发场景下 secret 如何安全存放？
+6. 同用户 agent 可绕过 hook 时，卡片绑定还能提供什么保证？
 7. Stop hook 的作用域能否可靠限定到当前会话？
 8. history 的保留期与压缩策略？
 9. 多 run / 跨仓库的过程图是否要合并？

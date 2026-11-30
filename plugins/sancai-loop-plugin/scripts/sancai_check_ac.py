@@ -196,7 +196,29 @@ def main():
     diff = subprocess.run(
         ["git", "-C", root, "diff", "HEAD", "--binary"], capture_output=True
     )
-    diff_sha = hashlib.sha256(diff.stdout).hexdigest()
+    untracked = subprocess.run(
+        ["git", "-C", root, "ls-files", "--others", "--exclude-standard", "-z"],
+        capture_output=True,
+    )
+    untracked_manifest = []
+    for name in untracked.stdout.split(b"\0"):
+        if not name:
+            continue
+        rel = name.decode("utf-8", "surrogateescape").replace(os.sep, "/")
+        if rel == ".sancai" or rel.startswith(".sancai/"):
+            continue
+        full = os.path.join(root, rel)
+        try:
+            with open(full, "rb") as f:
+                body = hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            body = "missing"
+        untracked_manifest.append([rel, body])
+    diff_sha = hashlib.sha256(
+        diff.stdout
+        + b"\0"
+        + json.dumps(untracked_manifest, sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
     base_success = (
         ac_total > 0
@@ -230,6 +252,9 @@ def main():
         "collected_by": "harness/sancai_check_ac",
         "collected_at": now(),
         "diff_sha": diff_sha,
+        "untracked_sha": hashlib.sha256(
+            json.dumps(untracked_manifest, sort_keys=True).encode("utf-8")
+        ).hexdigest(),
         "checks": checks,
         "hidden": hidden,
         "ac_passed": ac_passed,

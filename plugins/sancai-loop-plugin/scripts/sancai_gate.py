@@ -17,6 +17,7 @@ import sancai_integration as integration  # type: ignore  # noqa: E402
 import sancai_science as science  # type: ignore  # noqa: E402
 
 import subprocess
+import time
 import sys
 
 os.umask(0o077)
@@ -65,7 +66,7 @@ def evidence_sha(evidence):
     ).hexdigest()
 
 
-def validate_verifier(v, run_data, evidence):
+def validate_verifier(v, run_data, evidence, root=None, run=None):
     problems = []
     if not v:
         problems.append("no verifier verdict")
@@ -86,6 +87,22 @@ def validate_verifier(v, run_data, evidence):
         problems.append("missing verifier prompt_hash")
     if not v.get("verifier_token") and os.environ.get("SANCAI_ALLOW_UNATTESTED_VERDICT") != "1":
         problems.append("missing verifier token id")
+    if v.get("verifier_token") and root and run:
+        token_path = os.path.join(
+            paths.l2_dir(root, run), "verifier", f"{v['verifier_token']}.json"
+        )
+        try:
+            token = load(token_path)
+        except (OSError, ValueError):
+            problems.append("verifier token file is missing or unreadable")
+        else:
+            payload = token.get("payload") or {}
+            if not token.get("used_at"):
+                problems.append("verifier token was never consumed")
+            if payload.get("run") != run or payload.get("wo") != v.get("work_order"):
+                problems.append("verifier token does not match this run/work order")
+            if payload.get("evidence_sha") != v.get("evidence_sha"):
+                problems.append("verifier token does not match the verdict evidence")
     if v.get("tools") != "read_only":
         problems.append("verifier tools must be read_only")
     if v.get("saw_executor_reasoning") is not False:
@@ -131,6 +148,10 @@ def validate_attestation(root, run, wo, verdict):
         problems.append("verifier verdict missing at attestation check")
     if attest.get("evidence_sha") != verdict.get("evidence_sha"):
         problems.append("verifier attestation does not match the verdict evidence")
+    transcript = attest.get("transcript")
+    if transcript and os.path.isfile(str(transcript)):
+        if _file_sha(str(transcript)) != attest.get("transcript_sha"):
+            problems.append("verifier transcript changed after attestation")
     return problems
 
 
@@ -148,6 +169,9 @@ def main():
     run_data = load(run_path)
     if args.wo not in (run_data.get("work_orders") or {}):
         sys.exit(f"unknown work order: {args.wo}")
+    ctl = control.control_of(run_data)
+    if ctl.get("status") == "paused":
+        sys.exit(f"run is paused: {ctl.get('reason') or 'budget exhausted'}")
 
     intent_path = paths.intent_path(root, args.run, run_data)
     evidence_path = os.path.join(paths.evidence_dir(root, args.run), f"{args.wo}.json")
@@ -174,15 +198,30 @@ def main():
                 pre_problems.append(frozen_pre["reason"] or "expected-change freeze is invalid")
 
     proc = None
+    post_problems = []
     evidence = load(evidence_path) if os.path.isfile(evidence_path) else None
     if not pre_problems:
+        started = time.time()
         proc = subprocess.run(
             [sys.executable, os.path.join(HERE, "sancai_check_ac.py"), "--run", args.run, "--wo", args.wo],
             cwd=root, capture_output=True, text=True,
         )
         evidence = load(evidence_path) if os.path.isfile(evidence_path) else None
+        # A crashed or killed G0 must not leave stale success evidence behind.
+        if evidence is not None and os.path.getmtime(evidence_path) < started - 2:
+            post_problems.append("G0 did not refresh evidence during this run")
+        if proc.returncode not in (0, 1):
+            post_problems.append(
+                f"G0 harness exited unexpectedly ({proc.returncode}): "
+                + (proc.stderr or proc.stdout or "").strip()[-500:]
+            )
+        elif proc.returncode == 1 and evidence is not None and evidence.get("success"):
+            post_problems.append("G0 reported failure but evidence claims success")
+        if evidence is not None and (
+            evidence.get("run") != args.run or evidence.get("work_order") != args.wo
+        ):
+            post_problems.append("G0 evidence belongs to another run/work order")
 
-    post_problems = []
     if not pre_problems:
         intent = load(intent_path)
         try:
@@ -222,13 +261,12 @@ def main():
     if evidence is None:
         verifier_problems = ["no G0 evidence for verifier"]
     else:
-        verifier_problems = validate_verifier(verifier, run_data, evidence)
+        verifier_problems = validate_verifier(verifier, run_data, evidence, root, args.run)
     if verifier:
         verifier_problems += validate_attestation(root, args.run, args.wo, verifier)
     problems += verifier_problems
 
     intent = load(intent_path) if os.path.isfile(intent_path) else {}
-    ctl = control.control_of(run_data)
     budget = control.effective_budget(intent, ctl)
     deadline = control.deadline_reason(ctl, budget)
     if deadline:
@@ -296,16 +334,26 @@ def main():
         "g0_exit_code": proc.returncode if proc is not None else None,
         "evidence": os.path.relpath(evidence_path, root) if evidence else None,
         "verifier": os.path.relpath(verifier_path, root) if verifier else None,
+        "evidence_sha": evidence_sha(evidence) if evidence else None,
+        "evidence_file_sha": _file_sha(evidence_path) if os.path.isfile(evidence_path) else None,
+        "verdict_file_sha": _file_sha(verifier_path) if os.path.isfile(verifier_path) else None,
+        "head": integration.head(root),
+        "worktree_sha": integration.worktree_sha(root),
         "ts": now(),
     }
-    save(os.path.join(paths.gates_dir(root, args.run), f"{args.wo}.json"), gate)
-    append_event(root, args.run, "gate_result", {
-        "wo": args.wo,
-        "result": result,
-        "reasons": reasons,
-    })
-    print(json.dumps(gate, ensure_ascii=False, indent=2))
+    gate_path = os.path.join(paths.gates_dir(root, args.run), f"{args.wo}.json")
+    existing_gate = load(gate_path) if os.path.isfile(gate_path) else None
+    if (
+        existing_gate
+        and existing_gate.get("result") == "verified"
+        and result != "verified"
+    ):
+        sys.exit(
+            f"refusing to overwrite the verified gate for {args.wo} with {result}; "
+            "reopen the work order first"
+        )
 
+    wo = None
     if args.apply and ctl.get("status") == "paused":
         sys.exit(f"run is paused: {ctl.get('reason') or 'budget exhausted'}")
 
@@ -321,20 +369,30 @@ def main():
                 f"{args.wo} is {wo['state']}; a gate result can only apply to "
                 "a for_review work order"
             )
-        if result == "verified" and wo["state"] == "for_review":
+        if result == "blocked" and wo["state"] in ("verified", "merged"):
+            sys.exit(
+                f"refusing to downgrade {wo['state']} work order {args.wo} to blocked"
+            )
+
+    save(gate_path, gate)
+    append_event(root, args.run, "gate_result", {
+        "wo": args.wo,
+        "result": result,
+        "reasons": reasons,
+    })
+    print(json.dumps(gate, ensure_ascii=False, indent=2))
+
+    if wo is not None:
+        if result == "verified":
             wo["state"] = "verified"
             if evidence and evidence.get("expected_changes"):
                 wo["expected_change"] = True
                 wo["expected_changes"] = [
                     item.get("id") for item in evidence["expected_changes"] if item.get("id")
                 ]
-        elif result == "changes_requested" and wo["state"] == "for_review":
+        elif result == "changes_requested":
             wo["state"] = "changes_requested"
         elif result == "blocked":
-            if wo["state"] in ("verified", "merged"):
-                sys.exit(
-                    f"refusing to downgrade {wo['state']} work order {args.wo} to blocked"
-                )
             wo["state"] = "blocked"
         claim = run_data.get("claim") or {}
         if claim.get("wo") == args.wo:

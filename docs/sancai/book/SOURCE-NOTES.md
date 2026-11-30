@@ -2,6 +2,8 @@
 
 > 用途：给章节作者提供可直接引用的事实基线。这里只记录能从当前仓库文件或可复现命令中确认的内容，不写书稿散文。
 >
+> **v0.13 更新（2026-11-30）**：卡片与 token 的 HMAC/secret 已全部移除；卡片只做完整性哈希与单次消费，verifier token 只存 token 哈希并带 TTL。下文凡出现 `SANCAI_SECRET`/HMAC 的段落均为 v0.12 历史记录，当前实现以本节与代码为准。
+>
 > 基线：分支 `feat/sancai-loop`，插件版本 `0.12.0-rc.1`，仓库 `/Users/leoluo/Documents/code/leo-cc-marketplace`。
 > 调查日期：2026-11-28。若代码与旧设计文档冲突，以代码为准，并在第 8 节标注。
 >
@@ -20,7 +22,7 @@
 
 - 三层物理布局：`L3-intent`（人的意图）、`L2-harness`（执行控制与证据）、`L1-code`（执行器工作区），都在 `.sancai/runs/<run>/` 下。`[code-verified: scripts/sancai_paths.py]`
 - Intent Contract、Work Order、harness-owned evidence、G0/G3 门禁、G0-R 运行级集成门禁、H3 closeout 事务。`[code-verified]`
-- 一人一卡的人类决策通道：`sancai_card.py` 渲染、`sancai_cards.py` 签名/一次性/停留时间、`sancai_decide.py` 触发宿主 permission prompt。`[code-verified]`
+- 一人一卡的人类决策通道：`sancai_card.py` 渲染、`sancai_cards.py` 完整性哈希/一次性/停留时间、`sancai_decide.py` 触发宿主 permission prompt。`[code-verified]`
 - 一次性能力 token：`sancai_capability.py` 生成/校验，`sancai_decide.py mint` 是 agent 可用入口。`[code-verified]`
 - 自动科学路由与科学审计门禁：`sancai_science.py`。`[code-verified]`
 - 项目级需求账本：`sancai_requirements.py`（`REQ-*` / `TODO-*`），跨 run 存活。`[code-verified]`
@@ -33,7 +35,7 @@
 - 没有 trust ledger、SQLite、daemon、shadow review queue、并行 Router/Worker。`[code-verified: README]`
 - 没有密码学意义上的人类身份证明；H1/H3 是 contract gate，不是“证明是人点的”。`[code-verified: README 不变量 8、residual trust boundaries]`
 - Verifier 独立性是自报的 context，不是进程级 attestation；`SubagentStop` 的 transcript 记录只是提高门槛。`[code-verified: README + scripts/sancai_hook.py]`
-- 没有内置 secret manager；`SANCAI_SECRET` 从环境读取，同用户进程可读。`[code-verified: README + scripts/sancai_cards.py]`
+- 不使用 secret：卡片与 token 只做完整性哈希；人类闸门是宿主 permission prompt + 状态机。`[code-verified: README + scripts/sancai_cards.py]`
 
 ### 1.3 测试与验证状态（本次可复现）
 
@@ -181,7 +183,7 @@ WO 字段（`cmd_add_wo`）：`id`、`state`、`req`、`kind`（`work` 或 `inte
 - `expected_change_allowed`：bool，默认 `false`。`[code-verified]`
 - `protected_globs`：list，默认空；每项必须相对、POSIX 分隔、不含 `..`、不能指向 `.sancai`。`[code-verified]`
 - `max_changed_files`：整数 >=0，默认 50。`[code-verified]`
-- `science_audit_above`：可选整数 >=0；受影响 case 总数达到该阈值时强制科学审计。`[code-verified]`
+- `science_audit_above`：可选整数 >=0；EC 数量达到该阈值时强制科学审计。`[code-verified]`
 - `baseline_id`：可选非空字符串。`[code-verified]`
 - `require_rollback_plan`：bool，默认 `false`；为真时 EC 必须带 `rollback`。`[code-verified]`
 
@@ -202,7 +204,7 @@ WO 字段（`cmd_add_wo`）：`id`、`state`、`req`、`kind`（`work` 或 `inte
 - detect 返回 `suggested_agents`；`validate_block` 读取的是 `agents`。PM 必须把 `suggested_agents` 映射为 `agents` 再写入 intent。`[code-verified]`
 - `intent.science` 校验：`required` 必须是 bool；`confidence` ∈ {high, medium, low}；`signals`/`reasons` 是字符串 list；`agents` 是 {researcher, science-auditor} 的子集；`required=true` 至少一条 reason 且必须有 researcher；出现 numeric 类 signal（formula/statistics/numeric_claim/simulation/experiment）时必须有 science-auditor。`[code-verified]`
 - 角色分工：`sancai-researcher` 在 H1 收集外部证据；`sancai-science-auditor` 在 G3 审公式、单位、统计、来源、fixture。`[code-verified: agents/*.md]`
-- 额外强制审计来源：`change.requires_science` 在 EC 类型为 `corpus_rebaseline`，或所有 EC 的 `affected_cases` 之和 >= `science_audit_above` 时返回 true；`evidence.science_required` 也会在 gate 中强制。`[code-verified: scripts/sancai_change.py, scripts/sancai_gate.py]`
+- 额外强制审计来源：`change.requires_science` 在 EC 类型为 `corpus_rebaseline`，或 EC 数量 >= `science_audit_above` 时返回 true；`evidence.science_required` 也会在 gate 中强制。`[code-verified: scripts/sancai_change.py, scripts/sancai_gate.py]`
 
 ### 3.7 research_refs
 
@@ -291,8 +293,8 @@ integrity_success= view.integrity_violations 为空
 
 ### 4.5 Verifier token、verdict、attestation、SubagentStop
 
-- `sancai_verdict.py prepare`：需要 `SANCAI_SECRET` 或 `SANCAI_CARD_SECRET`；消费一个 human round；生成 `VT-<12hex>`；payload 绑定 `run`、`wo`、`evidence_sha`、`created_at`、`token_hash`；用 HMAC 签名；**把 `<token-id>:<secret>` 打到 stdout**。文件只存 secret 的 sha256。`[code-verified]`
-- `sancai_verdict.py write`：要求 token（除非 escape hatch）；校验 MAC、secret hash、run/wo、evidence_sha、一次性 `.used` 标记；写入 verdict。`[code-verified]`
+- `sancai_verdict.py prepare`：消费一个 human round；生成 `VT-<12hex>`；payload 绑定 `run`、`wo`、`evidence_sha`、`created_at`、`token_hash`；无 secret、无 MAC；**把 `<token-id>:<token-value>` 打到 stdout**。文件只存 token 值的 sha256，TTL 600 秒。`[code-verified]`
+- `sancai_verdict.py write`：要求 token（除非 escape hatch）；校验 token hash、run/wo、evidence_sha、TTL、一次性 `.used` 标记；写入 verdict。`[code-verified]`
 - `sancai_hook.py --subagent-stop`：仅当有 claim 且 `agent_type` 含 `verifier` 时处理。没有 verdict 时，把 `in_progress`/`for_review` 的 WO 置为 `changes_requested`、清 claim、记事件，然后允许停止（不会伪造通过）。有 verdict 时要求 transcript path；没有 transcript 且未开 escape hatch 则 block；否则写 attestation（`run`、`wo`、`agent_id`、`agent_type`、`session_id`、`evidence_sha`、`verdict_sha`、`transcript_sha`、`stopped_at`）。`[code-verified]`
 - Escape hatches：`SANCAI_ALLOW_UNATTESTED_VERDICT=1` 跳过 token 与 attestation 检查；`SANCAI_SKIP_STOP=1` 跳过 Stop block；`SANCAI_ALLOW_NONINTERACTIVE_MINT=1` 允许非交互 mint；`SANCAI_ALLOW_CARD_TIER_OVERRIDE=1` 允许 T0/T1 不被强制提升为 T2。`[code-verified]`
 
@@ -470,16 +472,16 @@ Bash 策略要点：
 
 ### 6.6 一次性 capability token
 
-- `sancai_capability.py mint` 需要 `SANCAI_SECRET`；默认要求交互式终端并让人类输入 action 确认；`SANCAI_NATIVE_UI=1` 或 `SANCAI_ALLOW_NONINTERACTIVE_MINT=1` 可绕过交互输入。`[code-verified]`
-- payload：`run`、`action`、`diff_sha`、`nonce`、`issued_at`、`expires_at`；HMAC-SHA256；默认 TTL 600 秒。`[code-verified]`
+- `sancai_capability.py mint` 不要求 secret；默认要求交互式终端并让人类输入 action 确认；`SANCAI_NATIVE_UI=1` 或 `SANCAI_ALLOW_NONINTERACTIVE_MINT=1` 可绕过交互输入。`[code-verified]`
+- payload：`run`、`action`、`diff_sha`、`nonce`、`issued_at`、`expires_at`；文件只存 payload；默认 TTL 600 秒。`[code-verified]`
 - 消费时 `find_token` 要求 action 与当前 `git diff HEAD` 的 sha 都匹配；成功后改名 `.used`；重复使用被检测。`[code-verified]`
 - Agent 不能直接调用 `sancai_capability.py mint`（capability 策略拒绝）；唯一路径是 `sancai_decide.py mint`，hook 将其变成宿主 permission prompt。`[code-verified]`
 
 ### 6.7 已知信任边界与残余风险（直说）
 
 1. **不是沙箱**：Bash 策略是 best-effort；`npm test`、`make test`、`pytest` 等会执行仓库代码；恶意代码可越过工具层。`[code-verified]`
-2. **同用户 agent 越权**：`SANCAI_SECRET` 在环境变量里，同用户进程可读；agent 可读环境、可写 `.sancai` 下部分文件、可调用 harness 脚本。威胁模型是“同一个人的失误/agent 过度行为”，不是“被攻陷的同用户进程”。`[code-verified: README]`
-3. **Verifier token 会出现在 stdout 与命令日志**：`prepare` 把 `<token-id>:<secret>` 打到 stdout；verifier 用 `--verifier-token` 写 verdict 时，PostToolUse 会把整条 command 记进 `events.jsonl`。同用户可读。`[code-verified]`
+2. **同用户 agent 越权**：agent 可绕过 hook 直接写 `.sancai` 下文件、伪造卡片/token/verdict，或调用 harness 脚本。威胁模型是“同一个人的失误/agent 过度行为”，不是“被攻陷的同用户进程”。`[code-verified: README]`
+3. **Verifier token 会出现在 stdout 与命令日志**：`prepare` 把 `<token-id>:<token-value>` 打到 stdout；verifier 用 `--verifier-token` 写 verdict 时，PostToolUse 会把整条 command 记进 `events.jsonl`。同用户可读。`[code-verified]`
 4. **Verdict 字段是自报的**：`session_id`、`context_id`、`prompt_hash`、`tools`、`saw_executor_reasoning` 都由调用者提供；gate 只做一致性检查，没有进程级身份。`[code-verified]`
 5. **Science audit 可伪造**：`sancai_science.py record-audit` 只校验 verdict 值，不要求 token、claim、身份或 transcript；任何能跑 Bash 的 agent 都能写一个 `pass`。`[code-verified]`
 6. **Claim 身份是自报的**：`claim.by`、`session_id`、`context_id` 由调用者提供；没有“claim 的人必须是实际执行器”的校验。`[code-verified]`
@@ -562,10 +564,9 @@ Bash 策略要点：
    - 因此，按文档角色路径，science-required 的 WO 在 `executing` 无法 spawn auditor，而未审计又无法进入 `reviewing`。实际可行路径只有让 PM 或 verifier 直接调用 `sancai_science.py record-audit`，这绕过了“独立 auditor”的角色设计。
    - 分类：**doc/code 冲突，需修**。作者在写“科学审计”机制时不要把角色路径写成已自动闭环；应明确当前实现的这个张力。
 
-2. **Card 模块 docstring 与实现冲突** — `[code-verified]`
-   - `scripts/sancai_cards.py` 顶部 docstring 说 “The MAC is optional: without SANCAI_SECRET ... cards still carry an integrity hash”。
-   - 实际 `make_card` 在没有 `SANCAI_SECRET`/`SANCAI_CARD_SECRET` 时直接 `raise CardError("... required to issue a card")`；`verify_card` 也返回 “card secret is not set; refusing to verify an unsigned card”。
-   - 分类：**注释过时，代码/README 正确**（fail closed）。作者引用时以 README 与 `make_card` 为准。
+2. **Card 模块已移除 MAC** — `[code-verified]`
+   - v0.13 起 `make_card` 不再要求 secret，`verify_card` 只重算完整性哈希与 payload 子集；`mac` 字段已删除。
+   - 分类：**已修复**。
 
 3. **`commands/sancai.md` 内部对“人类是否复制 card”说法不一致** — `[doc ambiguous]`
    - 路由部分仍写 “The human must echo that pair back”“Pass it to the decision command”。
@@ -601,8 +602,8 @@ Bash 策略要点：
    - `agents/sancai-science-auditor.md` 要求 fresh one-shot、不得看 executor/verifier；代码无法阻止 PM/verifier 自己写。
    - 分类：**known gap；作者必须写成“设计意图 + 当前约束”，不能写成“已强制独立”**。
 
-10. **Verifier token 的 secret 进入 stdout 与事件日志** — `[code-verified]`
-    - `sancai_verdict.py::cmd_prepare` 打印 `<token-id>:<secret>`。
+10. **Verifier token 的值进入 stdout 与事件日志** — `[code-verified]`
+    - `sancai_verdict.py::cmd_prepare` 打印 `<token-id>:<token-value>`。
     - `sancai_hook.py --post-tool` 把 Bash `command` 原样写入 `events.jsonl`；verifier 写 verdict 时 `--verifier-token` 会带 secret。
     - 分类：**residual risk**。作者不应把 token 描述成“对 agent 保密”。
 
