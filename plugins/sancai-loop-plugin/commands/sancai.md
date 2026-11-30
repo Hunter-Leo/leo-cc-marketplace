@@ -402,6 +402,13 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" sign \
 `sancai_human.py sign` remains the T4/terminal-only path when the repository
 requires a real TTY process.
 
+On success, `sign` and `record-intent` print a deterministic intent map: goal,
+non-goals, acceptance commands and expected results, owned scope, selected
+requirements, work orders with their file/requirement bindings, budget,
+integration/science policy, open questions, the signed snapshot, and the next
+command. Show that map to the human; do not replace it with a prose summary or
+skip straight to `claim`.
+
 ### 5. Run the loop automatically
 
 After H1 approval, verify the working tree is clean, then create the run branch

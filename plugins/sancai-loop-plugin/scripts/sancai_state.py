@@ -27,6 +27,7 @@ import sancai_paths as paths  # type: ignore
 import re
 import sys
 
+import sancai_brief  # type: ignore
 import sancai_cards  # type: ignore
 import sancai_change as change  # type: ignore
 import sancai_closeout as closeout  # type: ignore
@@ -430,6 +431,8 @@ def cmd_sign(args):
         "latency_seconds": latency,
     }
     save(intent_path, intent)
+    data["intent_brief_shown_at"] = now()
+    save(run_path, data)
     append_event(root, run, "intent_signed", {
         "snapshot": snapshot,
         "message": args.message,
@@ -437,6 +440,8 @@ def cmd_sign(args):
         "latency_seconds": latency,
     })
     print(f"signed {run} at {snapshot}")
+    print()
+    print(sancai_brief.render(root, run, data, intent, snapshot))
 
 
 def cmd_record_intent(args):
@@ -489,6 +494,8 @@ def cmd_record_intent(args):
         "latency_seconds": latency,
     }
     save(intent_path, intent)
+    data["intent_brief_shown_at"] = now()
+    save(run_path, data)
     append_event(root, run, "intent_signed", {
         "snapshot": snapshot,
         "message": args.message,
@@ -496,6 +503,8 @@ def cmd_record_intent(args):
         "latency_seconds": latency,
     })
     print(f"signed {run} at {snapshot} (interactive)")
+    print()
+    print(sancai_brief.render(root, run, data, intent, snapshot))
 
 
 def cmd_status(args):
@@ -645,6 +654,9 @@ def cmd_transition(args):
         write_active(root, run, nxt)
     append_event(root, run, "run_transition", {"from": cur, "to": nxt})
     print(f"{run}: {cur} -> {nxt}")
+    if nxt == "executing" and cur == "planning" and not data.get("intent_brief_shown_at"):
+        print()
+        print(sancai_brief.render(root, run, data, intent, snapshot=None))
 
 
 def cmd_add_wo(args):

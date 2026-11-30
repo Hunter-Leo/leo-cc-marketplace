@@ -307,11 +307,14 @@ class IntentAlignmentTest(unittest.TestCase):
             check=True,
         )
         card_id, card_code = self.bind_intent_card()
-        self.run_script(
+        signed = self.run_script(
             "sancai_state.py", "sign", "--run", "001-intent",
             "--session-id", "s1", "--message", "confirmed",
             "--card-id", card_id, "--card-code", card_code, check=True,
         )
+        self.assertIn("Sancai intent", signed.stdout)
+        self.assertIn("ACCEPTANCE", signed.stdout)
+        self.assertIn("NEXT: transition --to executing", signed.stdout)
         proc = self.run_script(
             "sancai_intent.py", "record", "--run", "001-intent",
             "--status", "aligned", "--answers", "changed", "--session-id", "s1",
