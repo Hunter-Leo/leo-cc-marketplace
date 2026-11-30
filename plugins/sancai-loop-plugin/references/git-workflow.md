@@ -1,7 +1,7 @@
 # Git Workflow (Sancai)
 
-> Git is the durable history of verified work. One run, one branch; one verified
-> Work Order, one commit; one accepted run, one merge and tag.
+> Git is the durable history of verified work. One run, one branch. The agent
+> works in the tree; the human commits and merges after acceptance.
 
 ## Lifecycle
 
@@ -10,13 +10,14 @@ H1 approved
   └─ git status --porcelain --untracked-files=no (must be empty)
        └─ git switch -c sancai/<run-id>
        │
-       ├─ WO-001 G3 verified -> commit
-       ├─ WO-002 G3 verified -> commit
-       └─ WO-003 G3 verified -> commit
+       ├─ WO-001 G3 verified -> stays in the working tree
+       ├─ WO-002 G3 verified -> stays in the working tree
+       └─ WO-003 G3 verified -> stays in the working tree
               │
               ▼
          H3 accepted
-              └─ git merge --no-ff
+              └─ human commits each verified WO
+                   ├─ git merge --no-ff
                    ├─ tag sancai-<run-id>
                    └─ release vX.Y.Z
 ```
@@ -45,11 +46,17 @@ Allowed types for the optional prefix: `feat`, `fix`, `refactor`, `test`,
 
 ## When to commit
 
-- Only after G3 returns `verified` for that Work Order.
-- One Work Order, one commit. Do not batch multiple Work Orders.
+- The agent does not commit during a run. `git commit` requires an active
+  claim, and G3 clears the claim when it marks the Work Order `verified`, so a
+  post-G3 agent commit is intentionally impossible. Committing before G3 hides
+  the change from `git diff HEAD` and blinds G0 and expected-change checks.
+- Leave verified changes in the working tree until H3 accepts the run. The
+  human then creates one commit per Work Order, or one commit for the run,
+  using the evidence and verdict hashes below.
 - Do not commit unverified attempts; their evidence stays in `.sancai/`.
-- Run the acceptance commands before committing.
 - Do not commit `.sancai/` runtime artifacts, tokens, evidence, or verdicts.
+- If the human needs a commit before acceptance, they run it themselves outside
+  the agent loop and accept that G0 will no longer see those changes.
 
 ## Commit message
 
@@ -88,6 +95,7 @@ Rules:
 
 ## Pre-commit checklist
 
+- [ ] The run is `accepted` (human-only commits) or the human is committing deliberately.
 - [ ] All tests pass; no regression.
 - [ ] Formatter and linter pass.
 - [ ] No secrets or environment-specific values.
@@ -98,7 +106,7 @@ Rules:
 
 ## Merge
 
-Merge only after H3 acceptance. Use `--no-ff` to preserve the run boundary:
+Commit and merge only after H3 acceptance. Use `--no-ff` to preserve the run boundary:
 
 ```bash
 git switch main
