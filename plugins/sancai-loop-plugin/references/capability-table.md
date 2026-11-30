@@ -35,6 +35,10 @@ Otherwise it is irreversible.
 ## Rules
 
 - A tool not in the table is denied.
+- Human-decision CLIs are denied to the agent: `sancai_state.py sign/accept`,
+  `sancai_escalate.py approve/reject`, `sancai_requirements.py
+  promote/accept/defer/reject`, and `sancai_human.py`. `sancai_decide.py` is the
+  only allowed path because the hook turns each call into the native prompt.
 - `Write` / `Edit`: the path must be inside the active claim's `owned_files`.
 - `Bash`: the command must match an `allowed_commands` prefix.
 - MCP tools use the same table; they are not parsed as Bash.
@@ -45,12 +49,12 @@ Otherwise it is irreversible.
 Even when the capability table allows an action, an irreversible action still needs a **one-time human capability token**:
 
 ```bash
-SANCAI_SECRET=<outside workspace> \
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" mint \
   --run <run> --action "<action>" --diff-sha "<sha>"
 ```
 
-The hook turns this into the native permission prompt; the human clicks Allow.
+The hook turns the mint into the native permission prompt; the human clicks
+Allow. No secret is involved.
 The token binds action + diff + nonce + expiry. It is single-use, and the agent
 cannot mint it without that human prompt.
 

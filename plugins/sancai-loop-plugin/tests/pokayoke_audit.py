@@ -45,7 +45,6 @@ def repo():
 
 def run(tmp, script, *args, stdin=None):
     env = os.environ.copy()
-    env["SANCAI_SECRET"] = "test-secret"
     env["SANCAI_ALLOW_NONINTERACTIVE_MINT"] = "1"
     env["SANCAI_ALLOW_UNATTESTED_VERDICT"] = "1"
     env["SANCAI_ALLOW_CARD_TIER_OVERRIDE"] = "1"

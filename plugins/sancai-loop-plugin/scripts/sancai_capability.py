@@ -10,7 +10,6 @@ usage:
 import argparse
 import datetime
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -108,18 +107,17 @@ def git_diff_sha(root):
 
 
 def verify_token(path):
-    secret = os.environ.get("SANCAI_SECRET")
-    if not secret:
-        return False, "SANCAI_SECRET is not set", {}
     try:
         data = json.load(open(path, encoding="utf-8"))
-        payload, mac = data["payload"], data["mac"]
-    except (OSError, KeyError, json.JSONDecodeError) as exc:
+        payload = data["payload"]
+        if not isinstance(payload, dict):
+            return False, "cannot read token: payload is not an object", {}
+    except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
         return False, f"cannot read token: {exc}", {}
-    expected = hmac.new(secret.encode(), canonical(payload).encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(mac, expected):
-        return False, "bad mac", {}
-    exp = datetime.datetime.fromisoformat(payload["expires_at"])
+    try:
+        exp = datetime.datetime.fromisoformat(payload["expires_at"])
+    except (KeyError, TypeError, ValueError):
+        return False, "cannot read token: missing or invalid expires_at", {}
     if now() > exp:
         return False, "expired", {}
     return True, "valid", payload
@@ -286,6 +284,17 @@ def _human_decision(tokens):
         if sub in denied:
             return base, sub
     return None
+
+
+def human_decision_command(command):
+    """Return (script, sub) for a human-only command, or None."""
+    if not command:
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    return _human_decision(tokens)
 
 
 def _bash_policy(root, run, tokens):
@@ -488,14 +497,7 @@ def check(root, tool, command=None, path=None, run=None, token_path=None):
             return False, f"path not in owned_files of {claim['wo']}: {path}"
     return True, "allowed"
 
-def canonical(payload):
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
-
-
 def mint(root, run, action, diff_sha, ttl):
-    secret = os.environ.get("SANCAI_SECRET")
-    if not secret:
-        sys.exit("SANCAI_SECRET is not set; refusing to mint a token")
     native_ui = os.environ.get("SANCAI_NATIVE_UI") == "1"
     if not sys.stdin.isatty() and not native_ui and os.environ.get("SANCAI_ALLOW_NONINTERACTIVE_MINT") != "1":
         sys.exit(
@@ -519,19 +521,16 @@ def mint(root, run, action, diff_sha, ttl):
         "issued_at": now().isoformat(),
         "expires_at": (now() + datetime.timedelta(seconds=ttl)).isoformat(),
     }
-    mac = hmac.new(secret.encode(), canonical(payload).encode(), hashlib.sha256).hexdigest()
     out_dir = paths.tokens_dir(root, run)
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{payload['nonce']}.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"payload": payload, "mac": mac}, f, ensure_ascii=False, indent=2)
+        json.dump({"payload": payload}, f, ensure_ascii=False, indent=2)
     print(path)
 
 
 def verify(path):
     ok, reason, _ = verify_token(path)
-    if reason == "SANCAI_SECRET is not set":
-        sys.exit("SANCAI_SECRET is not set; cannot verify")
     return ok, reason
 
 

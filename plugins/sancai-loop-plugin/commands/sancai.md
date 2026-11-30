@@ -8,9 +8,9 @@ argument-hint: "start <goal> | approve <escalation> | accept | status | abandon 
 You are the Sancai entrypoint. Before acting, load
 `${CLAUDE_PLUGIN_ROOT}/skills/sancai-loop/SKILL.md`.
 
-`SANCAI_SECRET` (or `SANCAI_CARD_SECRET`) must be exported outside the
-repository before any card or verifier token; without it the card/token steps
-fail closed.
+No secret or key setup is required. Human gates use Claude Code's native
+permission prompt plus the run state machine; cards and one-time tokens are
+integrity-checked files, not signed ones.
 
 ## Route
 
@@ -91,14 +91,30 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_requirements.py" select \
 ```
 
 `list` shows backlog TODOs; `status --json` shows accepted REQs. If the project
-has no accepted REQ yet, capture a TODO and ask the human to `promote` and
-`accept` it before `select`.
+has no accepted REQ yet, capture a TODO and ask the human to promote and accept
+it before `select`. Use the native-prompt wrapper — the human clicks Allow:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-promote \
+  --id TODO-001 --acceptance-file ac.txt
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-accept \
+  --id REQ-001
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-defer \
+  --id TODO-001 --reason-file why.txt
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-reject \
+  --id REQ-001 --reason-file why.txt
+```
+
+The permission prompt shows the target, title, priority, status, acceptance
+count or defer/reject reason, and a `ledger-frozen` warning when the ledger is
+frozen. Direct `sancai_requirements.py promote|accept|defer|reject` stays
+human-only and is denied to the agent.
 
 Rules:
 
 - Select only when an `accepted` REQ already covers the goal.
-- If no REQ covers it, capture a TODO and ask the human to `promote` and
-  `accept` it. **Never** promote or accept on the human's behalf.
+- If no REQ covers it, capture a TODO and ask the human to promote and accept
+  it. **Never** promote or accept on the human's behalf.
 - If the project has no ledger, a legacy intent without `requirements` is fine.
 - An unrelated discovery is captured with `--relation unrelated`; it never
   mutates the current intent.
@@ -345,8 +361,8 @@ recording `aligned` with choices that do not cover every signal.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" intent --run <run>
 ```
 
-Card creation requires `SANCAI_SECRET` or `SANCAI_CARD_SECRET`; without one,
-`sancai_card.py` fails closed instead of issuing an unsigned card.
+Card creation needs no secret. The card carries an integrity hash; the human
+gate is the permission prompt that follows.
 
 The card lists each acceptance command and its expected result. Those commands
 are what G0 will execute with a shell; the human is approving the exact commands
@@ -372,7 +388,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" record-intent \
 
 H1 is a contract gate, not proof of an irreversible action. The native
 `sancai_decide.py record-intent` entrypoint still asks the host for Allow, so a
-human is in the loop even when no signed card is used. For high-risk runs
+human is in the loop even when no card is used. For high-risk runs
 (`T3`/`T4`, or `SANCAI_REQUIRE_TTY_SIGN=1`), use the card + `sancai_decide.py
 sign` path; the PreToolUse hook turns it into the same permission prompt, so the
 human clicks Allow instead of copying a command:
@@ -452,10 +468,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" verifier-prepare \
   --run <run> --wo <WO-ID>
 ```
 
-Pass the printed `<token-id>:<secret>` pair to the verifier; it must use it as
-`--verifier-token` when writing the verdict. The file stores only a hash, so
-reading the token directory does not reveal the secret. Without a token,
-`write` fails closed.
+Pass the printed `<token-id>:<token-value>` pair to the verifier; it must use it
+as `--verifier-token` when writing the verdict. The file stores only a hash, so
+reading the token directory does not reveal the value. Without a token, `write`
+fails closed.
 
 Then spawn **`sancai-verifier`** as a fresh one-shot `Task`/`Agent` with the raw evidence + AC + diff (never the executor's narrative, and never a session that saw earlier work). The verifier writes its verdict through `sancai_verdict.py` with a fresh `--context-id` (different from the executor and its claim) and a `--prompt-hash`; a pass verdict carrying a blocker/critical finding is rejected.
 
@@ -578,15 +594,14 @@ Never reuse an approval card for another escalation or another round.
 sees the exact action and diff before clicking Allow:
 
 ```bash
-SANCAI_SECRET="<from keychain/env, never from the repo>" \
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" mint \
   --run <run> --action "<action>" --diff-sha "<sha>" --ttl 600
 ```
 
 6. Hand the token to the privileged executor. The agent cannot call
 `sancai_capability.py mint` directly; `sancai_decide.py mint` is the only path, and
-the hook forces the native permission prompt. If `SANCAI_SECRET` is not set, stop
-and report: the plugin is not a sandbox.
+the hook forces the native permission prompt. No secret is required; the plugin
+is not a sandbox.
 
 ---
 

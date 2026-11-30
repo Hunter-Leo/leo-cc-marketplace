@@ -305,13 +305,16 @@ def baseline_problems(root, run, run_data):
     return problems
 
 
-def _parse_acceptance(raw):
+def parse_acceptance(raw):
     if not raw:
-        return []
-    text = raw.strip()
+        raise ValueError("acceptance must be a non-empty JSON array or newline list")
+    text = str(raw).strip()
     if os.path.isfile(text):
-        with open(text, encoding="utf-8") as f:
-            text = f.read().strip()
+        try:
+            with open(text, encoding="utf-8") as f:
+                text = f.read().strip()
+        except OSError as exc:
+            raise ValueError(f"cannot read acceptance file {text}: {exc}") from exc
     try:
         value = json.loads(text)
     except json.JSONDecodeError:
@@ -319,7 +322,7 @@ def _parse_acceptance(raw):
     if isinstance(value, str):
         value = [value]
     if not isinstance(value, list) or not value:
-        sys.exit("acceptance must be a non-empty JSON array or newline list")
+        raise ValueError("acceptance must be a non-empty JSON array or newline list")
     out = []
     for i, item in enumerate(value, 1):
         if isinstance(item, dict):
@@ -329,9 +332,28 @@ def _parse_acceptance(raw):
             text_value = str(item)
             ac_id = f"AC-{i}"
         if not str(text_value).strip():
-            sys.exit("acceptance entries must have non-empty text")
+            raise ValueError("acceptance entries must have non-empty text")
         out.append({"id": str(ac_id), "text": str(text_value).strip()})
     return out
+
+
+def _parse_acceptance(raw):
+    if not raw:
+        return []
+    try:
+        return parse_acceptance(raw)
+    except ValueError as exc:
+        sys.exit(str(exc))
+
+
+def _reason_text(args):
+    if getattr(args, "reason_file", None):
+        try:
+            with open(args.reason_file, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError as exc:
+            sys.exit(f"cannot read reason file {args.reason_file}: {exc}")
+    return (args.reason or "").strip()
 
 
 def _active_run_selects(root, req_id):
@@ -463,7 +485,8 @@ def cmd_accept(args):
 def _transition_item(args, target, event):
     root = find_root()
     requirements, backlog = load_ledger(root)
-    if not args.reason.strip():
+    reason = _reason_text(args)
+    if not reason:
         sys.exit(f"{event} requires a non-empty reason")
     if args.id.startswith("TODO-"):
         item = backlog["items"].get(args.id)
@@ -483,7 +506,7 @@ def _transition_item(args, target, event):
         sys.exit(f"{args.id} is {item.get('status')}, cannot {event}")
     item["status"] = target
     item["updated_at"] = now()
-    _history(item, event, reason=args.reason.strip())
+    _history(item, event, reason=reason)
     save_ledger(root, requirements, backlog)
     print(f"{event} {args.id}")
 
@@ -667,15 +690,13 @@ def main():
     p.add_argument("req")
     p.set_defaults(func=cmd_accept)
 
-    p = sub.add_parser("defer")
-    p.add_argument("id")
-    p.add_argument("--reason", required=True)
-    p.set_defaults(func=cmd_defer)
-
-    p = sub.add_parser("reject")
-    p.add_argument("id")
-    p.add_argument("--reason", required=True)
-    p.set_defaults(func=cmd_reject)
+    for name in ("defer", "reject"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        reason = p.add_mutually_exclusive_group(required=True)
+        reason.add_argument("--reason")
+        reason.add_argument("--reason-file")
+        p.set_defaults(func=cmd_defer if name == "defer" else cmd_reject)
 
     p = sub.add_parser("select")
     p.add_argument("--run", required=True)

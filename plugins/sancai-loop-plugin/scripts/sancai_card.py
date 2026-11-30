@@ -594,7 +594,6 @@ def cmd_verify(root, run, card_id, as_json):
         print(f"created_at  : {card.get('created_at')}")
         print(f"used_at     : {card.get('used_at') or '—'}")
         print(f"card_hash   : {card.get('card_hash')}")
-        print(f"mac         : {card.get('mac') or '—'}")
         print("payload     :")
         print(json.dumps(card.get("payload"), ensure_ascii=False, indent=2))
         print("verification:")
@@ -668,7 +667,7 @@ def main():
             )
             for key in (
                 "card_id", "card_code", "card_hash", "tier",
-                "created_at", "used_at", "mac",
+                "created_at", "used_at",
             ):
                 card[key] = saved.get(key)
     if args.json:

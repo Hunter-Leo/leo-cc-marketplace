@@ -59,12 +59,19 @@ Items are never deleted; every transition appends to `history`.
 | capture a TODO | agent | `capture` |
 | list / read | agent | `list`, `status`, `blueprint` |
 | select accepted REQs into a run | agent | `select --run <run> --req REQ-…` |
-| promote TODO → REQ | **human** | `promote TODO-… --acceptance …` |
-| accept a REQ | **human** | `accept REQ-…` |
-| defer / reject | **human** | `defer <id> --reason …`, `reject <id> --reason …` |
+| promote TODO → REQ | **human** | `sancai_decide.py requirements-promote --id TODO-… --acceptance-file …` |
+| accept a REQ | **human** | `sancai_decide.py requirements-accept --id REQ-…` |
+| defer / reject | **human** | `sancai_decide.py requirements-defer|requirements-reject --id … --reason-file …` |
 
 The capability table denies agents direct `promote`, `accept`, `defer`, and
-`reject`. An agent that wants one of these must escalate; the human runs it.
+`reject`. The agent instead calls `sancai_decide.py requirements-*`; the
+`PreToolUse` hook turns that into the native permission prompt, so the human
+clicks Allow and no terminal copy/paste is needed. The prompt shows the target
+id, title, priority, status, acceptance count or reason, and a
+`ledger-frozen-in-<state>` warning when the run has frozen the ledger.
+
+`--reason` and `--acceptance` also accept inline text; the file variants avoid
+shell quoting problems and keep parentheses and punctuation intact.
 
 ### Ledger freeze during a run
 
@@ -141,6 +148,15 @@ python3 scripts/sancai_requirements.py reject TODO-002 --reason "duplicate"
 python3 scripts/sancai_requirements.py select --run 001-x --req REQ-001
 python3 scripts/sancai_requirements.py blueprint
 python3 scripts/sancai_requirements.py status --json
+
+# Human decisions through Claude Code's native permission prompt:
+python3 scripts/sancai_decide.py requirements-promote \
+  --id TODO-001 --acceptance-file ac.txt
+python3 scripts/sancai_decide.py requirements-accept --id REQ-001
+python3 scripts/sancai_decide.py requirements-defer \
+  --id REQ-001 --reason-file why.txt
+python3 scripts/sancai_decide.py requirements-reject \
+  --id TODO-002 --reason-file why.txt
 ```
 
 `--acceptance` accepts a JSON array, a file path, or a newline-separated list.

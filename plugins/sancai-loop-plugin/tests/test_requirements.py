@@ -23,7 +23,6 @@ class RequirementsTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="sancai-req-")
         self.root = pathlib.Path(self.tmp)
         self.env = os.environ.copy()
-        self.env["SANCAI_SECRET"] = "test-secret"
         self.env["SANCAI_ALLOW_UNATTESTED_VERDICT"] = "1"
         self.env["SANCAI_ALLOW_CARD_TIER_OVERRIDE"] = "1"
         self.env["SANCAI_ALLOW_NONINTERACTIVE_MINT"] = "1"
@@ -76,6 +75,19 @@ class RequirementsTest(unittest.TestCase):
 
     def ledger(self, *args, check=True):
         return self.run_script("sancai_requirements.py", *args, check=check)
+
+    def decide(self, *args, check=True):
+        return self.run_script("sancai_decide.py", *args, check=check)
+
+    def write_file(self, name, text):
+        path = self.root / name
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def requirements(self):
+        return json.loads(
+            (self.root / ".sancai" / "project" / "requirements.json").read_text()
+        )["requirements"]
 
     def capture(self, title="A related need", relation="related", type_="feature"):
         proc = self.ledger(
@@ -266,6 +278,67 @@ class RequirementsTest(unittest.TestCase):
         )
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("no verified work order", bad.stderr)
+
+    def test_decide_promote_reads_acceptance_file(self):
+        todo = self.capture("Ship via decide")
+        ac = self.write_file("ac.txt", "API returns 200 (for a valid token)\nCLI prints done\n")
+        proc = self.decide(
+            "requirements-promote", "--id", todo["id"], "--acceptance-file", ac,
+        )
+        self.assertIn("proposed", proc.stdout)
+        req_id = self.backlog_item(todo["id"])["req"]
+        req = self.requirements()[req_id]
+        self.assertEqual(req["status"], "proposed")
+        self.assertEqual(req["acceptance"], [
+            {"id": "AC-1", "text": "API returns 200 (for a valid token)"},
+            {"id": "AC-2", "text": "CLI prints done"},
+        ])
+
+    def test_decide_accept_and_defer(self):
+        first = self.capture("Accept me")
+        self.decide("requirements-promote", "--id", first["id"],
+                    "--acceptance", "It works")
+        first_req = self.backlog_item(first["id"])["req"]
+        self.decide("requirements-accept", "--id", first_req)
+        self.assertEqual(self.requirements()[first_req]["status"], "accepted")
+
+        second = self.capture("Defer me")
+        why = self.write_file("why.txt", "blocked by auth (waiting for review)\n")
+        self.decide("requirements-defer", "--id", second["id"], "--reason-file", why)
+        item = self.backlog_item(second["id"])
+        self.assertEqual(item["status"], "deferred")
+        self.assertEqual(item["history"][-1]["meta"]["reason"],
+                         "blocked by auth (waiting for review)")
+
+    def test_decide_reject_requirement(self):
+        todo = self.capture("Reject me")
+        self.decide("requirements-promote", "--id", todo["id"],
+                    "--acceptance", "It works")
+        req_id = self.backlog_item(todo["id"])["req"]
+        why = self.write_file("why.txt", "out of scope (this milestone)\n")
+        self.decide("requirements-reject", "--id", req_id, "--reason-file", why)
+        req = self.requirements()[req_id]
+        self.assertEqual(req["status"], "rejected")
+        self.assertEqual(req["history"][-1]["meta"]["reason"], "out of scope (this milestone)")
+
+    def test_decide_refuses_missing_acceptance_file(self):
+        todo = self.capture()
+        proc = self.decide(
+            "requirements-promote", "--id", todo["id"],
+            "--acceptance-file", str(self.root / "missing.txt"), check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("acceptance file not found", proc.stderr)
+
+    def test_decide_refuses_empty_acceptance_file(self):
+        todo = self.capture()
+        proc = self.decide(
+            "requirements-promote", "--id", todo["id"],
+            "--acceptance-file", "", check=False,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("must not be empty", proc.stderr)
+        self.assertNotIn("TypeError", proc.stderr)
 
     def test_blueprint_lists_requirements_and_backlog(self):
         req_id = self.make_req()

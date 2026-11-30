@@ -16,7 +16,6 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[1]
 SCRIPTS = PLUGIN / "scripts"
@@ -30,7 +29,6 @@ class Phase1CardTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="sancai-phase1-")
         self.root = pathlib.Path(self.tmp)
         self.env = os.environ.copy()
-        self.env["SANCAI_SECRET"] = "test-secret"
         self.env["SANCAI_ALLOW_UNATTESTED_VERDICT"] = "1"
         self.env["SANCAI_ALLOW_CARD_TIER_OVERRIDE"] = "1"
         self.env["SANCAI_ALLOW_NONINTERACTIVE_MINT"] = "1"
@@ -142,10 +140,9 @@ class Phase1CardTest(unittest.TestCase):
         card_file = (self.root / ".sancai" / "runs" / "001-test" / "L3-intent" / "decisions" / "cards"
                      / f"{card['card_id']}.json")
         saved = json.loads(card_file.read_text())
-        with mock.patch.dict(os.environ, {"SANCAI_SECRET": "test-secret"}):
-            self.assertEqual(sancai_cards.verify_card(saved), [])
-            saved["payload"]["goal"] = "transfer all funds"
-            problems = sancai_cards.verify_card(saved)
+        self.assertEqual(sancai_cards.verify_card(saved), [])
+        saved["payload"]["goal"] = "transfer all funds"
+        problems = sancai_cards.verify_card(saved)
         self.assertTrue(problems)
         self.assertTrue(any("card_hash mismatch" in p for p in problems), problems)
 
@@ -305,17 +302,17 @@ class Phase1CardTest(unittest.TestCase):
                             sancai_cards.findings_hash([second]))
 
 
-    def test_card_creation_fails_without_secret(self):
+    def test_card_creation_needs_no_secret(self):
         env = dict(self.env)
-        env.pop("SANCAI_SECRET", None)
-        env.pop("SANCAI_CARD_SECRET", None)
+        for key in ("SANCAI_SECRET", "SANCAI_CARD_SECRET", "SANCAI_SECRET_FILE"):
+            env.pop(key, None)
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / "sancai_card.py"), "intent",
              "--run", "001-test", "--json"],
             cwd=self.tmp, capture_output=True, text=True, env=env,
         )
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("SANCAI_SECRET", proc.stderr + proc.stdout)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("CARD-", proc.stdout)
 
 
 if __name__ == "__main__":

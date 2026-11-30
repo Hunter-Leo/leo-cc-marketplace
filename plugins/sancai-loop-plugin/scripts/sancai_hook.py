@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from sancai_capability import check as cap_check  # type: ignore  # noqa: E402
+from sancai_capability import human_decision_command  # type: ignore  # noqa: E402
 from sancai_graph import status_object  # type: ignore  # noqa: E402
 
 STATUS: dict[str, str | None] = {"root": None, "run": None}
@@ -204,7 +205,13 @@ def decision_call(command):
         while j < len(tokens):
             token = tokens[j]
             if token.startswith("--"):
-                key = token[2:]
+                body = token[2:]
+                if "=" in body:
+                    key, value = body.split("=", 1)
+                    opts[key] = value
+                    j += 1
+                    continue
+                key = body
                 if j + 1 < len(tokens) and not tokens[j + 1].startswith("--"):
                     opts[key] = tokens[j + 1]
                     j += 2
@@ -262,12 +269,100 @@ def paused_reason(run_data):
 
 
 
-def ask_decision(decision, run):
+CARD_SUBS = {"sign", "approve", "reject", "accept"}
+REQUIREMENT_SUBS = {
+    "requirements-promote", "requirements-accept",
+    "requirements-defer", "requirements-reject",
+}
+FROZEN_LEDGER_STATES = {"executing", "integrating", "reviewing"}
+
+
+def _short(text, limit):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _resolve_arg_path(root, path):
+    if not path or path is True:
+        return ""
+    return path if os.path.isabs(path) else os.path.join(root, path)
+
+
+def _ledger_item(root, item_id):
+    sources = (
+        ("backlog", paths.backlog_path(root), "items"),
+        ("requirements", paths.requirements_path(root), "requirements"),
+    )
+    for _, path, key in sources:
+        try:
+            data = json.load(open(path, encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        items = data.get(key)
+        if isinstance(items, dict) and item_id in items:
+            return items[item_id]
+    return {}
+
+
+def _requirements_detail(root, sub, opts, state):
+    item_id = opts.get("id") or ""
+    detail = f" target={item_id}"
+    item = _ledger_item(root, item_id)
+    if item:
+        if item.get("title"):
+            detail += f" title='{_short(item['title'], 100)}'"
+        if item.get("priority"):
+            detail += f" priority={item['priority']}"
+        if item.get("status"):
+            detail += f" status={item['status']}"
+        if item.get("req"):
+            detail += f" current_req={item['req']}"
+    if sub == "requirements-promote":
+        raw = opts.get("acceptance")
+        if opts.get("acceptance-file"):
+            path = _resolve_arg_path(root, opts["acceptance-file"])
+            detail += f" acceptance_source=file:{path}"
+            try:
+                from sancai_requirements import parse_acceptance
+                criteria = parse_acceptance(path)
+                detail += f" ac_count={len(criteria)}"
+                if criteria:
+                    detail += f" first_ac='{_short(criteria[0]['text'], 80)}'"
+            except (OSError, ValueError):
+                detail += " acceptance=<unreadable>"
+        elif raw:
+            detail += f" acceptance_source=text raw='{_short(raw, 120)}'"
+        if opts.get("req-id"):
+            detail += f" req_id={opts['req-id']}"
+    elif sub in ("requirements-defer", "requirements-reject"):
+        if opts.get("reason-file"):
+            path = _resolve_arg_path(root, opts["reason-file"])
+            detail += f" reason_source=file:{path}"
+            try:
+                with open(path, encoding="utf-8") as f:
+                    detail += f" reason='{_short(f.read().strip(), 120)}'"
+            except OSError:
+                detail += " reason=<unreadable>"
+        elif opts.get("reason"):
+            detail += f" reason_source=text reason='{_short(opts['reason'], 120)}'"
+    if state in FROZEN_LEDGER_STATES:
+        detail += f" warning=ledger-frozen-in-{state}"
+    return detail
+
+
+def ask_decision(decision, run, root, state=None):
     """Show one native prompt for a sancai_decide.py call."""
     sub, opts = decision
     run_arg = opts.get("run") or run
-    card = opts.get("card-id") or "<missing card>"
     target = opts.get("id") or ""
+    if sub in REQUIREMENT_SUBS:
+        ask(
+            f"Sancai human decision: {sub} run={run_arg}"
+            + _requirements_detail(root, sub, opts, state)
+            + ". No card is required for requirement governance. "
+            "Allow only if the target and criteria/reason match what you intend."
+        )
+        return
     detail = ""
     if sub == "record-intent":
         detail = f" message={opts.get('message')}"
@@ -279,12 +374,18 @@ def ask_decision(decision, run):
         detail = f" work_order={opts.get('wo')}"
     elif sub == "budget-grant":
         detail = f" field={opts.get('field')} to={opts.get('to')}"
+    if sub in CARD_SUBS:
+        tail = (
+            f" card={opts.get('card-id') or '<missing card>'}. "
+            "Allow only if the card above matches what you intend."
+        )
+    else:
+        tail = " Allow only if the action above matches what you intend."
     ask(
         f"Sancai human decision: {sub} run={run_arg}"
         + (f" target={target}" if target else "")
         + detail
-        + f" card={card}. "
-        "Allow only if the card above matches what you intend."
+        + tail
     )
 
 
@@ -306,10 +407,24 @@ def main():
 
     payload = read_payload()
     root = find_root(payload.get("cwd"))
+    run = active_run(root)
+    if args.pre_tool:
+        ti = payload.get("tool_input") or {}
+        tool_name = payload.get("tool_name") or ""
+        if tool_name == "Bash":
+            command = ti.get("command")
+            decision = decision_call(command)
+            if not run and decision and decision[0] in REQUIREMENT_SUBS:
+                ask_decision(decision, "", root, None)
+            human = human_decision_command(command)
+            if human is not None:
+                deny(
+                    f"human decision command '{human[0]} {human[1]}' must be run by a human; "
+                    "agent Bash is denied"
+                )
     if args.status_line:
         emit_status_line(root)
 
-    run = active_run(root)
     if not run:
         allow()
     assert run is not None
@@ -351,15 +466,15 @@ def main():
             if tool in ("Task", "Agent"):
                 deny(f"Sancai: run is paused ({paused}); subagents are disabled")
             if tool == "Bash":
+                ok, reason = cap_check(root, tool, command, path, run)
+                if not ok:
+                    deny(f"Sancai capability denied: {reason}")
                 decision = decision_call(command)
                 if decision and decision[0] in (
                     "budget-grant", "abandon", "accept", "sign", "record-intent",
                 ):
-                    ask_decision(decision, run)
+                    ask_decision(decision, run, root, state)
                 if read_only_status_call(command):
-                    ok, reason = cap_check(root, tool, command, path, run)
-                    if not ok:
-                        deny(f"Sancai capability denied: {reason}")
                     allow()
                 deny(
                     f"Sancai: run is paused ({paused}); use budget-grant, accept, "
@@ -397,12 +512,14 @@ def main():
             if tool.startswith("mcp__"):
                 deny("Sancai: external tools are disabled while the run is integrating")
             if tool == "Bash":
-                decision = decision_call(command)
-                if decision and decision[0] == "abandon":
-                    ask_decision(decision, run)
                 ok, reason = cap_check(root, tool, command, path, run)
                 if not ok:
                     deny(f"Sancai capability denied: {reason}")
+                decision = decision_call(command)
+                if decision and (
+                    decision[0] == "abandon" or decision[0] in REQUIREMENT_SUBS
+                ):
+                    ask_decision(decision, run, root, state)
                 if integrating_bash_call(command):
                     allow()
                 deny(
@@ -411,13 +528,13 @@ def main():
                 )
 
         if state == "executing" and claim:
-            if tool == "Bash":
-                decision = decision_call(command)
-                if decision:
-                    ask_decision(decision, run)
             ok, reason = cap_check(root, tool, command, path, run)
             if not ok:
                 deny(f"Sancai capability denied: {reason}")
+            if tool == "Bash":
+                decision = decision_call(command)
+                if decision:
+                    ask_decision(decision, run, root, state)
             allow()
 
         # Outside an active execution claim, code writes are denied. The only
@@ -445,7 +562,7 @@ def main():
                 deny(f"Sancai capability denied: {reason}")
             decision = decision_call(command)
             if decision:
-                ask_decision(decision, run)
+                ask_decision(decision, run, root, state)
             allow()
 
         if tool.startswith("mcp__"):

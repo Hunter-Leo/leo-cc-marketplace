@@ -17,7 +17,6 @@ class BaseGovernanceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="sancai-governance-")
         self.env = os.environ.copy()
-        self.env["SANCAI_SECRET"] = "test-secret"
         self.env["SANCAI_ALLOW_UNATTESTED_VERDICT"] = "1"
         self.env["SANCAI_ALLOW_CARD_TIER_OVERRIDE"] = "1"
         self.env["SANCAI_ALLOW_NONINTERACTIVE_MINT"] = "1"

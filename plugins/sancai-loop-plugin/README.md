@@ -8,14 +8,11 @@ For the complete design narrative, read the [Sancai Loop design book](../../docs
 
 ## Quick start
 
-Before the first card or verifier token, export a secret outside the repository:
+No secret or key setup is required. Human gates use Claude Code's native
+permission prompt plus the run state machine; cards and one-time tokens are
+ordinary files whose integrity hash detects accidental edits.
 
-```bash
-export SANCAI_SECRET="$(cat ~/.config/sancai/secret 2>/dev/null || openssl rand -hex 32)"
-```
-
-Cards and verifier tokens fail closed without it. Then humans only need one
-entrypoint and five subcommands:
+Humans only need one entrypoint and five subcommands:
 
 ```bash
 # 1. Sign an intent and run the loop automatically
@@ -256,10 +253,10 @@ Mechanisms:
 
 - **Single-use card.** A consumed card cannot be replayed; each decision needs a
   freshly rendered card.
-- **Signed payload.** `sancai_cards.py` HMAC-signs the payload (`SANCAI_SECRET` /
-  `SANCAI_CARD_SECRET`); editing the goal, escalation evidence, WO states, gate
-  results, or findings fails verification. If neither variable is set, card
-  creation and verification fail closed.
+- **Integrity-checked payload.** `sancai_cards.py` hashes the payload; editing
+  the goal, escalation evidence, WO states, gate results, or findings fails
+  verification. Cards are not signed: the human gate is the native permission
+  prompt, not a secret.
 - **Live-state binding.** `sign`/`approve`/`reject`/`accept` also check the
   current state still matches the card payload, so a stale card cannot approve
   a changed action.
@@ -292,8 +289,13 @@ wrong, tampered, stale, or already-used pair fails closed.
   the card pair. No terminal copy/paste is required. `sancai_human.py` remains the
   T4 / terminal-only path when a real TTY process is mandatory.
 - **Mint uses the same prompt.** `sancai_decide.py mint` asks before minting a
-  one-time token; the prompt shows the exact action and diff. `SANCAI_SECRET` is
-  still required.
+  one-time token; the prompt shows the exact action and diff.
+- **Requirement governance uses the same prompt.** `sancai_decide.py
+  requirements-promote|accept|defer|reject` asks through the native prompt and
+  shows the target item, acceptance count or reason, and a `ledger-frozen`
+  warning when the run has frozen the ledger. Direct
+  `sancai_requirements.py promote|accept|defer|reject` remains human-only and is
+  denied to the agent.
 - **Decision latency.** Every decision stores `latency_seconds` on the intent
   approval, escalation record, and `outcome`, and appends it to
   `events.jsonl`.
@@ -405,7 +407,7 @@ A 13-scenario adversarial audit found 7 P0 issues; all have a mechanism now:
 | P0 | Mechanism |
 |---|---|
 | Bash prefix bypass | `shlex` parsing, metacharacter rejection, argv-level allowlist, git index checks |
-| agent self-mints token | `sancai_capability.py mint` is denied to the executor; only `sancai_decide.py mint` is allowed, and the hook forces the native permission prompt; `SANCAI_SECRET` is required |
+| agent self-mints token | `sancai_capability.py mint` is denied to the executor; only `sancai_decide.py mint` is allowed, and the hook forces the native permission prompt |
 | token reuse | token is renamed `.used` on first use; reuse is detected |
 | state machine trusts caller | `sign` snapshot; `executing` needs signed intent; `reviewing` needs all WOs verified |
 | verifier independence self-reported | `--context-id` must differ from executor/claim; prompt hash, read-only, evidence hash checked |
@@ -417,7 +419,6 @@ Residual trust boundaries (read this before relying on it):
 - This is **not a sandbox**. Bash policy is best-effort; build/test scripts can execute arbitrary repo code.
 - H1 is a UX/contract gate, not cryptographic proof that a human approved. High-risk repos should set `SANCAI_REQUIRE_TTY_SIGN=1` and use `sancai_human.py sign` in a terminal; irreversible actions require the native-prompt `mint` path.
 - Verifier independence is self-asserted context, not process attestation.
-- `SANCAI_SECRET` in the environment is readable by same-user processes; use a secret manager in production.
 - The threat model is mistakes and agent overreach by the same user, not a compromised same-user process or a malicious MCP server.
 
 ### Human-side fool-proofing

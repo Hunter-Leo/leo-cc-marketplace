@@ -22,6 +22,10 @@ usage:
                          [--ack-findings] [--disposition defer:WO-005]
   sancai_decide.py abandon --run R --reason "..."
   sancai_decide.py mint    --run R --action "..." --diff-sha ... --ttl 600
+  sancai_decide.py requirements-promote --id TODO-001 --acceptance-file ac.txt
+  sancai_decide.py requirements-accept  --id REQ-001
+  sancai_decide.py requirements-defer   --id TODO-001 --reason-file why.txt
+  sancai_decide.py requirements-reject  --id REQ-001 --reason-file why.txt
 """
 import argparse
 import os
@@ -42,6 +46,60 @@ def _session(value):
         or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
         or os.environ.get("CLAUDE_SESSION_ID", "")
     )
+
+
+def _input_file_error(path, label):
+    if not os.path.isfile(path):
+        return f"{label} not found: {path}"
+    return ""
+
+
+def _requirements_decide(args):
+    action = args.cmd.split("-", 1)[1]
+    forwarded = [args.id]
+    if action == "promote":
+        if args.acceptance_file is not None:
+            if not args.acceptance_file:
+                print("sancai_decide.py: --acceptance-file must not be empty", file=sys.stderr)
+                return 2
+            problem = _input_file_error(args.acceptance_file, "acceptance file")
+            if problem:
+                print(f"sancai_decide.py: {problem}", file=sys.stderr)
+                return 2
+            forwarded += ["--acceptance", args.acceptance_file]
+        elif args.acceptance is not None:
+            forwarded += ["--acceptance", args.acceptance]
+        else:
+            print(
+                "sancai_decide.py: one of --acceptance or --acceptance-file is required",
+                file=sys.stderr,
+            )
+            return 2
+        if args.req_id:
+            forwarded += ["--id", args.req_id]
+        if args.title:
+            forwarded += ["--title", args.title]
+        if args.priority:
+            forwarded += ["--priority", args.priority]
+    elif action in ("defer", "reject"):
+        if args.reason_file is not None:
+            if not args.reason_file:
+                print("sancai_decide.py: --reason-file must not be empty", file=sys.stderr)
+                return 2
+            problem = _input_file_error(args.reason_file, "reason file")
+            if problem:
+                print(f"sancai_decide.py: {problem}", file=sys.stderr)
+                return 2
+            forwarded += ["--reason-file", args.reason_file]
+        elif args.reason is not None:
+            forwarded += ["--reason", args.reason]
+        else:
+            print(
+                "sancai_decide.py: one of --reason or --reason-file is required",
+                file=sys.stderr,
+            )
+            return 2
+    return _run("sancai_requirements.py", action, forwarded)
 
 
 def main(argv=None):
@@ -108,6 +166,29 @@ def main(argv=None):
     p.add_argument("--diff-sha", required=True)
     p.add_argument("--ttl", type=int, default=600)
 
+    p = sub.add_parser(
+        "requirements-promote", help="promote a backlog item after the native prompt"
+    )
+    p.add_argument("--id", required=True)
+    acceptance = p.add_mutually_exclusive_group(required=True)
+    acceptance.add_argument("--acceptance-file")
+    acceptance.add_argument("--acceptance")
+    p.add_argument("--req-id")
+    p.add_argument("--title")
+    p.add_argument("--priority")
+
+    p = sub.add_parser(
+        "requirements-accept", help="accept a proposed requirement after the native prompt"
+    )
+    p.add_argument("--id", required=True)
+
+    for name in ("requirements-defer", "requirements-reject"):
+        p = sub.add_parser(name, help=f"{name.split('-', 1)[1]} a ledger item")
+        p.add_argument("--id", required=True)
+        reason = p.add_mutually_exclusive_group(required=True)
+        reason.add_argument("--reason-file")
+        reason.add_argument("--reason")
+
     args = ap.parse_args(argv)
     if args.cmd == "mint":
         env = os.environ.copy()
@@ -124,6 +205,9 @@ def main(argv=None):
             ],
             env=env,
         )
+
+    if args.cmd.startswith("requirements-"):
+        return _requirements_decide(args)
 
     if args.cmd == "abandon":
         return _run("sancai_state.py", "abandon", [

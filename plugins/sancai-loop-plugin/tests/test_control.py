@@ -39,7 +39,6 @@ class ControlIntegrationTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="sancai-control-")
         self.env = os.environ.copy()
         self.env.update({
-            "SANCAI_SECRET": "test-secret",
             "SANCAI_ALLOW_UNATTESTED_VERDICT": "1",
             "SANCAI_ALLOW_CARD_TIER_OVERRIDE": "1",
         })

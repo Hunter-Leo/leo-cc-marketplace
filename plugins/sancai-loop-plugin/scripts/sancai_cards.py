@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Card authenticity primitives for Sancai human interaction cards.
+"""Card primitives for Sancai human interaction cards.
 
 A card is a harness-owned object that binds a human decision to a stable
 payload. The renderer stores it under .sancai/runs/<run>/L3-intent/decisions/cards/<card_id>.json;
 a human-facing command later consumes it exactly once.
 
-The MAC is optional: without SANCAI_SECRET (or SANCAI_CARD_SECRET) cards still
-carry an integrity hash, but a compromised agent could recompute it. The MAC
-raises the bar only when the agent cannot read the secret.
+Cards are integrity-checked, not signed: the card hash detects accidental or
+casual edits, while the actual human gate is Claude Code's native permission
+prompt. There is no secret to configure.
 """
 import datetime
 import hashlib
-import hmac
 import json
 import math
 import os
@@ -58,10 +57,6 @@ def sha256_hex(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def card_secret():
-    return os.environ.get("SANCAI_SECRET") or os.environ.get("SANCAI_CARD_SECRET") or None
-
-
 def card_dir(root, run):
     return paths.cards_dir(root, run)
 
@@ -96,15 +91,6 @@ def _signed_object(card):
     }
 
 
-def _mac_for(card_hash):
-    secret = card_secret()
-    if not secret:
-        return None
-    return hmac.new(
-        secret.encode("utf-8"), card_hash.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-
-
 def make_card(root, run, kind, payload, options, tier="T2"):
     if kind not in CARD_KINDS:
         raise CardError(f"invalid card kind: {kind!r}")
@@ -115,10 +101,6 @@ def make_card(root, run, kind, payload, options, tier="T2"):
         and os.environ.get("SANCAI_ALLOW_CARD_TIER_OVERRIDE") != "1"
     ):
         tier = "T2"
-    if not card_secret():
-        raise CardError(
-            "SANCAI_SECRET or SANCAI_CARD_SECRET is required to issue a card"
-        )
     if options is None:
         options = []
 
@@ -135,7 +117,6 @@ def make_card(root, run, kind, payload, options, tier="T2"):
     }
     card_hash = sha256_hex(canonical(signed))
     card_code = sha256_hex(card_hash)[:8]
-    mac = _mac_for(card_hash)
     card = {
         "card_id": card_id,
         "run": run,
@@ -146,7 +127,6 @@ def make_card(root, run, kind, payload, options, tier="T2"):
         "options": options,
         "card_hash": card_hash,
         "card_code": card_code,
-        "mac": mac,
         "used_at": None,
     }
     _atomic_save(card_path(root, run, card_id), card)
@@ -230,8 +210,6 @@ def verify_card(card, expected_payload=None):
     problems = []
     if not isinstance(card, dict):
         return ["card is not a JSON object"]
-    if not card_secret():
-        return ["card secret is not set; refusing to verify an unsigned card"]
 
     if "kind" in card and card.get("kind") not in CARD_KINDS:
         problems.append(f"unknown kind: {card.get('kind')!r}")
@@ -246,14 +224,6 @@ def verify_card(card, expected_payload=None):
         problems.append("card_code mismatch")
     if card.get("card_id") and not CARD_ID_RE.match(str(card.get("card_id"))):
         problems.append(f"invalid card id: {card.get('card_id')!r}")
-
-    mac = card.get("mac")
-    if mac:
-        expected_mac = _mac_for(recomputed_hash)
-        if expected_mac is None:
-            problems.append("card carries a mac but no SANCAI_SECRET/SANCAI_CARD_SECRET is set")
-        elif not hmac.compare_digest(str(mac), expected_mac):
-            problems.append("mac mismatch: card was not issued by this harness")
 
     if expected_payload is not None:
         if not isinstance(card.get("payload"), dict) and not isinstance(

@@ -84,10 +84,6 @@ def parse_finding(raw):
 
 
 
-def _canonical(payload):
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
-
-
 def _evidence_sha(root, run, wo):
     evidence_path = os.path.join(paths.evidence_dir(root, run), f"{wo}.json")
     if not os.path.isfile(evidence_path):
@@ -109,19 +105,10 @@ def _token_path(root, run, token_id):
     return os.path.join(_verifier_dir(root, run), f"{token_id}.json")
 
 
-def _token_mac(secret, payload):
-    return hmac.new(
-        secret.encode("utf-8"), _canonical(payload).encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-
-
 def cmd_prepare(args):
     root = find_root()
     validate_id(args.run, "run")
     validate_id(args.wo, "work order")
-    secret = os.environ.get("SANCAI_SECRET") or os.environ.get("SANCAI_CARD_SECRET")
-    if not secret:
-        sys.exit("SANCAI_SECRET is required to prepare a verifier token")
     run_data = load(paths.run_path(root, args.run))
     if run_data.get("state") in ("accepted", "abandoned"):
         sys.exit(f"cannot prepare a verifier token for a {run_data['state']} run")
@@ -142,7 +129,7 @@ def cmd_prepare(args):
         "created_at": now(),
         "token_hash": hashlib.sha256(token_value.encode()).hexdigest(),
     }
-    token = {"token_id": token_id, "payload": payload, "mac": _token_mac(secret, payload), "used_at": None}
+    token = {"token_id": token_id, "payload": payload, "used_at": None}
     os.makedirs(_verifier_dir(root, args.run), exist_ok=True)
     save(_token_path(root, args.run, token_id), token)
     print(f"{token_id}:{token_value}")
@@ -150,24 +137,19 @@ def cmd_prepare(args):
 
 def _consume_verifier_token(root, run, token_arg, wo, evidence_sha):
     if ":" not in token_arg:
-        sys.exit("verifier token must be <token-id>:<secret>")
+        sys.exit("verifier token must be <token-id>:<token-value>")
     token_id, token_value = token_arg.split(":", 1)
     validate_id(token_id, "verifier token")
     path = _token_path(root, run, token_id)
     if not os.path.isfile(path):
         sys.exit(f"verifier token not found: {token_id}")
     token = load(path)
-    secret = os.environ.get("SANCAI_SECRET") or os.environ.get("SANCAI_CARD_SECRET")
-    if not secret:
-        sys.exit("SANCAI_SECRET is required to verify a verifier token")
     payload = token.get("payload") or {}
-    if not hmac.compare_digest(str(token.get("mac", "")), _token_mac(secret, payload)):
-        sys.exit("verifier token mac mismatch")
     if not hmac.compare_digest(
         hashlib.sha256(token_value.encode()).hexdigest(),
         str(payload.get("token_hash", "")),
     ):
-        sys.exit("verifier token secret mismatch")
+        sys.exit("verifier token value mismatch")
     if payload.get("run") != run or payload.get("wo") != wo:
         sys.exit("verifier token does not match this run/work order")
     if payload.get("evidence_sha") != evidence_sha:

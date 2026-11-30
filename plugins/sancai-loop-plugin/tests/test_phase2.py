@@ -20,7 +20,6 @@ class Phase2Test(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="sancai-phase2-")
         self.root = pathlib.Path(self.tmp)
         self.env = os.environ.copy()
-        self.env["SANCAI_SECRET"] = "test-secret"
         self.env["SANCAI_ALLOW_UNATTESTED_VERDICT"] = "1"
         self.env["SANCAI_ALLOW_CARD_TIER_OVERRIDE"] = "1"
         self.env["SANCAI_ALLOW_NONINTERACTIVE_MINT"] = "1"

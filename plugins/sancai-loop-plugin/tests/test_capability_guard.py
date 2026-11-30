@@ -8,7 +8,6 @@ context instead of blocking the write.
 Run:
   python3 -m unittest discover -s plugins/sancai-loop-plugin/tests -v
 """
-import os
 import pathlib
 import sys
 import tempfile
@@ -80,6 +79,46 @@ class CapabilityGuardTest(unittest.TestCase):
 
     def test_verdict_list_allowed(self):
         self.allow(f"python3 {self.script('sancai_verdict.py')} list")
+
+    def test_requirements_promote_direct_denied(self):
+        self.deny(
+            f"python3 {self.script('sancai_requirements.py')} promote TODO-001 "
+            "--acceptance '[\"x\"]'"
+        )
+
+    def test_requirements_accept_direct_denied(self):
+        self.deny(f"python3 {self.script('sancai_requirements.py')} accept REQ-001")
+
+    def test_decide_requirements_promote_allowed(self):
+        self.allow(
+            f"python3 {self.script('sancai_decide.py')} requirements-promote "
+            "--id TODO-001 --acceptance-file /tmp/ac.txt"
+        )
+
+    def test_acceptance_path_with_parentheses_is_shell_denied(self):
+        ok, reason = sancai_capability.check(
+            self.root, "Bash",
+            f"python3 {self.script('sancai_decide.py')} requirements-promote "
+            "--id TODO-001 --acceptance-file '/tmp/ac (1).txt'",
+        )
+        self.assertFalse(ok)
+        self.assertIn("shell metacharacters", reason)
+
+    def test_human_decision_command_detects_requirements(self):
+        command = (
+            f"python3 {self.script('sancai_requirements.py')} promote TODO-001 "
+            "--acceptance ok"
+        )
+        self.assertEqual(
+            sancai_capability.human_decision_command(command),
+            ("sancai_requirements.py", "promote"),
+        )
+        self.assertIsNone(
+            sancai_capability.human_decision_command(
+                f"python3 {self.script('sancai_decide.py')} requirements-promote "
+                "--id TODO-001 --acceptance ok"
+            )
+        )
 
 
 if __name__ == "__main__":
