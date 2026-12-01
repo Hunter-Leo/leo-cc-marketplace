@@ -27,7 +27,7 @@ Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-
 | target branch HEAD contains the merge commit | `git merge-base --is-ancestor <branch> <target>` exit 0 |
 | tests pass after merge | run the full test suite on the merged HEAD, exit 0 |
 
-Executor: the user, or a PM with explicit user authorization. Teammates must not push or merge to trunk (R-8).
+Executor: the user, or the PM acting under a grant (R-8). Merging into `main`/`dev` needs a grant; merging into the run's own `feat/*` branch does not. Teammates never merge or push (R-8).
 Approved evidence must exist before merging; merging directly without approval → process failure.
 Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to merged`.
 

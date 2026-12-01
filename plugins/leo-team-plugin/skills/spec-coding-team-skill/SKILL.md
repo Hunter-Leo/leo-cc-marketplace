@@ -24,8 +24,8 @@ description: "This skill should be used when the user asks to run a multi-agent,
 3. **Never withhold information.**
    Upstream artifacts must be written to disk; they must not exist only in the PM's context or the spawn prompt.
    ❌ Counterexample: PM writes "the research conclusion is X" in the spawn prompt, but there is no `research.md` on disk.
-4. **Never terminate early.**
-   While waiting for a teammate, do not analyze on your own, do not draw conclusions for it, do not act first and report later.
+4. **Never conclude on the teammate's behalf — but never burn turns waiting.**
+   While a teammate is working, do not analyze on its behalf, do not issue its verdict, do not act first and report later. Waiting is **not** an activity: end the turn and let the `SubagentStop` hook wake you. Polling loops (`for i in $(seq …); do …; sleep 5; done`) are forbidden; use `flow.sh await --unit <U-ID> --until <state>` when you must block inside one call.
    ❌ Counterexample: reviewer has not reported back, PM looks at the diff, thinks it is fine, and advances the unit to `approved`.
 5. **Never self-declare completion.**
    A unit must pass through `approved` → `merged` → `verified` in order, and `check-team-complete.sh` must output `OK`.
@@ -72,6 +72,8 @@ N6 Verification (approved → merged → verified)
 # Role quick-reference table
 
 PM is the main session; it does not spawn and is not counted as a role. Role files live at the plugin root: `${CLAUDE_PLUGIN_ROOT}/agents/spec-<role>.md`.
+
+**Spawn names are namespaced.** The `name:` inside a role file is bare (`spec-executor`), but the Agent tool only knows the registered name. Always spawn with the plugin prefix — `leo-team-plugin:spec-executor`, `leo-team-plugin:spec-reviewer`, … . Spawning the bare name fails with `Agent type 'spec-executor' not found`.
 
 | Role | archetype | Lifecycle | Exclusive artifacts | Write permission |
 |---|---|---|---|---|
@@ -150,6 +152,28 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" recover` | releases a stale claim; `mission=blocked` → `planning`/`executing` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" status` | outputs mission/round/units/claim/blockers/next |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" checkpoint --note "<text>"` | writes a snapshot to `.team/<run>/snapshots/` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit set-files --unit <U-ID> --files "<glob,glob>"` | replaces a unit's `owned_files`; the only supported way to repartition (hand-editing `flow.json` breaks the digest) |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit split --unit <U-ID> --into <U-ID> --files "<glob,glob>"` | moves part of a unit's files into a new unit |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit move-file --from <U-ID> --to <U-ID> --file <glob>` | reassigns a single file between units |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope request --unit <U-ID> --file <path> --reason "<why>"` | asks for a write path outside the unit's lane; the user confirms, then `scope grant --id S-00N` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope grant|revoke|list …` | governs scope grants (revocable, not one-time) |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant request --scope push|merge|force_push|tag --branch <b> [--remote origin]` | asks for a branch action the policy ladder marks `grant`; the user confirms, then `grant approve --id G-00N --evidence "<user's words>"` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant approve|revoke|list …` | grants are one-time and expire (`--ttl-minutes`, default 15) |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" await --unit <U-ID> --until <state> [--timeout <s>]` | blocks inside one call until a unit reaches a state (cap 110s); replaces sleep-polling |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" lease acquire|renew|release|list [--session <id>]` | prevents two Claude sessions from driving the same run |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" verify-state [--repair]` | checks `seq`/`digest`; reports or re-stamps a hand-edited `flow.json` |
+
+## Branch authority
+
+`git push` is governed by a ladder in `scripts/policy.json`, evaluated per branch tier — not by ad-hoc prose rules.
+
+| Tier | Branches | push | merge | force_push |
+|---|---|---|---|---|
+| work | `feat/*` `fix/*` `sancai/*` `chore/*` `docs/*` `test/*` | auto | auto | auto |
+| integration | `dev` `develop` `integration` `release/*` | auto | grant | grant |
+| protected | `main` `master` `prod/*` `production` | grant | grant | deny |
+
+The PM **may push its own `feat/<run>` branch without asking**. Anything the ladder marks `grant` needs a one-time, 15-minute grant approved by the user; the deny message always carries the exact `next:` command to request it. `policy.json` can be overridden per repository by placing a `policy.json` next to the run.
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-lanes.sh" [--json]` | validates that `owned_files` are pairwise disjoint (exit 1 = definite overlap, N3 gate) |
 
 Key constraints:
