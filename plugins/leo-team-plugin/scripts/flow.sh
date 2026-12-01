@@ -556,6 +556,7 @@ def cmd_claim(args):
 def cmd_release(args):
     opts = parse_opts(args)
     path, flow = load_flow()
+    require_lease(flow, opts, "releasing a claim")
     claim = flow.get("claim")
     if claim is None:
         print("No claim currently held; nothing to release")
@@ -702,6 +703,7 @@ def cmd_recover(args):
     opts = parse_opts(args)
     by = actor(opts)
     path, flow = load_flow()
+    require_lease(flow, opts, "recovering the run")
     changed = []
     claim = flow.get("claim")
     if claim is not None:
@@ -737,6 +739,9 @@ def cmd_set(args):
         changed.append(f"science_gate.{key}={raw}")
     branch = opts.get("branch", "").strip()
     if branch:
+        if flow.get("mission") in ("blocked", "verified"):
+            fail(f"mission is {flow.get('mission')}; the run's branch cannot be changed now. "
+                 f"Resume the run first: {bin_cmd()} recover   (or reopen the round)")
         flow["branch"] = branch
         changed.append(f"branch={branch}")
     round_raw = opts.get("round", "").strip()
@@ -1023,7 +1028,7 @@ def cmd_grant_approve(args):
     ttl_raw = opts.get("ttl-minutes", "").strip() or str(policy_value("grant.ttl_minutes", 15))
     by = actor(opts)
     path, flow = load_flow()
-    require_lease(flow, opts, "approving a grant")
+    require_lease(flow, opts, "revoking a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1061,7 +1066,7 @@ def cmd_grant_revoke(args):
     grant_id = require(opts, "id")
     by = actor(opts)
     path, flow = load_flow()
-    require_lease(flow, opts, "approving a grant")
+    require_lease(flow, opts, "revoking a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1247,9 +1252,14 @@ def cmd_verify_state(args):
     for problem in problems:
         print(f"- {problem}")
     if opts.get("__repair"):
+        if any("wiped" in problem for problem in problems):
+            print("Refused: the event log was wiped and cannot be reconstructed, so re-stamping "
+                  "the digest would erase the only evidence. Restore events.jsonl from a checkpoint "
+                  f"({bin_cmd()} status lists the snapshots) or accept the run as compromised.")
+            return 1
         flow.pop("digest", None)
         save_flow(path, flow, action="verify.repair", detail={"problems": problems}, by=actor(opts))
-        print(f"Repaired: re-stamped digest at seq={flow.get('seq')}")
+        print(f"Repaired: re-stamped the digest at seq={flow.get('seq')} (this does not restore a lost log)")
         return 0
     print(f"Fix: {bin_cmd()} verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
     return 1

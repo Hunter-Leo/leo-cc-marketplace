@@ -488,11 +488,16 @@ OUT=$(flow "$R" grant approve --id G-001 --evidence ok --session S2 2>&1)
 has "T40 grant approve refused" "lease held by S1" "$OUT"
 
 # ------------------------------------------------------------------ T41
-say "T41 every hint the scripts print is runnable"
-hints=$(grep -ho '"flow\.sh [a-z-]*' "$SCRIPTS/flow.sh" "$SCRIPTS/validate-lane-write.sh" || true)
-absent "T41 no bare flow.sh hint" "flow.sh " "$hints"
-OUT=$(flow "$R" grant list)
-absent "T41 grant list is a real command" "Unknown command" "$OUT"
+say "T41 the hint a deny prints can be run as printed"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin main')")
+NEXT=$(printf '%s' "$OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["systemMessage"].split("next: ",1)[1].strip())' 2>/dev/null)
+has "T41 hint carries the full path" "flow.sh" "$NEXT"
+case "$NEXT" in
+  bash\ *) ok "T41 hint is a command, not prose" ;;
+  *) bad "T41 hint is a command, not prose" "got: $NEXT" ;;
+esac
+RUN=$( cd "$R" && eval "$NEXT" 2>&1 )
+has "T41 hint runs and creates a grant" "G-00" "$RUN"
 
 # ------------------------------------------------------------------ T42
 say "T42 the completion report fails loudly"
@@ -500,6 +505,70 @@ R=$(new_repo); flow "$R" init --run 300-demo >/dev/null
 OUT=$( cd "$R" && LEO_TEAM_DIR="$R/.team" bash "$SCRIPTS/check-team-complete.sh" ); ST=$?
 has "T42 NOT COMPLETE" "NOT COMPLETE" "$OUT"
 has "T42 exit 1" "exit=1" "exit=$ST"
+
+# ------------------------------------------------------------------ T43
+say "T43 a multi-line block is parsed command by command"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for cmd in $'git status\ngit push origin main' \
+           $'git log --oneline -1\ngit commit --allow-empty -m x' \
+           $'git status\ngit push --force origin main' \
+           $'git status\ngit push origin :main' \
+           $'cd .\ngit push origin main'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$cmd")")
+  has "T43 denied: $(printf '%s' "$cmd" | tr '\n' '~')" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload $'git status\ngit log --oneline -1')")
+absent "T43 read-only lines still pass" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T44
+say "T44 shell keywords do not hide git"
+for cmd in '{ git push origin main; }' '( git push origin main )' \
+           '! git push origin main' 'if true; then git push origin main; fi' \
+           'while true; do git push origin main; break; done' \
+           'true && ! git push origin main'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$cmd")")
+  has "T44 denied: $cmd" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T45
+say "T45 release and recover are lease-gated"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" lease acquire --session S1 >/dev/null
+flow "$R" claim --unit U-01 --by spec-executor --session S1 >/dev/null
+OUT=$(flow "$R" release --session S2 2>&1)
+has "T45 release refused for a second session" "lease held by S1" "$OUT"
+OUT=$(flow "$R" recover --session S2 2>&1)
+has "T45 recover refused for a second session" "lease held by S1" "$OUT"
+state=$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("claim") or {}).get("unit"))' "$R/.team/300-demo/flow.json")
+has "T45 the claim survives" "U-01" "$state"
+
+# ------------------------------------------------------------------ T46
+say "T46 --repair does not launder a wiped event log"
+R=$(new_repo); bootstrap "$R" executing
+: > "$R/.team/300-demo/events.jsonl"
+OUT=$(flow "$R" verify-state --repair 2>&1); ST=$?
+has "T46 repair refused" "Refused" "$OUT"
+has "T46 still failing" "exit=1" "exit=$ST"
+OUT=$(flow "$R" verify-state 2>&1)
+absent "T46 the finding survives repair" "State OK" "$OUT"
+
+# ------------------------------------------------------------------ T47
+say "T47 xargs placeholders other than {} are refused"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo main | xargs -I@ git push origin @')")
+has "T47 -I@ denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo main | xargs -I% git push origin %')")
+has "T47 -I% denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T48
+say "T48 set --branch is refused while the run is halted"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" transition --to blocked >/dev/null
+OUT=$(flow "$R" set --branch evil 2>&1); ST=$?
+has "T48 refused" "cannot be changed now" "$OUT"
+has "T48 exit 1" "exit=1" "exit=$ST"
 
 say ""
 say "PASS=$PASS FAIL=$FAIL"

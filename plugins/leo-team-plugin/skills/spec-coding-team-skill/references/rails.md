@@ -76,6 +76,7 @@ The `git push` question is answered by the ladder in `scripts/policy.json`, not 
 - **protected branches** (`main` `master` `prod/*` `production`) — pushing and merging need a grant; force-push is never allowed.
 - A grant is requested with `grant request`, approved by the user, one-time, and expires after `grant.ttl_minutes` (15). Never re-request in a loop; if the user says "push it", record their words as `--evidence`.
 - The ladder is evaluated on the branch the command actually acts on, not the one the session happens to sit on: `git -C <path>`, `cd`/`pushd`, `--git-dir`, `git checkout|switch <b> && git push`, `bash -c`, `eval`, `xargs` and `git -c alias.p=push p` all count. `git push --force-with-lease`, `-f`, `-fu`, `--delete` and `origin :main` are force-push for this purpose.
+- A Bash block is read command by command: newlines, `;`, `&&`, `||`, pipes, `{ …; }`, `if …; then …; fi`, `!`, and the `cd`/`pushd`/`-C` in front of a command all count. A push whose target contains `$`, a backtick, `{`, `@` or `%` is refused as statically unresolvable.
 - The hook is best-effort, not a sandbox. It follows the wrappers agents actually emit; it does not try to defeat deliberate obfuscation. Do not treat a pass as permission — the ladder is the rule, the hook is the tripwire.
 - Limits live in the plugin's `scripts/policy.json` only. A `policy.json` inside the repository is ignored on purpose — it would be writable by the agent it is meant to constrain.
 - Teammates never request grants. Only the PM talks to the user about branch authority.

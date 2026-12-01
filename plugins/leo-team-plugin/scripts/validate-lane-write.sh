@@ -98,9 +98,8 @@ def machine_owned(rel):
 
 def machine_next(rel):
     if rel.endswith("flow.json"):
-        return (f"{flow_bin()} verify-state --repair   "
-                f"(state is written by flow.sh: transition|claim|unit|scope|grant)")
-    return f"{flow_bin()} verify-state   (this file is written by flow.sh and the hooks; --repair re-stamps it)"
+        return f"{flow_bin()} verify-state"
+    return f"{flow_bin()} verify-state"
 
 
 def active_scope_grants(flow, unit):
@@ -127,8 +126,7 @@ def write_next(rel, flow):
     unit = (flow.get("claim") or {}).get("unit")
     if unit:
         return (f'{flow_bin()} scope request --unit {unit} --file "{rel}" --reason "<why>"')
-    return (f'{flow_bin()} claim --unit <U> --by <role>   '
-            f'(or {flow_bin()} add-unit --id <U> --owner <role> --files "<glob>")')
+    return f'{flow_bin()} claim --unit <U> --by <role> --files "<glob>"'
 
 
 
@@ -232,7 +230,7 @@ def state_warning(flow):
     actual = compute_digest(flow)
     if actual != expected:
         return ("flow.json was edited outside flow.sh (digest mismatch); "
-                f"run: {flow_bin()} verify-state --repair")
+                f"run: {flow_bin()} verify-state")
     return None
 
 
@@ -342,7 +340,7 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
 RM_ROOT_RE = re.compile(r"\brm\s+(?:-[^\s]+\s+)*?/(?=\s|$|[;&|*])")
 CHMOD_ROOT_RE = re.compile(r"\bchmod\s+(?:-[^\s]+\s+)*?777\s+/(?=\s|$|[;&|*])")
 PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
-OPAQUE_RE = re.compile(r"[$`{]")
+OPAQUE_RE = re.compile(r"[$`{@%]")
 
 
 def _clean_token(token):
@@ -404,6 +402,43 @@ def _alias_definitions(tokens, start, stop):
     return aliases
 
 
+def _split_newlines(command):
+    """A newline ends a command; shlex treats it as plain whitespace.
+
+    Quotes are respected so a multi-line string argument stays one token.
+    Heredoc bodies are scanned too — a script that merely *contains* a
+    protected push is refused, which is the safe direction for a guard.
+    """
+    out = []
+    quote = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                out.append(command[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(command):
+            out.append(ch)
+            out.append(command[i + 1])
+            i += 2
+            continue
+        out.append(";" if ch == "\n" else ch)
+        i += 1
+    return "".join(out)
+
+
 def _segments(command):
     """Split a shell line into commands, after quotes are resolved.
 
@@ -411,6 +446,7 @@ def _segments(command):
     two half-commands and drop both; tokenising first keeps the quoted string
     whole, and the recursion below splits it when it is actually executed.
     """
+    command = _split_newlines(command)
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
@@ -420,7 +456,7 @@ def _segments(command):
     segments = []
     current = []
     for token in tokens:
-        if token and set(token) <= set(";&|"):
+        if token and set(token) <= set(";&|\n"):
             if current:
                 segments.append(current)
             current = []
@@ -450,16 +486,23 @@ def git_invocations(command, depth=0):
         if i >= len(segment):
             continue
         head = _clean_token(segment[i])
-        if head in ("cd", "pushd") and i + 1 < len(segment):
-            cwd = _clean_token(segment[i + 1])
-            continue
         if head in ("eval", "bash", "sh", "zsh", "dash", "xargs"):
             nested = [_clean_token(t) for t in segment[i + 1:]
                       if not _clean_token(t).startswith("-")]
             if nested:
                 yield from git_invocations(" ".join(nested), depth + 1)
             continue
-        if os.path.basename(head) != "git":
+        # `{ git push ...; }`, `if ...; then git push; fi`, `! git push` and
+        # `( git push )` all reach git one token in, so scan the segment rather
+        # than only its head.
+        i = 0
+        while i < len(segment) and os.path.basename(_clean_token(segment[i])) != "git":
+            if _clean_token(segment[i]) in ("cd", "pushd") and i + 1 < len(segment):
+                cwd = _clean_token(segment[i + 1])
+                i += 2
+                continue
+            i += 1
+        if i >= len(segment):
             continue
         j = i + 1
         seg_cwd = cwd
@@ -698,7 +741,7 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
     if decision == "deny":
         return (f"git {kind} on {branch} ({tier} tier) is not permitted by policy, "
                 f"and it cannot be granted either.",
-                f"{flow_bin()} grant list   (policy is set in the plugin's policy.json, not in the repo)")
+                f"{flow_bin()} grant list")
     auth = load_authority(path)
     for grant in auth["grants"]:
         if grant_active(grant, kind, remote, branch):
