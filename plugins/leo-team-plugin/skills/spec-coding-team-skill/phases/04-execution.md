@@ -12,7 +12,7 @@ Spawn each role only once, keeping it alive until N6 ends; spawning a second ins
 | 1 | spec-executor | immediately at N4 start | sole code writer, start of the critical path |
 | 2 | spec-explorer / spec-architect | simultaneously with executor, only when their artifact paths do not overlap the executor's `claim.files` | read-only roles, do not block implementation |
 | 3 | spec-reviewer | at the first checkpoint (3 units complete); if fewer than 3, when all units are `for_review`. This is the reviewer activation point | avoid idling; review a fixed commit; units completed before activation wait in `for_review` |
-| 4 | spec-science-auditor | when `science_gate.auditor=true` and the first auditable artifact appears; no later than N5 | independent of implementation context; `science-audit.md` is on the hook's exception path and may be written while a claim is active |
+| 4 | spec-science-auditor | when `science_gate.auditor=true` and the first auditable artifact appears; no later than N5 | independent of implementation context; `science-audit.md` lives in the run artifact tree, which the hook never gates on the claim |
 
 Must not spawn when preconditions are unmet: `primer.md` missing, units not written into `flow.json`, unit prompt file missing, role has no task in `team-plan.md` (implementation unit or verification arrangement).
 

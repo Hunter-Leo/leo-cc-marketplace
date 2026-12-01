@@ -53,7 +53,7 @@ Run `/spec-team <requirement description>` to start a team flow; after the N0 de
 
 1. Run `flow.sh status` and record: Run, Mission, Round, Branch, Schema/seq, Science gate, Units, Claim, Grants, Lease, Blockers, Next.
 2. Run `check-team-complete.sh` and record `OK` / `NOT COMPLETE` plus the blockers it lists / `NO RUN`.
-3. If `.team/<run>/WAITING.json` exists, read it: it means the run is parked on a human decision. Report its `reason` and `next` verbatim under Blockers; it is the most important thing in the report.
+3. If `.team/<run>/WAITING.json` exists, read it: it means the run is parked on a human decision. Report its `reasons` array and `waiting_on` verbatim under Blockers; it is the most important thing in the report.
 4. Locate the artifact directory: prefer `.dev/<run>/generated/`; if it does not exist, take the most recently modified one under `.dev/*/generated/` and note the actual path in the output.
 5. Read the `findings.md` summary:
    - Count `open` entries by severity (blocker / critical / major / minor / nit).

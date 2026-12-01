@@ -112,7 +112,7 @@ Teammates do not inherit PM conversation history; the primer and unit block must
 | `.team/<run>/verdicts/` | teammate report-back written to disk (required while a claim is active) | read-only |
 | source code/tests declared in `owned_files` | executor | read-only |
 
-While a claim exists during execution, writes not covered by an exception must fall within `claim.files`; when there is no claim in N1 the hook allows the write, but role lane constraints still apply.
+The guard answers two separate questions. **Product code, tests and docs** are writable only while a single global claim is held, and only inside `claim.files` — with no claim there is no code lane to write into, so code writes are refused. **Run artifacts** under `.team/<run>/**` and `.dev/<run>/**` are shared working memory and stay open to every agent at all times, because a hook cannot see who is typing and blocking the PM from writing its own plan only produced dead ends. The harness-owned files (`flow.json`, `events.jsonl`, `authority.json`, `.stop-budget.json`, `WAITING.json`, `snapshots/`) are refused even inside the shared tree: `flow.sh` is their only writer.
 
 # State machine and flow script
 
@@ -152,12 +152,13 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" recover` | releases a stale claim; `mission=blocked` → `planning`/`executing` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" status` | outputs mission/round/units/claim/blockers/next |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" checkpoint --note "<text>"` | writes a snapshot to `.team/<run>/snapshots/` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-lanes.sh" [--json]` | validates that `owned_files` are pairwise disjoint (exit 1 = definite overlap, N3 gate) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit set-files --unit <U-ID> --files "<glob,glob>"` | replaces a unit's `owned_files`; the only supported way to repartition (hand-editing `flow.json` breaks the digest) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit split --unit <U-ID> --into <U-ID> --files "<glob,glob>"` | moves part of a unit's files into a new unit |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit move-file --from <U-ID> --to <U-ID> --file <glob>` | reassigns a single file between units |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope request --unit <U-ID> --file <path> --reason "<why>"` | asks for a write path outside the unit's lane; the user confirms, then `scope grant --id S-00N` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope grant|revoke|list …` | governs scope grants (revocable, not one-time) |
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant request --scope push|merge|force_push|tag --branch <b> [--remote origin]` | asks for a branch action the policy ladder marks `grant`; the user confirms, then `grant approve --id G-00N --evidence "<user's words>"` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant request --scope push|merge|force_push --branch <b> [--remote origin]` | asks for a branch action the policy ladder marks `grant`; the user confirms, then `grant approve --id G-00N --evidence "<user's words>"` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant approve|revoke|list …` | grants are one-time and expire (`--ttl-minutes`, default 15) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" await --unit <U-ID> --until <state> [--timeout <s>]` | blocks inside one call until a unit reaches a state (cap 110s); replaces sleep-polling |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" lease acquire|renew|release|list [--session <id>]` | prevents two Claude sessions from driving the same run |
@@ -173,8 +174,11 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 | integration | `dev` `develop` `integration` `release/*` | auto | grant | grant |
 | protected | `main` `master` `prod/*` `production` | grant | grant | deny |
 
-The PM **may push its own `feat/<run>` branch without asking**. Anything the ladder marks `grant` needs a one-time, 15-minute grant approved by the user; the deny message always carries the exact `next:` command to request it. `policy.json` can be overridden per repository by placing a `policy.json` next to the run.
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-lanes.sh" [--json]` | validates that `owned_files` are pairwise disjoint (exit 1 = definite overlap, N3 gate) |
+Branches the ladder does not name (`staging`, `uat`, `hotfix/*`, …) fall into the `other` tier: push is free, merge and force-push need a grant.
+
+The PM **may push its own `feat/<run>` branch without asking**. Anything the ladder marks `grant` needs a one-time, 15-minute grant approved by the user; the deny message always carries the exact `next:` command to request it. Grants, TTLs, the Stop-block budget and the await cap are all read from `policy.json`, which a project can override with `.team/policy.json`.
+
+`git push --all|--mirror|--branches` is refused outright — one tier cannot describe a push of every branch. Push the branch you mean.
 
 Key constraints:
 

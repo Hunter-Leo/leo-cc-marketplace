@@ -32,6 +32,7 @@ set -euo pipefail
 
 python3 - "$@" <<'PY'
 import json
+import fcntl
 import hashlib
 import os
 import sys
@@ -126,10 +127,37 @@ def migrate(flow):
     return flow
 
 
-def load_flow():
+_LOCK_HANDLE = None
+
+
+def acquire_lock(path, timeout=10.0):
+    """Hold an exclusive lock for the life of the process.
+
+    Every mutating verb is read-modify-write; without this two concurrent
+    invocations both read seq=N and one update is silently lost.
+    """
+    global _LOCK_HANDLE
+    if _LOCK_HANDLE is not None:
+        return
+    handle = open(path.parent / ".flow.lock", "a+")
+    deadline = time.time() + timeout
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _LOCK_HANDLE = handle
+            return
+        except OSError:
+            if time.time() > deadline:
+                fail("another flow.sh process is holding the run lock; retry in a moment")
+            time.sleep(0.05)
+
+
+def load_flow(lock=True):
     path = find_flow(base_dir())
     if path is None:
         fail(f"flow.json not found (dir: {base_dir()}). Run flow.sh init --run <name> first")
+    if lock:
+        acquire_lock(path)
     try:
         return path, migrate(json.loads(path.read_text(encoding="utf-8")))
     except (OSError, json.JSONDecodeError) as exc:
@@ -404,6 +432,9 @@ def cmd_transition(args):
     path, flow = load_flow()
 
     if unit_id:
+        if flow.get("mission") == "verified":
+            fail("mission is verified; the run is closed. Reopen the unit first "
+                 "(flow.sh reopen --unit <U-ID> --reason <text>)")
         if target not in UNIT_STATES:
             fail(f"Unknown unit state: {target}. Valid states: {', '.join(UNIT_STATES)}")
         unit = find_unit(flow, unit_id)
@@ -419,7 +450,7 @@ def cmd_transition(args):
         unit["lane"] = target
         if target == "changes_requested":
             unit["failures"] = unit.get("failures", 0) + 1
-        if target == "for_review":
+        if target == "for_review" and (flow.get("claim") or {}).get("unit") == unit_id:
             flow["claim"] = None
         append_event(flow, {"type": "transition", "unit": unit_id, "to": target, "by": by})
         save_flow(path, flow, action="transition",
@@ -719,7 +750,12 @@ def unit_split(args):
     missing = [g for g in globs if g not in owned]
     if missing:
         fail(f"{', '.join(missing)} is not owned by {unit_id}; available: {', '.join(owned) or 'none'}")
-    unit["owned_files"] = [g for g in owned if g not in globs]
+    remaining = [g for g in owned if g not in globs]
+    if not remaining:
+        fail(f"{unit_id} would be left with no owned_files; a unit with an empty lane "
+             f"cannot be claimed or executed. Keep at least one file, or use "
+             f"flow.sh unit move-file for the last one.")
+    unit["owned_files"] = remaining
     flow.setdefault("units", []).append({
         "id": into,
         "lane": "pending",
@@ -917,7 +953,7 @@ def cmd_grant_approve(args):
     opts = parse_opts(args)
     grant_id = require(opts, "id")
     evidence = require(opts, "evidence")
-    ttl_raw = opts.get("ttl-minutes", "").strip()
+    ttl_raw = opts.get("ttl-minutes", "").strip() or str(policy_value("grant.ttl_minutes", 15))
     by = actor(opts)
     path, _ = load_flow()
     auth = load_authority(path)
@@ -1000,8 +1036,8 @@ def cmd_await(args):
         timeout = int(opts.get("timeout", "100"))
     except ValueError:
         fail("--timeout only accepts an integer")
-    timeout = max(1, min(timeout, 110))
-    path, flow = load_flow()
+    timeout = max(1, min(timeout, policy_value("limits.await_max_seconds", 110)))
+    path, flow = load_flow(lock=False)   # waiting must not hold the write lock
     deadline = time.time() + timeout
     last = None
     while True:
@@ -1046,7 +1082,7 @@ def cmd_lease(args):
     if not session:
         fail("--session <id> is required (or set LEO_SESSION_ID); without it a lease cannot be enforced")
     try:
-        ttl = int(opts.get("ttl-minutes", "30"))
+        ttl = int(opts.get("ttl-minutes", "") or policy_value("limits.lease_ttl_minutes", 30))
     except ValueError:
         fail("--ttl-minutes only accepts an integer")
     path, flow = load_flow()
@@ -1060,7 +1096,8 @@ def cmd_lease(args):
                  f"another session is driving this run. Use --force true only after confirming it is dead.")
         flow["lease"] = {"session": session, "ts": now_iso(), "expires_at": iso_in(ttl)}
         save_flow(path, flow, action=f"lease.{verb}", detail={"session": session}, by=session)
-        print(f"Lease {verb}d by {session} until {flow['lease']['expires_at']}")
+        label = "acquired" if verb == "acquire" else "renewed"
+        print(f"Lease {label} by {session} until {flow['lease']['expires_at']}")
         return 0
     if verb == "release":
         if live and current.get("session") != session:
@@ -1074,6 +1111,22 @@ def cmd_lease(args):
 
 # ---------------------------------------------------------------- verification
 
+def policy_value(dotted, default):
+    """Read a dotted key from policy.json (script dir, then the run directory)."""
+    for candidate in (Path(__file__).resolve().parent / "policy.json",
+                      base_dir() / "policy.json"):
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        node = data
+        for part in dotted.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        if isinstance(node, (int, float)):
+            return int(node)
+    return default
+
+
 def cmd_verify_state(args):
     opts = parse_opts(args, flags=("repair",))
     path, flow = load_flow()
@@ -1086,20 +1139,25 @@ def cmd_verify_state(args):
 
     events_file = path.parent / "events.jsonl"
     last_seq = 0
+    event_count = 0
     if events_file.is_file():
         try:
             for line in events_file.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
                 if not line:
                     continue
+                event_count += 1
                 try:
                     last_seq = max(last_seq, int(json.loads(line).get("seq", 0)))
                 except (json.JSONDecodeError, ValueError, TypeError):
                     problems.append("events.jsonl contains an unreadable line")
         except OSError as exc:
             problems.append(f"cannot read events.jsonl: {exc}")
-    if last_seq and last_seq > int(flow.get("seq", 0)):
-        problems.append(f"seq regression: flow.json seq={flow.get('seq')} < events.jsonl last={last_seq}")
+    current_seq = int(flow.get("seq", 0))
+    if last_seq and last_seq != current_seq:
+        hint = "truncated tail" if last_seq < current_seq else "flow.json was rolled back"
+        problems.append(f"seq mismatch ({hint}): flow.json seq={current_seq}, "
+                        f"events.jsonl has {event_count} lines, last seq={last_seq}")
     for unit in flow.get("units", []):
         for glob in unit.get("owned_files") or []:
             if glob in BROAD_GLOBS:

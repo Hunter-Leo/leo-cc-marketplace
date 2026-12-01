@@ -140,10 +140,11 @@ Handling:
 
 ## 6. Stop hook and PreCompact
 
-The Stop hook (`validate-lane-write.sh --stop`) refuses to end when any of the following holds:
+The Stop hook (`validate-lane-write.sh --stop`) sorts every remaining obstacle by who can clear it.
 
-- `flow.json.mission != verified`;
-- `science_gate.auditor=true` but `science-audit.md` cannot be found.
+It **releases the turn** and writes `.team/<run>/WAITING.json` when the obstacle is a person's to clear: `mission` is `gate` or `blocked`, a unit has `failures >= 3`, or a grant is waiting for approval.
+
+It **refuses to end** only for work the agent can still do: the run is not `verified` yet, or `science_gate.auditor=true` and `science-audit.md` is missing while the mission is `reviewing`. The same refusal is repeated at most `limits.stop_block_budget` times (3) before it degrades to a release, so a stuck loop cannot hold the turn open forever.
 
 Rules:
 

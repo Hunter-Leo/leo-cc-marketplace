@@ -37,75 +37,58 @@ SCHEMA = 2
 
 # ---------------------------------------------------------------- write scope
 
+# Two questions, two answers:
+#   * product code — may this path be touched at all? Gated by the single global
+#     claim: exactly one writer at a time. Which role is typing is not observable
+#     from a hook, so the guard never pretends to know it.
+#   * coordination — run artifacts under .team/ and .dev/ are shared working
+#     memory. Gating them by role only produced dead ends (the PM could not
+#     write its own plan while an executor held the claim), so they stay open.
+
 COMMON_ALLOWS = [
     "**/findings.md",          # every role: own section only
     "**/progress.md",          # every role: append only
 ]
 
-# Exclusive artifacts, scoped to the role that owns them.
-ROLE_ARTIFACTS = {
-    "spec-explorer": ["**/inspect.md"],
-    "spec-architect": ["**/architecture-review.md"],
-    "spec-reviewer": [],
-    "spec-executor": [],
-    "spec-science-researcher": ["**/research.md", "**/fixtures/**"],
-    "spec-science-auditor": ["**/science-audit.md"],
-}
+RUN_SHARED = [".dev/**", ".team/**"]
 
-# Run-level shared areas. These are coordination artifacts, never product code.
-RUN_SHARED = {
-    "pm": [".dev/**", ".team/**"],
-    "spec-explorer": [],
-    "spec-architect": [],
-    "spec-executor": [],
-    "spec-reviewer": [".team/*/verdicts/*.json"],
-    "spec-science-researcher": [],
-    "spec-science-auditor": [".team/*/verdicts/*.json"],
-}
-
-ROLE_NAMES = ["spec-explorer", "spec-architect", "spec-executor", "spec-reviewer",
-              "spec-science-auditor", "spec-science-researcher"]
+# Written by flow.sh and the hooks. A hand edit corrupts seq/digest or forges
+# authority, so these are refused even inside the shared tree.
+MACHINE_OWNED = [
+    ".team/*/flow.json",
+    ".team/*/events.jsonl",
+    ".team/*/authority.json",
+    ".team/*/.stop-budget.json",
+    ".team/*/WAITING.json",
+    ".team/*/snapshots/**",
+]
 
 DEFAULT_POLICY = {
     "version": 1,
     "branches": {
         "work": {"match": ["feat/*", "fix/*", "sancai/*", "chore/*", "docs/*", "test/*"],
-                 "push": "auto", "merge": "auto", "force_push": "grant"},
+                 "push": "auto", "merge": "auto", "force_push": "auto"},
         "integration": {"match": ["dev", "develop", "integration", "release/*"],
                         "push": "auto", "merge": "grant", "force_push": "grant"},
         "protected": {"match": ["main", "master", "prod/*", "production"],
                       "push": "grant", "merge": "grant", "force_push": "deny"},
+        # Anything not named above fails closed on the destructive actions.
+        "other": {"match": [], "push": "auto", "merge": "grant", "force_push": "grant"},
     },
     "grant": {"ttl_minutes": 15, "one_time": True},
     "limits": {"max_concurrent_teammates": 4, "stop_block_budget": 3, "await_max_seconds": 110},
 }
 
 
-def normalize_role(name):
-    """Map a claim holder to a canonical role. Unknown holders are the orchestrator."""
-    raw = (name or "").strip().lower()
-    if not raw:
-        return "pm"
-    if ":" in raw:
-        raw = raw.rsplit(":", 1)[1]
-    if raw in ROLE_ARTIFACTS:
-        return raw
-    short = raw[5:] if raw.startswith("spec-") else raw
-    for role in ROLE_NAMES:
-        if role[5:] == short:
-            return role
-    return "pm"
+def machine_owned(rel):
+    return any(path_matches(rel, pattern) for pattern in MACHINE_OWNED)
 
 
-def role_patterns(actor):
-    """Paths a role may always write, independent of any claim."""
-    patterns = list(COMMON_ALLOWS) + list(RUN_SHARED.get(actor, []))
-    if actor == "pm":
-        for globs in ROLE_ARTIFACTS.values():
-            patterns.extend(globs)
-    else:
-        patterns.extend(ROLE_ARTIFACTS.get(actor, []))
-    return patterns
+def machine_next(rel):
+    if rel.endswith("flow.json"):
+        return ("change state with flow.sh transition|claim|unit set-files|unit split|"
+                "unit move-file|scope grant|grant approve (verify-state checks the digest)")
+    return "this file is written by flow.sh and the hooks only"
 
 
 def active_scope_grants(flow, unit):
@@ -119,12 +102,13 @@ def active_scope_grants(flow, unit):
     return grants
 
 
-def allowed_patterns(flow, actor):
+def write_scope(flow):
+    """Patterns writable right now, plus the claim that grants the code lane."""
     claim = flow.get("claim") or {}
-    patterns = role_patterns(actor)
+    patterns = list(RUN_SHARED) + list(COMMON_ALLOWS)
     patterns.extend(claim.get("files") or [])
     patterns.extend(active_scope_grants(flow, claim.get("unit")))
-    return patterns
+    return patterns, claim
 
 
 def write_next(rel, flow):
@@ -133,6 +117,7 @@ def write_next(rel, flow):
         return (f'flow.sh scope request --unit {unit} --file "{rel}" --reason "<why>"'
                 f'  then ask the user to run: flow.sh scope grant --id <S-id>')
     return 'flow.sh add-unit --id <U> --owner <role> --files "<glob>"'
+
 
 
 # ---------------------------------------------------------------- output
@@ -315,25 +300,26 @@ def allowed_paths(rel, patterns):
 
 def handle_write(data, base):
     tool_input = data.get("tool_input") or {}
-    file_path = tool_input.get("file_path")
+    file_path = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not file_path:
         allow()
     path, flow, _ = load()
     if flow is None:
         allow()
-    claim = flow.get("claim")
-    if not claim:
-        allow()          # no active claim: nobody's lane can be violated
     rel = norm_rel(file_path, base)
-    actor = normalize_role(claim.get("by"))
-    patterns = allowed_patterns(flow, actor)
+    if machine_owned(rel):
+        deny(f"{rel} is written by flow.sh, not by an agent; a hand edit corrupts "
+             f"seq/digest or forges authority.",
+             machine_next(rel))
+    patterns, claim = write_scope(flow)
     if allowed_paths(rel, patterns):
         warning = state_warning(flow)
         if warning:
             allow_with(warning)
         allow()
-    deny(f"Write to {rel} is outside the {actor} write scope "
-         f"(claim: {claim.get('unit', '?')}).",
+    unit = claim.get("unit")
+    deny(f"Write to {rel} is outside the active write scope "
+         f"(claim: {unit or 'none'} → {', '.join(claim.get('files') or []) or 'no files'}).",
          write_next(rel, flow))
 
 
@@ -347,7 +333,13 @@ PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec"}
 
 
 def git_invocations(command):
-    """Yield (subcommand, args) from each shell segment (best-effort, not a sandbox)."""
+    """Yield (subcommand, args, cwd) per shell segment.
+
+    `cd x && git push` and `git -C x push` change which repository the command
+    acts on; ignoring that would evaluate the wrong branch. Best-effort, not a
+    sandbox: only a literal `cd <path>` is followed.
+    """
+    cwd = None
     for segment in re.split(r"(?:\|\||&&|[;&|\n])", command):
         try:
             tokens = shlex.split(segment)
@@ -360,20 +352,35 @@ def git_invocations(command):
                 i += 1
                 continue
             break
-        if i >= len(tokens) or os.path.basename(tokens[i]) != "git":
+        if i >= len(tokens):
+            continue
+        if tokens[i] == "cd" and i + 1 < len(tokens):
+            cwd = tokens[i + 1]
+            continue
+        if os.path.basename(tokens[i]) != "git":
             continue
         j = i + 1
+        seg_cwd = cwd
         while j < len(tokens) and tokens[j].startswith("-"):
+            if tokens[j] == "-C" and j + 1 < len(tokens):
+                seg_cwd = tokens[j + 1]
+                j += 2
+                continue
             j += 2 if tokens[j] in GIT_VALUE_OPTS else 1
         if j < len(tokens):
-            yield tokens[j], tokens[j + 1:]
+            yield tokens[j], tokens[j + 1:], seg_cwd
 
 
-def current_branch():
+def current_branch(cwd=None):
+    run_cwd = None
+    if cwd:
+        candidate = Path(os.path.expanduser(cwd))
+        if candidate.is_dir():
+            run_cwd = str(candidate)
     for args in (["git", "symbolic-ref", "--short", "HEAD"],
                  ["git", "rev-parse", "--abbrev-ref", "HEAD"]):
         try:
-            proc = subprocess.run(args, capture_output=True, text=True, timeout=3)
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=3, cwd=run_cwd)
         except (OSError, subprocess.SubprocessError):
             continue
         if proc.returncode == 0 and proc.stdout.strip():
@@ -405,27 +412,40 @@ def policy_load(script_dir, base):
 
 
 def branch_tier(branch, policy):
+    """Protected first, then integration, then work; anything else is 'other'.
+
+    'other' exists so an unlisted shared branch (staging, uat, hotfix/x) is not
+    silently treated as a scratch branch.
+    """
     for tier in ("protected", "integration", "work"):
         spec = policy["branches"].get(tier) or {}
         for pattern in spec.get("match", []):
             if glob_regex(pattern).match(branch):
                 return tier
-    return "work"
+    return "other"
+
+
+BULK_PUSH_FLAGS = {"--all", "--mirror", "--branches"}
 
 
 def parse_push(args):
+    """Return (remote, refspec, force, bulk, delete)."""
     remote = None
     refspec = None
     force = False
+    bulk = False
+    delete = False
     i = 0
     while i < len(args):
         arg = args[i]
-        if arg in ("-f", "--force", "--force-with-lease", "--force-if-includes", "--delete"):
+        if arg in ("-f", "--force", "--force-with-lease", "--force-if-includes"):
             force = True
-            if arg == "--delete":
-                force = True
         elif arg.startswith("--force-with-lease=") or arg.startswith("--force="):
             force = True
+        elif arg in BULK_PUSH_FLAGS:
+            bulk = True
+        elif arg == "--delete":
+            delete = True
         elif arg in PUSH_VALUE_OPTS:
             i += 2
             continue
@@ -438,18 +458,21 @@ def parse_push(args):
         i += 1
     if refspec and refspec.startswith("+"):
         force = True
-    return remote, refspec, force
+        refspec = refspec[1:]
+    if refspec and refspec.startswith(":"):
+        delete = True          # `git push origin :main` deletes the remote branch
+    return remote, refspec, force, bulk, delete
 
 
-def push_target(refspec):
+def push_target(refspec, cwd=None):
     if not refspec:
-        return current_branch()
+        return current_branch(cwd)
     ref = refspec[1:] if refspec.startswith("+") else refspec
     if ":" in ref:
         ref = ref.split(":", 1)[1]
     ref = ref.replace("refs/heads/", "")
     if ref in ("", "HEAD"):
-        return current_branch()
+        return current_branch(cwd)
     return ref
 
 
@@ -517,42 +540,61 @@ def consume_grant(path, grant, detail):
     append_event(path, "grant.consumed", {"id": grant.get("id"), **detail})
 
 
+def grant_hint(kind, branch, remote):
+    hint = f"flow.sh grant request --scope {kind} --branch {branch}"
+    if remote:
+        hint += f" --remote {remote}"
+    return hint
+
+
 def authorize(kind, branch, remote, flow, path, base, script_dir):
     """Return (reason, next_step) when the action is refused, else None."""
     policy = policy_load(script_dir, base)
-    tier = branch_tier(branch, policy) if branch else "work"
+    tier = branch_tier(branch, policy) if branch else "other"
     decision = (policy["branches"].get(tier) or {}).get(kind, "grant")
     if decision == "auto":
         append_event(path, f"git.{kind}.auto", {"branch": branch, "tier": tier, "remote": remote})
         return None
     if decision == "deny":
-        return (f"git {kind} on {branch} ({tier} tier) is not permitted by policy.",
-                None)
+        return (f"git {kind} on {branch} ({tier} tier) is not permitted by policy, "
+                f"and it cannot be granted either.",
+                "ask the user; a policy change means editing policy.json, not retrying")
     auth = load_authority(path)
     for grant in auth["grants"]:
         if grant_active(grant, kind, remote, branch):
             consume_grant(path, grant, {"branch": branch, "remote": remote, "kind": kind})
             return None
     return (f"git {kind} to {branch} ({tier} tier) needs a one-time grant; none is active.",
-            f"flow.sh grant request --scope {kind} --branch {branch} --remote {remote}")
+            grant_hint(kind, branch, remote))
 
 
 def handle_git_policy(command, flow, path, base, script_dir):
-    for sub, args in git_invocations(command):
+    for sub, args, cwd in git_invocations(command):
         if sub == "push":
-            remote, refspec, force = parse_push(args)
+            remote, refspec, force, bulk, delete = parse_push(args)
             remote = remote or "origin"
-            branch = push_target(refspec)
-            refusal = authorize("force_push" if force else "push", branch, remote,
-                                flow, path, base, script_dir)
+            if bulk:
+                deny("git push --all/--mirror/--branches pushes every branch at once, so no "
+                     "single tier can be evaluated.",
+                     f"push the branch you mean: git push origin {current_branch(cwd) or '<branch>'}")
+            branch = push_target(refspec, cwd)
+            kind = "force_push" if (force or delete) else "push"
+            refusal = authorize(kind, branch, remote, flow, path, base, script_dir)
             if refusal:
                 deny(refusal[0], refusal[1])
         elif sub == "merge":
-            branch = current_branch()
+            branch = current_branch(cwd)
             if branch:
-                refusal = authorize("merge", branch, "", flow, path, base, script_dir)
+                refusal = authorize("merge", branch, "origin", flow, path, base, script_dir)
                 if refusal:
                     deny(refusal[0], refusal[1])
+        elif sub in ("reset", "rebase") and "--hard" in args:
+            branch = current_branch(cwd)
+            tier = branch_tier(branch, policy_load(script_dir, base)) if branch else "other"
+            if tier != "work":
+                deny(f"git {sub} --hard on {branch} ({tier} tier) would rewrite shared history.",
+                     "work on the run branch, or ask the user first")
+
 
 
 # ---------------------------------------------------------------- bash guard
@@ -662,21 +704,24 @@ def handle_bash(data, base):
     if CHMOD_ROOT_RE.search(command):
         deny("Dangerous command blocked: chmod 777 on the root directory")
     handle_git_policy(command, flow, path, base, os.environ.get("LEO_SCRIPT_DIR"))
-    for sub in (name for name, _ in git_invocations(command)):
-        if sub == "commit" and current_branch() in ("main", "master"):
-            deny(f"Committing on {current_branch()} is forbidden (rails R-8); "
-                 f"work on the run branch instead.",
-                 f'git switch -c feat/{flow.get("run", "<run>")}')
-    claim = flow.get("claim")
-    if claim:
-        actor = normalize_role(claim.get("by"))
-        patterns = allowed_patterns(flow, actor)
-        for target in bash_write_targets(command):
-            rel = norm_rel(target, base)
-            if not allowed_paths(rel, patterns):
-                deny(f"Bash write to {rel} is outside the {actor} write scope "
-                     f"(claim: {claim.get('unit', '?')}).",
-                     f'Use Write/Edit instead, or: {write_next(rel, flow)}')
+    policy = policy_load(os.environ.get("LEO_SCRIPT_DIR"), base)
+    for sub, _args, cwd in git_invocations(command):
+        if sub == "commit":
+            branch = current_branch(cwd)
+            if branch and branch_tier(branch, policy) != "work":
+                deny(f"Committing on {branch} ({branch_tier(branch, policy)} tier) is forbidden "
+                     f"(rails R-8); work on the run branch instead.",
+                     f'git switch -c feat/{flow.get("run", "<run>")}')
+    patterns, claim = write_scope(flow)
+    for target in bash_write_targets(command):
+        rel = norm_rel(target, base)
+        if machine_owned(rel):
+            deny(f"Bash write to {rel}: this file is written by flow.sh, not by an agent.",
+                 machine_next(rel))
+        if not allowed_paths(rel, patterns):
+            deny(f"Bash write to {rel} is outside the active write scope "
+                 f"(claim: {claim.get('unit') or 'none'}).",
+                 f'Use Write/Edit instead, or: {write_next(rel, flow)}')
     allow()
 
 
@@ -773,6 +818,14 @@ def classify_blockers(path, flow):
         return [(BLOCK_HUMAN, f"mission is {mission}; {next_suggestion(flow)}")]
 
     items = []
+    pending = [g for g in (load_authority(path).get("grants") or [])
+               if g.get("status") == "pending"]
+    if pending:
+        grant = pending[0]
+        items.append((BLOCK_HUMAN,
+                      f"grant {grant.get('id')} ({grant.get('scope')} {grant.get('branch')}) "
+                      f"is waiting for the user's approval: flow.sh grant approve --id "
+                      f"{grant.get('id')} --evidence \"<the user's words>\""))
     if mission in ("planning", "executing", "reviewing"):
         stuck = [u for u in units if u.get("lane") == "blocked"]
         if stuck:

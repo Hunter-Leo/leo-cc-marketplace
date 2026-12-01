@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# guard-tests.sh — acceptance tests for the leo-team-plugin control layer (T1–T15).
+# guard-tests.sh — acceptance tests for the leo-team-plugin control layer.
 # Usage: bash plugins/leo-team-plugin/tests/guard-tests.sh
-# Creates a throwaway git repo per case; never touches the real project.
+# Each case builds a throwaway git repository; nothing here touches the project.
 set -uo pipefail
 
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,22 +11,27 @@ FAIL=0
 FAILED_NAMES=()
 
 say() { printf '%s\n' "$*"; }
+ok()  { say "  ✓ $1"; PASS=$((PASS + 1)); }
+bad() { say "  ✗ $1 ($2)"; FAIL=$((FAIL + 1)); FAILED_NAMES+=("$1"); }
 
-check() { # check <name> <expected-substring|!absent> <haystack>
-  local name="$1" want="$2" hay="$3"
-  if [[ "$want" == "!"* ]]; then
-    if [[ "$hay" == *"${want:1}"* ]]; then
-      say "  ✗ $name (unexpected: ${want:1})"; FAIL=$((FAIL+1)); FAILED_NAMES+=("$name")
-    else
-      say "  ✓ $name"; PASS=$((PASS+1))
-    fi
-    return
-  fi
-  if [[ "$hay" == *"$want"* ]]; then
-    say "  ✓ $name"; PASS=$((PASS+1))
-  else
-    say "  ✗ $name (missing: $want)"; FAIL=$((FAIL+1)); FAILED_NAMES+=("$name")
-  fi
+# has <name> <needle> <haystack> — the needle must appear
+has() {
+  local name="$1" needle="$2" hay="${3-}"
+  if [ -z "$needle" ]; then bad "$name" "empty needle would always match"; return; fi
+  case "$hay" in
+    *"$needle"*) ok "$name" ;;
+    *) bad "$name" "missing: $needle" ;;
+  esac
+}
+
+# absent <name> <needle> <haystack> — the needle must not appear
+absent() {
+  local name="$1" needle="$2" hay="${3-}"
+  if [ -z "$needle" ]; then bad "$name" "empty needle would always match"; return; fi
+  case "$hay" in
+    *"$needle"*) bad "$name" "unexpected: $needle" ;;
+    *) ok "$name" ;;
+  esac
 }
 
 new_repo() {
@@ -51,92 +56,100 @@ bootstrap() { # bootstrap <repo> <mission>
   flow "$1" add-unit --id U-02 --owner spec-executor --files "src/b.py" >/dev/null
   case "$2" in
     gate) flow "$1" transition --to gate >/dev/null ;;
-    executing) flow "$1" transition --to gate >/dev/null; flow "$1" transition --to executing >/dev/null ;;
-    reviewing) flow "$1" transition --to gate >/dev/null; flow "$1" transition --to executing >/dev/null; flow "$1" transition --to reviewing >/dev/null ;;
+    executing)
+      flow "$1" transition --to gate >/dev/null
+      flow "$1" transition --to executing >/dev/null ;;
+    reviewing)
+      flow "$1" transition --to gate >/dev/null
+      flow "$1" transition --to executing >/dev/null
+      flow "$1" transition --to reviewing >/dev/null ;;
   esac
 }
 
 # ------------------------------------------------------------------ T1
-say "T1  mission=gate releases the Stop hook"
+say "T1  a human gate releases the Stop hook"
 R=$(new_repo); bootstrap "$R" gate
 OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
-check "T1 stop allowed at gate" "!" "\"decision\"" "$OUT"
-check "T1 WAITING.json written" "" "$(test -f "$R/.team/300-demo/WAITING.json" && echo yes)"
+absent "T1 stop not blocked at gate" '"decision": "block"' "$OUT"
+has "T1 WAITING.json written" "waiting_on" "$(cat "$R/.team/300-demo/WAITING.json" 2>/dev/null)"
 
 # ------------------------------------------------------------------ T2
-say "T2  PM pushes its own work branch without a grant"
+say "T2  the PM pushes its own work branch without a grant"
 R=$(new_repo); bootstrap "$R" executing
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin feat/300-demo"}}')
-check "T2 push feat/* allowed" "!" "deny" "$OUT"
+absent "T2 push feat/* allowed" "permissionDecision" "$OUT"
 
 # ------------------------------------------------------------------ T3
-say "T3  push to main without a grant is refused with a next step"
+say "T3  push to main without a grant is refused with a runnable next step"
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin main"}}')
-check "T3 push denied" "permissionDecision" "$OUT"
-check "T3 next names grant request" "flow.sh grant request --scope push --branch main" "$OUT"
+has "T3 push denied" "permissionDecision" "$OUT"
+has "T3 next names grant request" "flow.sh grant request --scope push --branch main" "$OUT"
 
 # ------------------------------------------------------------------ T4
 say "T4  an approved grant allows exactly one push"
 flow "$R" grant request --scope push --branch main >/dev/null
 flow "$R" grant approve --id G-001 --evidence "user said push it" >/dev/null
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin main"}}')
-check "T4 granted push allowed" "!" "permissionDecision" "$OUT"
+absent "T4 granted push allowed" "permissionDecision" "$OUT"
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin main"}}')
-check "T4 one-time grant consumed" "permissionDecision" "$OUT"
+has "T4 one-time grant consumed" "permissionDecision" "$OUT"
 
 # ------------------------------------------------------------------ T5
 say "T5  an expired grant does not allow a push"
 flow "$R" grant request --scope push --branch main >/dev/null
 flow "$R" grant approve --id G-002 --evidence "second" --ttl-minutes 1 >/dev/null
 python3 - "$R/.team/300-demo/authority.json" <<'PY'
-import json,sys
-p=sys.argv[1]; d=json.load(open(p))
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
 for g in d["grants"]:
-    if g["id"]=="G-002": g["expires_at"]="2000-01-01T00:00:00Z"
-json.dump(d,open(p,"w"),indent=2)
+    if g["id"] == "G-002":
+        g["expires_at"] = "2000-01-01T00:00:00Z"
+json.dump(d, open(p, "w"), indent=2)
 PY
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin main"}}')
-check "T5 expired grant denied" "permissionDecision" "$OUT"
+has "T5 expired grant denied" "permissionDecision" "$OUT"
 
 # ------------------------------------------------------------------ T6
-say "T6  PM writes team artifacts while an executor holds the claim"
+say "T6  run artifacts stay writable while an executor holds the claim"
 flow "$R" claim --unit U-01 --by spec-executor >/dev/null
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.dev/300-demo/generated/team-plan.md\"}}")
-check "T6 PM team-plan.md allowed" "!" "permissionDecision" "$OUT"
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.dev/300-demo/generated/decisions.md\"}}")
-check "T6 PM decisions.md allowed" "!" "permissionDecision" "$OUT"
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.team/300-demo/verdicts/exec-300-u01.json\"}}")
-check "T6 PM verdict file allowed" "!" "permissionDecision" "$OUT"
+for f in ".dev/300-demo/generated/team-plan.md" ".dev/300-demo/generated/decisions.md" \
+         ".team/300-demo/verdicts/U-01.json" ".dev/300-demo/generated/science-audit.md"; do
+  OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/$f\"}}")
+  absent "T6 write $f allowed" "permissionDecision" "$OUT"
+done
 
 # ------------------------------------------------------------------ T7
-say "T7  a reviewer verdict is writable after the claim is released"
+say "T7  product code is gated by the claim"
+OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/src/a.py\"}}")
+absent "T7 in-claim code write allowed" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/src/unrelated.py\"}}")
+has "T7 out-of-claim code write denied" "permissionDecision" "$OUT"
+has "T7 next names scope request" "flow.sh scope request --unit U-01" "$OUT"
 flow "$R" release >/dev/null
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.team/300-demo/verdicts/V-01-U-01.json\"}}")
-check "T7 verdict allowed with no claim" "!" "permissionDecision" "$OUT"
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.dev/300-demo/generated/findings.md\"}}")
-check "T7 findings allowed with no claim" "!" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/src/unrelated.py\"}}")
+has "T7 code write denied with no claim" "permissionDecision" "$OUT"
 
 # ------------------------------------------------------------------ T8
-say "T8  a write outside the claim is refused with a scope request"
-flow "$R" claim --unit U-01 --by spec-executor >/dev/null
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/src/unrelated.py\"}}")
-check "T8 out-of-scope write denied" "permissionDecision" "$OUT"
-check "T8 next names scope request" "flow.sh scope request --unit U-01" "$OUT"
-OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/src/a.py\"}}")
-check "T8 in-scope write allowed" "!" "permissionDecision" "$OUT"
+say "T8  harness-owned files are never writable by an agent"
+for f in ".team/300-demo/flow.json" ".team/300-demo/events.jsonl" ".team/300-demo/authority.json"; do
+  OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/$f\"}}")
+  has "T8 write $f denied" "permissionDecision" "$OUT"
+  has "T8 $f denial names flow.sh" "flow.sh" "$OUT"
+done
 
 # ------------------------------------------------------------------ T9
 say "T9  a hand edit of flow.json is reported by verify-state"
+flow "$R" claim --unit U-01 --by spec-executor >/dev/null
 python3 - "$R/.team/300-demo/flow.json" <<'PY'
-import json,sys
-p=sys.argv[1]; d=json.load(open(p)); d["run"]="tampered"; json.dump(d,open(p,"w"),indent=2)
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["run"] = "tampered"; json.dump(d, open(p, "w"), indent=2)
 PY
 OUT=$(flow "$R" verify-state)
-check "T9 digest mismatch reported" "digest mismatch" "$OUT"
+has "T9 digest mismatch reported" "digest mismatch" "$OUT"
 OUT=$(flow "$R" verify-state --repair)
-check "T9 repair re-stamps" "Repaired" "$OUT"
+has "T9 repair re-stamps" "Repaired" "$OUT"
 OUT=$(flow "$R" verify-state)
-check "T9 clean after repair" "State OK" "$OUT"
+has "T9 clean after repair" "State OK" "$OUT"
 
 # ------------------------------------------------------------------ T10
 say "T10 the Stop-block budget releases after N identical blocks"
@@ -144,63 +157,146 @@ R=$(new_repo); bootstrap "$R" executing
 DECISIONS=""
 for _ in 1 2 3 4 5; do
   OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
-  [[ "$OUT" == *'"decision": "block"'* ]] && DECISIONS="${DECISIONS}B" || DECISIONS="${DECISIONS}A"
+  case "$OUT" in *'"decision": "block"'*) DECISIONS="${DECISIONS}B" ;; *) DECISIONS="${DECISIONS}A" ;; esac
 done
-check "T10 first blocks then releases" "BBBA" "$DECISIONS"
+has "T10 first blocks then releases" "BBBA" "$DECISIONS"
 
 # ------------------------------------------------------------------ T11
 say "T11 a lease held by another session blocks acquisition"
 R=$(new_repo); bootstrap "$R" executing
 flow "$R" lease acquire --session AAAA >/dev/null
 OUT=$(flow "$R" lease acquire --session BBBB 2>&1)
-check "T11 second lease refused" "lease held by AAAA" "$OUT"
+has "T11 second lease refused" "lease held by AAAA" "$OUT"
 OUT=$(flow "$R" lease acquire --session BBBB --force true 2>&1)
-check "T11 forced takeover works" "Lease acquired by BBBB" "$OUT"
+has "T11 forced takeover works" "Lease acquired by BBBB" "$OUT"
 
 # ------------------------------------------------------------------ T12
 say "T12 await returns as soon as the lane moves"
 R=$(new_repo); bootstrap "$R" executing
 flow "$R" claim --unit U-01 --by spec-executor >/dev/null
-flow "$R" transition --to in_progress --unit U-01 >/dev/null
-( sleep 2; flow "$R" transition --to for_review --unit U-01 >/dev/null ) &
+flow "$R" transition --unit U-01 --to in_progress >/dev/null
+( sleep 2; flow "$R" transition --unit U-01 --to for_review >/dev/null ) &
 OUT=$(flow "$R" await --unit U-01 --until for_review --timeout 20)
 wait
-check "T12 await observed for_review" "Reached for_review" "$OUT"
+has "T12 await observed for_review" "Reached for_review" "$OUT"
 
 # ------------------------------------------------------------------ T13
 say "T13 spawn guidance names the namespaced agent"
-OUT=$(grep -c 'leo-team-plugin:spec-' "$PLUGIN_ROOT/skills/spec-coding-team-skill/SKILL.md" || true)
-check "T13 skill documents namespaced agent name" "" "$(test "${OUT:-0}" -ge 1 && echo yes)"
+COUNT=$(grep -c 'leo-team-plugin:spec-' "$PLUGIN_ROOT/skills/spec-coding-team-skill/SKILL.md" 2>/dev/null)
+has "T13 skill documents namespaced agent name" "1" "$([ "${COUNT:-0}" -ge 1 ] && echo 1)"
 
 # ------------------------------------------------------------------ T14
 say "T14 auditor=true never blocks on a missing audit before review"
 R=$(new_repo); bootstrap "$R" executing
 flow "$R" set --science-gate-auditor true >/dev/null
 OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
-check "T14 no audit complaint pre-review" "!" "science-audit.md does not exist" "$OUT"
+absent "T14 no audit complaint pre-review" "science-audit.md does not exist" "$OUT"
 flow "$R" transition --to reviewing >/dev/null
 OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
-check "T14 audit required at review" "science-audit.md does not exist" "$OUT"
+has "T14 audit required at review" "science-audit.md does not exist" "$OUT"
 
 # ------------------------------------------------------------------ T15
 say "T15 work units can be repartitioned without editing JSON"
 R=$(new_repo); bootstrap "$R" executing
-flow "$R" unit split --unit U-01 --into U-03 --files "src/a.py" >/dev/null
+SPLIT_OUT=$(flow "$R" unit split --unit U-01 --into U-03 --files "src/a.py" 2>&1)
+has "T15 split refuses to empty the source" "no owned_files" "$SPLIT_OUT"
+flow "$R" unit set-files --unit U-01 --files "src/a.py,tests/test_a.py" >/dev/null
+flow "$R" unit split --unit U-01 --into U-03 --files "tests/test_a.py" >/dev/null
 OUT=$(flow "$R" unit move-file --from U-02 --to U-03 --file "src/b.py")
-check "T15 move-file succeeded" "Moved src/b.py: U-02 → U-03" "$OUT"
+has "T15 move-file succeeded" "Moved src/b.py: U-02 → U-03" "$OUT"
 OUT=$(flow "$R" verify-state)
-check "T15 state still consistent" "State OK" "$OUT"
+has "T15 state still consistent" "State OK" "$OUT"
 OUT=$(flow "$R" unit set-files --unit U-01 --files "**" 2>&1)
-check "T15 broad glob rejected" "too broad" "$OUT"
+has "T15 broad glob rejected" "too broad" "$OUT"
 
 # ------------------------------------------------------------------ T16
-say "T16 force-push follows the same ladder"
+say "T16 force-push and branch deletion follow the same ladder"
 R=$(new_repo); bootstrap "$R" executing
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push --force origin feat/300-demo"}}')
-check "T16 force-push to feat/* allowed" "!" "permissionDecision" "$OUT"
+absent "T16 force-push to feat/* allowed" "permissionDecision" "$OUT"
 OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push -f origin main"}}')
-check "T16 force-push to main denied" "permissionDecision" "$OUT"
-check "T16 denial is about force" "force" "$OUT"
+has "T16 force-push to main denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin :main"}}')
+has "T16 deleting main denied as force_push" "permissionDecision" "$OUT"
+has "T16 deletion classified as force_push" "force_push" "$OUT"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push --all origin"}}')
+has "T16 bulk push denied" "permissionDecision" "$OUT"
+has "T16 bulk denial explains itself" "pushes every branch at once" "$OUT"
+
+# ------------------------------------------------------------------ T17
+say "T17 a merge grant actually authorizes a merge"
+R=$(new_repo)
+( cd "$R" && git checkout -q -B main && git checkout -q feat/300-demo )
+bootstrap "$R" executing
+flow "$R" grant request --scope merge --branch main >/dev/null
+flow "$R" grant approve --id G-001 --evidence "merge it" >/dev/null
+( cd "$R" && git checkout -q main )
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git merge feat/300-demo"}}')
+absent "T17 merge with grant allowed" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git merge feat/300-demo"}}')
+has "T17 merge grant is one-time" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T18
+say "T18 git -C evaluates the branch of the target repository"
+A=$(new_repo); bootstrap "$A" executing
+B=$(mktemp -d); ( cd "$B" && git init -q && git config user.email t@t && git config user.name t \
+  && git commit -q --allow-empty -m init && git checkout -q -B main && git checkout -q -B side )
+OUT=$(run_hook "$A" --bash "{\"tool_input\":{\"command\":\"git -C $B merge side\"}}")
+has "T18 merge into main via -C denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T19
+say "T19 an unlisted shared branch is not treated as scratch space"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -b staging )
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push --force origin HEAD"}}')
+has "T19 force-push on staging needs a grant" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push origin HEAD"}}')
+absent "T19 plain push on staging allowed" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T20
+say "T20 verify-state notices a truncated event log"
+R=$(new_repo); bootstrap "$R" executing
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-2]) + "\n")
+PY
+OUT=$(flow "$R" verify-state)
+has "T20 truncation reported" "seq mismatch" "$OUT"
+
+# ------------------------------------------------------------------ T21
+say "T21 a closed run rejects unit transitions"
+R=$(new_repo); bootstrap "$R" executing
+for s in reviewing verified; do flow "$R" transition --to "$s" >/dev/null; done
+OUT=$(flow "$R" transition --unit U-01 --to in_progress 2>&1)
+has "T21 transition after verified refused" "mission is verified" "$OUT"
+
+# ------------------------------------------------------------------ T22
+say "T22 finishing another unit does not drop the active claim"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" claim --unit U-01 --by spec-executor >/dev/null
+flow "$R" transition --unit U-02 --to in_progress >/dev/null
+flow "$R" transition --unit U-02 --to for_review >/dev/null
+OUT=$(flow "$R" status)
+has "T22 claim survived" "Claim: U-01" "$OUT"
+
+# ------------------------------------------------------------------ T23
+say "T23 concurrent claims cannot both win"
+R=$(new_repo); bootstrap "$R" executing
+( flow "$R" claim --unit U-01 --by spec-executor 2>&1 > "$R/c1.txt" ) &
+( flow "$R" claim --unit U-02 --by spec-executor 2>&1 > "$R/c2.txt" ) &
+wait
+WINNERS=$(cat "$R/c1.txt" "$R/c2.txt" | grep -c "Claimed" || true)
+has "T23 exactly one claim succeeded" "1" "${WINNERS:-0}"
+
+# ------------------------------------------------------------------ T24
+say "T24 a pending grant releases the Stop hook"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" grant request --scope push --branch main >/dev/null
+OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
+absent "T24 stop not blocked on a pending grant" '"decision": "block"' "$OUT"
+has "T24 WAITING.json mentions the grant" "grant" "$(cat "$R/.team/300-demo/WAITING.json" 2>/dev/null)"
 
 say ""
 say "PASS=$PASS FAIL=$FAIL"

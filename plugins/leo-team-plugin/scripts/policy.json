@@ -45,6 +45,7 @@
   "limits": {
     "max_concurrent_teammates": 4,
     "stop_block_budget": 3,
-    "await_max_seconds": 110
+    "await_max_seconds": 110,
+    "lease_ttl_minutes": 30
   }
 }
