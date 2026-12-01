@@ -882,6 +882,48 @@ for CMD in "$(printf "sed 'e' <<EOF\ngit push origin main\nEOF")" \
   has "T70 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
 done
 
+# ------------------------------------------------------------------ T71
+say "T71 a body saved to a file and run in the same block is scanned"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf 'cat <<EOF > /tmp/a.sh; bash /tmp/a.sh\ngit push origin main\nEOF')" \
+           "$(printf 'cat <<EOF > /tmp/a.sh && sh /tmp/a.sh\ngit push origin main\nEOF')" \
+           "$(printf 'dd of=/tmp/d.sh <<EOF; bash /tmp/d.sh\ngit push origin main\nEOF')" \
+           "$(printf 'tee /tmp/t.sh <<EOF && bash /tmp/t.sh\ngit push origin main\nEOF')" \
+           "$(printf 'cat <<EOF > /tmp/a.sh\ngit push origin main\nEOF\nbash /tmp/a.sh')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T71 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'cat <<EOF > /tmp/a.md\ngit push origin main is prose\nEOF\ngit add /tmp/a.md')")")
+absent "T71 a document that is not executed stays data" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T72
+say "T72 a heredoc operator is not a tee target"
+R=$(new_repo); bootstrap "$R" executing
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'tee /tmp/t.txt <<EOF\nhi\nEOF')")")
+absent "T72 tee <<EOF passes" "permissionDecision" "$OUT"
+absent "T72 no bogus target in the message" "Bash write to <<EOF" "$OUT"
+
+# ------------------------------------------------------------------ T73
+say "T73 a diff writes wherever its headers point, not where the command says"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" claim --unit U-01 --by spec-executor >/dev/null
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'git apply <<EOF\n--- a/src/a.py\n+++ b/src/a.py\n@@\n+x\nEOF')")")
+absent "T73 patch inside the claim passes" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'git apply <<EOF\n--- a/src/z.py\n+++ b/src/z.py\n@@\n+x\nEOF')")")
+has "T73 patch outside the claim denied" "permissionDecision" "$OUT"
+has "T73 names the path" "src/z.py" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'patch -p1 <<EOF\n--- a/src/z.py\n+++ b/src/z.py\n@@\n+x\nEOF')")")
+has "T73 plain patch outside the claim denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T74
+say "T74 a diff the guard cannot read is refused"
+R=$(new_repo); bootstrap "$R" executing
+for CMD in "git apply file.diff" "patch -p1 < x.diff" "git am mbox"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T74 denied: $CMD" "permissionDecision" "$OUT"
+done
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then

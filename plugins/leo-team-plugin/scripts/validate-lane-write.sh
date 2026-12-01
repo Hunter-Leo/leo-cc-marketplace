@@ -586,10 +586,10 @@ DATA_CONSUMERS = {
     "cat", "tee", "grep", "egrep", "fgrep", "rg", "head", "tail", "sort",
     "uniq", "wc", "nl", "cut", "tr", "paste", "join", "comm", "column", "rev",
     "tac", "fold", "fmt", "expand", "unexpand", "strings", "xxd", "od",
-    "hexdump", "base64", "jq", "patch", "diff", "file", "dd", "install",
+    "hexdump", "base64", "jq", "diff", "file", "dd", "install",
     "logger", "gh", "hub", "glab",
 }
-DATA_GIT_SUBS = {"commit", "tag", "notes", "apply", "am"}
+DATA_GIT_SUBS = {"commit", "tag", "notes"}
 GIT_VALUE_FLAGS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
 
 
@@ -645,6 +645,63 @@ def _heredoc_is_code(line):
     return False
 
 
+EXEC_WORDS = SHELL_NAMES | INTERPRETERS | CODE_RUNNERS | {
+    "eval", "source", ".", "exec", "env", "command", "xargs", "sudo", "nohup"}
+
+
+def _heredoc_sinks(line):
+    """Files this line writes the heredoc body into."""
+    out = []
+    for m in re.finditer(r">>?\|?\s*([^\s;&|)]+)", line):
+        out.append(_dequote(m.group(1)))
+    for segment in re.split(r"\|\||&&|[;&|]", line):
+        words = [w for w in re.split(r"[\s(){}]+", segment) if w]
+        if not words:
+            continue
+        head = os.path.basename(_dequote(words[0]))
+        if head == "tee":
+            out.extend(_dequote(w) for w in words[1:]
+                       if not w.startswith("-") and not w.startswith("<"))
+        elif head == "dd":
+            out.extend(_dequote(w)[3:] for w in words[1:] if w.startswith("of="))
+    return [p for p in out if p not in ("/dev/null", "/dev/stdout", "/dev/stderr")]
+
+
+def _executed_bodies(text, written):
+    """Bodies saved to a file and run by a later command in the same block.
+
+    `cat <<EOF > /tmp/a.sh; bash /tmp/a.sh` is data to the reader and a script
+    to the command after it, so the body has to be scanned either way. Only an
+    explicit executor counts (`bash f`, `sh ./f`, `python f`), not `git add f`,
+    so writing a document and committing it stays a data path.
+    """
+    if not written:
+        return []
+    segments = _segments(text)
+    if segments is None:
+        return []
+    out = []
+    for sink, body in written:
+        names = {sink, os.path.basename(sink)}
+        for segment in segments:
+            i = _skip_prefix(segment)
+            while i < len(segment) and (segment[i] in CONTROL_WORDS
+                                        or _clean_token(segment[i]) in CONTROL_WORDS):
+                i += 1
+            if i >= len(segment):
+                continue
+            head = _clean_token(segment[i])
+            words = [_clean_token(w) for w in segment[i + 1:]]
+            if head in EXEC_WORDS and any(w in names or os.path.basename(w) in names
+                                          for w in words):
+                out.append(body)
+                break
+            if head in names or os.path.basename(head) in names:
+                out.append(body)        # ./a.sh
+                break
+    return out
+
+
 def _strip_heredocs(command):
     """Cut heredoc bodies out; keep the ones something would execute.
 
@@ -656,6 +713,7 @@ def _strip_heredocs(command):
     lines = command.split("\n")
     kept = []
     bodies = []
+    written = []
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -675,7 +733,10 @@ def _strip_heredocs(command):
                 kept.append("LEOUNCLOSED")
             elif body and _heredoc_is_code(line):
                 bodies.append("\n".join(body))
-    return "\n".join(kept), bodies
+            elif body:
+                for sink in _heredoc_sinks(line):
+                    written.append((sink, "\n".join(body)))
+    return "\n".join(kept), bodies, written
 
 
 def _split_newlines(command):
@@ -870,11 +931,11 @@ def git_invocations(command, depth=0):
     if depth > 4:
         yield OPAQUE, ["substitutions nested deeper than the guard follows"], None, None
         return
-    text, bodies = _strip_heredocs(command)
+    text, bodies, written = _strip_heredocs(command)
     text = "\n".join(_strip_comment(line) for line in text.split("\n"))
     text = _split_newlines(text)
     text, inners, broken = _extract_substitutions(text)
-    for inner in inners + bodies:
+    for inner in inners + bodies + _executed_bodies(text, written):
         yield from git_invocations(inner, depth + 1)
     if broken:
         yield OPAQUE, [broken], None, None
@@ -1197,6 +1258,12 @@ def handle_git_policy(command, flow, path, base, script_dir):
                 refusal = authorize("merge", branch, "origin", flow, path, base, script_dir)
                 if refusal:
                     deny(refusal[0], refusal[1])
+        elif sub in ("apply", "am"):
+            if not _patch_targets(command):
+                deny(f"`git {sub}` takes its paths from a diff the guard cannot read, so it "
+                     f"cannot tell whether they are inside the claim.",
+                     "pass the diff inline in a heredoc so its +++ paths can be checked, "
+                     "or edit the files with Write/Edit")
         elif sub in ("reset", "rebase") and "--hard" in args:
             branch = current_branch(cwd, hint)
             tier = branch_tier(branch, policy_load(script_dir, base)) if branch else "other"
@@ -1259,13 +1326,23 @@ def _non_option(args):
             continue
         if not after_ddash and arg.startswith("-"):
             continue
+        if not after_ddash and (arg.startswith("<<") or arg.startswith("<")):
+            continue                # `tee f <<EOF`: the operator is not a path
         out.append(arg)
     return out
 
 
+PATCH_HEADER_RE = re.compile(r"^\+\+\+ (?:[ab]/)?(\S+)", re.M)
+
+
+def _patch_targets(command):
+    """Files a diff in this block would create or overwrite."""
+    return [t for t in PATCH_HEADER_RE.findall(command) if t != "/dev/null"]
+
+
 def bash_write_targets(command):
     """Best-effort extraction of files a Bash command writes to. NOT a sandbox."""
-    targets = []
+    targets = _patch_targets(command)
     # Redirects are matched on the whole command; splitting on | would break `>|`
     for m in re.finditer(r">>?\|?\s*([^\s;&|)]+)", command):
         targets.append(m.group(1))
@@ -1301,6 +1378,19 @@ def bash_write_targets(command):
     return [t for t in targets if not _safe_target(t)]
 
 
+def _runs_patch(command):
+    """True when the block applies a diff with plain `patch`."""
+    text, _bodies, _written = _strip_heredocs(command)
+    for segment in re.split(r"\|\||&&|[;&]", text):
+        words = [w for w in re.split(r"[\s(){}]+", segment) if w]
+        if not words:
+            continue
+        k = _skip_prefix(words)
+        if k < len(words) and os.path.basename(_dequote(words[k])) == "patch":
+            return True
+    return False
+
+
 def handle_bash(data, base):
     command = (data.get("tool_input") or {}).get("command") or ""
     if not command:
@@ -1321,6 +1411,11 @@ def handle_bash(data, base):
                 deny(f"Committing on {branch} ({branch_tier(branch, policy)} tier) is forbidden "
                      f"(rails R-8); work on the run branch instead.",
                      f'git switch -c feat/{flow.get("run", "<run>")}')
+    if _runs_patch(command) and not _patch_targets(command):
+        deny("`patch` takes its paths from a diff the guard cannot read, so it cannot tell "
+             "whether they are inside the claim.",
+             "pass the diff inline in a heredoc so its +++ paths can be checked, "
+             "or edit the files with Write/Edit")
     patterns, claim = write_scope(flow)
     for target in bash_write_targets(command):
         rel = norm_rel(target, base)
