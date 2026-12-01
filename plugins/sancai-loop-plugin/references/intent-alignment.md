@@ -55,6 +55,31 @@ If the ambiguity cannot be resolved before execution, record `deferred` with a
 reason. `deferred` is explicit debt, not silent approval; the reason is stored
 and shown in the card payload.
 
+## Narrating the intent
+
+A goal and acceptance commands describe *what passes*, not *why the run exists*.
+For non-trivial runs, `intent.json` should also carry:
+
+| Field | Content |
+|---|---|
+| `problem` | the concrete pain or defect, with evidence |
+| `context` | repository/project background needed to judge the goal |
+| `approach` | chosen strategy and the alternative it beats |
+| `constraints` | external limits, compatibility, deadlines |
+| `assumptions` | what must stay true or the plan is invalid |
+| `risks` | main risks and their mitigations |
+| `definition_of_done` | human-readable outcome beyond the AC commands |
+
+These fields are optional in `validate_intent`; omitting them does not fail H1,
+but the brief then states that the narrative is missing. Keep them concrete and
+testable — no marketing prose.
+
+The signed HTML brief (`L3-intent/intent.html`) visualizes the intent, not only
+its schema: the narrative fields, the alignment status and every
+signal → question → human choice → source row from `alignment.resolutions`, the
+`CONTEXT.md` glossary, and the ADRs under `L3-intent/decisions/adr/`. If the
+human has to open `intent.json` to understand the intent, the brief is not done.
+
 ## Clarity signals
 
 `assess` is deterministic. It does not invent requirements; it detects:

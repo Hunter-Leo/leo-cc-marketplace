@@ -137,12 +137,15 @@ the human clicks Allow. `sancai_human.py` is only the T4/terminal fallback.
 H2/H3 use the card + `sancai_decide.py approve|reject|accept`; no command
 copying.
 
-Signing prints the complete intent map (goal, non-goals, acceptance, scope,
-requirements, Work Orders, budget, integration/science policy, snapshot, next
-action) and writes `<run>/L3-intent/intent.html`. Give the human the printed
-`file://` link; if the harness has a browser view tool, open that URI with it.
-Keep the map visible when moving to execution: it is the contract the run is
-held to, not a status line.
+Signing prints the complete intent map (goal, narrative, non-goals, acceptance,
+scope, requirements, alignment choices, glossary/ADRs, Work Orders, budget,
+integration/science policy, snapshot, next action) and writes
+`<run>/L3-intent/intent.html`. Give the human the printed `file://` link; if the
+harness has a browser view tool, open that URI with it. Keep the map visible
+when moving to execution: it is the contract the run is held to, not a status
+line. Draft `problem`, `context`, `approach`, `constraints`, `assumptions`,
+`risks`, and `definition_of_done` in `intent.json`; the HTML cannot explain an
+intent that was never written down.
 
 Stop and ask the human only on: irreversible / out_of_scope / spec_ambiguous.
 

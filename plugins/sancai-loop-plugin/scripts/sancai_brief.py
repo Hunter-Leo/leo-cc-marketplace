@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Render the complete signed intent as a terminal diagram.
+"""Render the signed intent as a terminal map and a standalone HTML brief.
 
-The brief is deterministic: every field comes from intent.json, run.json, and
-the control block. It is printed when a run is signed so the human sees the
-whole contract before execution starts, not just a hash.
+The brief is deterministic: every field comes from intent.json, run.json, the
+control block, CONTEXT.md, and the run's ADRs. It is printed when a run is
+signed so the human sees the whole contract before execution starts, not just
+a hash. The HTML version adds the intent narrative and the recorded alignment
+choices so the human can judge *why* the run exists.
 """
 import html
 import json
@@ -12,11 +14,92 @@ import pathlib
 import textwrap
 
 import sancai_control as control  # type: ignore
-import sancai_integration as integration  # type: ignore
 import sancai_paths as paths  # type: ignore
 
 
 WIDTH = 78
+
+# Optional narrative fields. They are not required by validate_intent, but a
+# goal plus acceptance commands alone rarely explains *why* the run exists.
+NARRATIVE_FIELDS = (
+    ("problem", "Problem"),
+    ("context", "Context"),
+    ("approach", "Approach"),
+    ("constraints", "Constraints"),
+    ("assumptions", "Assumptions"),
+    ("risks", "Risks"),
+    ("definition_of_done", "Definition of done"),
+)
+
+
+def _values(value):
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item).strip()]
+    return [str(value)] if str(value).strip() else []
+
+
+def _read(path, limit=200_000):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read(limit)
+    except OSError:
+        return ""
+
+
+def _glossary_rows(root, run):
+    """Parse CONTEXT.md's first markdown table into (term, definition, status)."""
+    text = _read(os.path.join(paths.l3_dir(root, run), "CONTEXT.md"))
+    rows = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        if cells[0].lower() == "term" or set(cells[0]) <= {"-", ":", " "}:
+            continue
+        rows.append((cells[0], cells[1], cells[2]))
+    return rows
+
+
+def _adrs(root, run):
+    """Return ADR markdown documents with their heading and status line."""
+    directory = os.path.join(paths.decisions_dir(root, run), "adr")
+    try:
+        names = sorted(name for name in os.listdir(directory) if name.endswith(".md"))
+    except OSError:
+        return []
+    docs = []
+    for name in names:
+        text = _read(os.path.join(directory, name))
+        if not text:
+            continue
+        heading = next((line.lstrip("# ").strip() for line in text.splitlines() if line.startswith("#")), name)
+        status = ""
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            if line.strip().lower() == "## status":
+                for follow in lines[index + 1:]:
+                    if follow.strip():
+                        status = follow.strip()
+                        break
+                break
+        docs.append({"name": name, "heading": heading, "status": status or "unknown", "text": text})
+    return docs
+
+
+def _alignment_resolutions(alignment):
+    rows = []
+    for item in alignment.get("resolutions") or []:
+        if not isinstance(item, dict):
+            continue
+        rows.append((
+            str(item.get("code") or "?"),
+            str(item.get("choice") or ""),
+            str(item.get("source") or "?"),
+        ))
+    return rows
 
 
 def _wrap(text, prefix="  "):
@@ -42,12 +125,12 @@ def _bullets(items, prefix="  "):
 def render(root, run, data, intent, snapshot=None):
     """Return the complete intent diagram as a string."""
     state = data.get("state", "?")
-    alignment = (intent.get("alignment") or {}).get("status", "missing")
+    alignment_label = (intent.get("alignment") or {}).get("status", "missing")
     revision = intent.get("revision", "-")
     header = f"╭─ Sancai intent · {run} "
     lines = [
         header + "─" * max(0, WIDTH - len(header)),
-        f"│ state={state}  alignment={alignment}  revision={revision}",
+        f"│ state={state}  alignment={alignment_label}  revision={revision}",
         "│",
     ]
 
@@ -57,6 +140,15 @@ def render(root, run, data, intent, snapshot=None):
 
     lines.append("├─ NON-GOALS")
     lines.extend(_bullets(intent.get("non_goals") or [], prefix="│   "))
+    lines.append("│")
+
+    lines.append("├─ INTENT")
+    narrative = [(label, _values(intent.get(key))) for key, label in NARRATIVE_FIELDS if intent.get(key)]
+    if not narrative:
+        lines.append("│   (no narrative fields; add problem/context/approach to explain why)")
+    for label, values in narrative:
+        lines.append(f"│   {label}:")
+        lines.extend(_bullets(values, prefix="│     "))
     lines.append("│")
 
     acceptance = intent.get("acceptance") or []
@@ -109,6 +201,35 @@ def render(root, run, data, intent, snapshot=None):
 
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
+    alignment = intent.get("alignment") or {}
+    lines.append("├─ ALIGNMENT")
+    lines.append(
+        f"│   status: {alignment.get('status', 'missing')}"
+        f"  recorded={alignment.get('recorded_at', '-')}"
+    )
+    resolutions = _alignment_resolutions(alignment)
+    if resolutions:
+        for code, choice, source in resolutions:
+            lines.extend(_wrap(f"[{code}] {choice}  ({source})", prefix="│   "))
+    else:
+        lines.append("│   resolutions: (none recorded)")
+    if alignment.get("reason"):
+        lines.extend(_wrap(f"deferred reason: {alignment['reason']}", prefix="│   "))
+    lines.append("│")
+
+    glossary = _glossary_rows(root, run)
+    adrs = _adrs(root, run)
+    if glossary or adrs:
+        lines.append("├─ CONTEXT")
+        if glossary:
+            open_terms = sum(1 for _, _, status in glossary if status.lower() in ("open", "tbd"))
+            lines.append(f"│   glossary: {len(glossary)} terms, {open_terms} open (L3-intent/CONTEXT.md)")
+        if adrs:
+            lines.append(f"│   decisions: {len(adrs)} ADR(s)")
+            for doc in adrs:
+                lines.append(f"│     {doc['heading']}  [{doc['status']}]")
+        lines.append("│")
+
     lines.append("├─ GUARDRAILS")
     lines.append(
         "│   budget: "
@@ -163,6 +284,25 @@ def _json_block(value):
     return _e(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
+def _prose(value):
+    text = "\n".join(_values(value))
+    blocks = [block.strip() for block in text.split("\n\n") if block.strip()]
+    return "".join(
+        "<p>%s</p>" % _e(block).replace("\n", "<br>") for block in blocks
+    ) or '<p class="muted">(empty)</p>'
+
+
+def _value_html(value):
+    if isinstance(value, (list, tuple)):
+        items = "".join(
+            "<li>%s</li>" % _e(str(item)).replace("\n", "<br>")
+            for item in value
+            if str(item).strip()
+        )
+        return f"<ul>{items}</ul>" if items else '<p class="muted">(empty)</p>'
+    return _prose(value)
+
+
 def _bar(used, maximum):
     try:
         pct = max(0.0, min(100.0, (float(used) / float(maximum)) * 100.0))
@@ -178,7 +318,7 @@ def render_html(root, run, data, intent, snapshot=None):
     state = data.get("state", "?")
     approval = intent.get("approval") or {}
     snapshot = snapshot or approval.get("snapshot") or "(unsigned)"
-    alignment = (intent.get("alignment") or {}).get("status", "missing")
+    alignment_label = (intent.get("alignment") or {}).get("status", "missing")
     revision = intent.get("revision", "-")
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
@@ -189,6 +329,10 @@ def render_html(root, run, data, intent, snapshot=None):
     non_goals = intent.get("non_goals") or []
     questions = intent.get("open_questions") or []
     science = intent.get("science") or {}
+    alignment = intent.get("alignment") or {}
+    resolutions = _alignment_resolutions(alignment)
+    glossary = _glossary_rows(root, run)
+    adrs = _adrs(root, run)
 
     steps = ["planning", "executing", "integrating", "reviewing", "accepted"]
     flow = []
@@ -201,6 +345,78 @@ def render_html(root, run, data, intent, snapshot=None):
         flow.append(f'<div class="{classes}">{_e(step)}</div>')
     if state == "abandoned":
         flow.append('<div class="step abandoned">abandoned</div>')
+
+    narrative_html = "".join(
+        '<div class="field"><h3>%s</h3>%s</div>' % (_e(label), _value_html(intent.get(key)))
+        for key, label in NARRATIVE_FIELDS
+        if intent.get(key)
+    ) or (
+        '<p class="muted">No narrative fields. Add <code>problem</code>, '
+        '<code>context</code>, <code>approach</code>, <code>constraints</code>, '
+        '<code>assumptions</code>, <code>risks</code>, or '
+        '<code>definition_of_done</code> to intent.json so the human can judge '
+        'why this run exists, not only what command must pass.</p>'
+    )
+
+    alignment_status = str(alignment.get("status") or "missing")
+    badge_class = alignment_status if alignment_status in ("aligned", "deferred", "needs_alignment") else "missing"
+    recorded = alignment.get("recorded_at") or "-"
+    session = alignment.get("session_id") or "-"
+    res_by_code = {code: (choice, source) for code, choice, source in resolutions}
+    alignment_rows = []
+    seen = set()
+    signals = alignment.get("signals") or []
+    alignment_questions = alignment.get("questions") or []
+    for index, code in enumerate(signals):
+        code = str(code)
+        seen.add(code)
+        choice, source = res_by_code.get(code, ("(no resolution recorded)", "-"))
+        question = alignment_questions[index] if index < len(alignment_questions) else ""
+        alignment_rows.append(
+            "<tr><td><code>%s</code></td><td>%s</td><td>%s</td><td><span class=\"chip\">%s</span></td></tr>"
+            % (_e(code), _e(question), _e(choice), _e(source))
+        )
+    for code, (choice, source) in res_by_code.items():
+        if code in seen:
+            continue
+        alignment_rows.append(
+            "<tr><td><code>%s</code></td><td class=\"muted\">-</td><td>%s</td><td><span class=\"chip\">%s</span></td></tr>"
+            % (_e(code), _e(choice), _e(source))
+        )
+    alignment_table = (
+        "<table><thead><tr><th>Signal</th><th>Question asked</th><th>Human choice</th><th>Source</th></tr></thead>"
+        "<tbody>%s</tbody></table>" % "".join(alignment_rows)
+        if alignment_rows
+        else '<p class="muted">No recorded resolutions.</p>'
+    )
+    alignment_meta = (
+        f'<div class="meta"><span class="badge {badge_class}">{_e(alignment_status)}</span>'
+        f'<span class="muted">recorded {_e(recorded)} · session {_e(session)}</span></div>'
+    )
+    alignment_extra = ""
+    if alignment.get("answers"):
+        alignment_extra += f"<h3>answers</h3><pre>{_e(alignment['answers'])}</pre>"
+    if alignment.get("reason"):
+        alignment_extra += f"<h3>deferred reason</h3><p>{_e(alignment['reason'])}</p>"
+
+    glossary_html = "".join(
+        "<tr><td><code>%s</code></td><td>%s</td><td><span class=\"chip\">%s</span></td></tr>"
+        % (_e(term), _e(definition), _e(status))
+        for term, definition, status in glossary
+    )
+    glossary_table = (
+        "<table><thead><tr><th>Term</th><th>Definition</th><th>Status</th></tr></thead>"
+        "<tbody>%s</tbody></table>" % glossary_html
+        if glossary_html
+        else '<p class="muted">No <code>L3-intent/CONTEXT.md</code> glossary yet. '
+             'Create one with <code>sancai_intent.py glossary --write</code>.</p>'
+    )
+
+    adr_html = "".join(
+        '<details><summary>%s <span class="chip">%s</span></summary><pre>%s</pre></details>'
+        % (_e(doc["heading"]), _e(doc["status"]), _e(doc["text"]))
+        for doc in adrs
+    ) or '<p class="muted">No ADRs under <code>L3-intent/decisions/adr/</code>.</p>'
 
     ac_rows = "".join(
         "<tr><td><code>%s</code></td><td><code>%s</code></td><td>%s</td><td>%s</td></tr>"
@@ -314,6 +530,18 @@ td {{ padding:9px 10px 9px 0; border-top:1px solid rgba(43,58,102,.7); vertical-
 .kv {{ display:grid; grid-template-columns:120px 1fr; gap:6px 14px; font-size:13px; }}
 .kv dt {{ color:var(--muted); }}
 .kv dd {{ margin:0; word-break:break-all; }}
+.sub code {{ word-break:break-all; }}
+.field {{ margin:0 0 14px; }}
+.field:last-child {{ margin-bottom:0; }}
+ul {{ margin:0 0 10px 18px; padding:0; }}
+li {{ margin:3px 0; }}
+.meta {{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:12px; }}
+.badge {{ display:inline-block; padding:4px 12px; border-radius:999px; font-weight:700;
+  font-size:12px; letter-spacing:.04em; border:1px solid var(--line); }}
+.badge.aligned {{ color:var(--ok); border-color:#275a4a; background:rgba(67,217,163,.10); }}
+.badge.deferred {{ color:var(--warn); border-color:#5d4a1f; background:rgba(255,207,92,.10); }}
+.badge.needs_alignment {{ color:var(--bad); border-color:#63303c; background:rgba(255,123,138,.10); }}
+.badge.missing {{ color:var(--muted); }}
 .next {{ margin-top:18px; padding:14px 18px; border-radius:14px;
   background:linear-gradient(90deg, rgba(110,168,255,.18), rgba(67,217,163,.12));
   border:1px solid rgba(110,168,255,.4); }}
@@ -328,7 +556,7 @@ footer {{ color:var(--muted); font-size:12px; margin-top:22px; }}
 <header>
   <div>
     <h1>Sancai intent · <span>{_e(run)}</span></h1>
-    <div class="sub">state={_e(state)} · alignment={_e(alignment)} · revision={_e(revision)}</div>
+    <div class="sub">state={_e(state)} · alignment={_e(alignment_label)} · revision={_e(revision)}</div>
   </div>
   <div class="sub">snapshot<br><code>{_e(snapshot)}</code></div>
 </header>
@@ -343,6 +571,11 @@ footer {{ color:var(--muted); font-size:12px; margin-top:22px; }}
     <p>{_e(intent.get("goal") or "(missing)")}</p>
     <h3>Non-goals</h3>
     <p>{chips(non_goals)}</p>
+  </section>
+
+  <section class="card wide">
+    <h2>Intent narrative</h2>
+    {narrative_html}
   </section>
 
   <section class="card wide">
@@ -367,9 +600,24 @@ footer {{ color:var(--muted); font-size:12px; margin-top:22px; }}
   </section>
 
   <section class="card wide">
+    <h2>Alignment</h2>
+    {alignment_meta}
+    {alignment_extra}
+    {alignment_table}
+  </section>
+
+  <section class="card wide">
     <h2>Work Orders <span class="count">({len(work_orders)})</span></h2>
     <table><thead><tr><th>ID</th><th>State</th><th>Kind</th><th>Req</th><th>Files</th><th>Risk</th></tr></thead>
     <tbody>{wo_rows}</tbody></table>
+  </section>
+
+  <section class="card wide">
+    <h2>Glossary &amp; decisions</h2>
+    <h3>terms</h3>
+    {glossary_table}
+    <h3>ADRs</h3>
+    {adr_html}
   </section>
 
   <section class="card wide">

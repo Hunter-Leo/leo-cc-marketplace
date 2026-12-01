@@ -176,6 +176,13 @@ Create `.sancai/runs/<run>/L3-intent/intent.json`:
   "id": "INT-001",
   "version": 1,
   "goal": "one sentence that can determine success/failure",
+  "problem": "what is broken or missing today, and for whom",
+  "context": "repository/project background the human needs to judge the goal",
+  "approach": "the chosen strategy and why it beats the alternatives",
+  "constraints": ["external constraints, compatibility, deadlines"],
+  "assumptions": ["assumptions that would invalidate this plan if false"],
+  "risks": ["the main risks and how the run mitigates them"],
+  "definition_of_done": "the human-readable outcome, beyond the AC commands",
   "non_goals": ["..."],
   "acceptance": [
     {"id": "AC-1", "check": "command", "run": "npm test -- auth", "expect": "exit_code == 0"}
@@ -210,6 +217,14 @@ Create `.sancai/runs/<run>/L3-intent/intent.json`:
   }
 }
 ```
+
+The narrative fields (`problem`, `context`, `approach`, `constraints`,
+`assumptions`, `risks`, `definition_of_done`) are optional in the schema but
+expected for non-trivial runs. They are what lets the human judge *why* the run
+exists; `goal` plus acceptance commands alone does not. The signed HTML brief
+renders them together with the recorded alignment choices, `CONTEXT.md`
+glossary, and ADRs. Do not write marketing prose — state the concrete problem,
+the evidence, and the tradeoff.
 
 Do not hand-write `requirements` here unless the project ledger already contains
 those accepted REQs. A new project has no `REQ-001`; `init` rejects unknown
