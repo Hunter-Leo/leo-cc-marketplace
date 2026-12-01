@@ -236,6 +236,14 @@ def require(opts, key):
     return value
 
 
+def bin_cmd():
+    """The exact command line that runs this controller, for `next` hints."""
+    script_dir = os.environ.get("LEO_SCRIPT_DIR")
+    if script_dir:
+        return "bash " + os.path.join(script_dir, "flow.sh")
+    return "bash flow.sh"
+
+
 def actor(opts):
     return opts.get("by", "").strip() or os.environ.get("USER") or "flow.sh"
 
@@ -243,8 +251,8 @@ def actor(opts):
 def require_open(flow, action):
     """A verified run is closed: only a new run may reshape it."""
     if flow.get("mission") == "verified":
-        fail(f"mission is verified; the run is closed, so {action} is refused. "
-             f"Start a new run (flow.sh init --run <name>) if the work continues.")
+        fail(f"mission is verified; the run is closed, so {action} is refused. Reopen the "
+             f"round to continue: {bin_cmd()} reopen --unit <U-ID> --reason \"<why>\" --force true")
 
 
 def caller_session(opts):
@@ -463,8 +471,8 @@ def cmd_transition(args):
 
     if unit_id:
         if flow.get("mission") == "verified":
-            fail("mission is verified; the run is closed. Reopen the unit first "
-                 "(flow.sh reopen --unit <U-ID> --reason <text>)")
+            fail("mission is verified; the run is closed. Reopen the round first: "
+                 f"{bin_cmd()} reopen --unit <U-ID> --reason \"<why>\" --force true")
         if target not in UNIT_STATES:
             fail(f"Unknown unit state: {target}. Valid states: {', '.join(UNIT_STATES)}")
         unit = find_unit(flow, unit_id)
@@ -522,7 +530,7 @@ def cmd_claim(args):
     require_lease(flow, opts, "claiming a unit")
     if flow.get("claim") is not None:
         held = flow["claim"].get("unit", "?")
-        fail(f"claim already held ({held}); run flow.sh release first")
+        fail(f"claim already held ({held}); clear it first: {bin_cmd()} release")
     unit = find_unit(flow, unit_id)
     lane = unit.get("lane", "pending")
     if lane not in CLAIMABLE_LANES:
@@ -622,6 +630,7 @@ def cmd_checkpoint(args):
     opts = parse_opts(args)
     note = opts.get("note", "")
     path, flow = load_flow()
+    require_lease(flow, opts, "writing a checkpoint")
     snap_dir = path.parent / "snapshots"
     snap_dir.mkdir(parents=True, exist_ok=True)
     ts = now_dt()
@@ -668,8 +677,14 @@ def cmd_reopen(args):
     require_lease(flow, opts, "reopening a unit")
     unit = find_unit(flow, unit_id)
     current = unit.get("lane", "pending")
-    if flow.get("mission") == "verified" and not force:
-        fail("mission is verified; reopening changes a closed run. Add --force true and say why.")
+    if flow.get("mission") == "verified":
+        if not force:
+            fail("mission is verified; reopening starts a new round on a closed run. "
+                 "Add --force true and say why.")
+        flow["mission"] = "executing"
+        flow["round"] = int(flow.get("round") or 1) + 1
+        append_event(flow, {"type": "reopen_round", "round": flow["round"],
+                            "reason": reason, "by": by})
     if unit.get("failures", 0) >= 3 and not force:
         fail(f"{unit_id} failures={unit.get('failures', 0)} >= 3, human decision required;"
              f"after user confirmation add --force true and state the reason")
@@ -708,6 +723,8 @@ def cmd_recover(args):
 def cmd_set(args):
     opts = parse_opts(args)
     path, flow = load_flow()
+    require_open(flow, "changing run settings")
+    require_lease(flow, opts, "changing run settings")
     changed = []
     gate = flow.setdefault("science_gate", {"researcher": False, "auditor": False})
     for key, flag in (("researcher", "science-gate-researcher"), ("auditor", "science-gate-auditor")):
@@ -874,12 +891,14 @@ def scope_request(args):
     save_flow(path, flow, action="scope.request",
               detail={"id": request["id"], "unit": unit_id, "file": file_path}, by=by)
     print(f"Requested {request['id']}: {unit_id} may write {file_path}")
-    print(f"Ask the user to confirm, then: flow.sh scope grant --id {request['id']}")
+    print(f"Ask the user to confirm, then: {bin_cmd()} scope grant --id {request['id']}")
     return 0
 
 
 def scope_grant(args):
     opts = parse_opts(args)
+    _, _flow = load_flow()
+    require_lease(_flow, opts, "granting write scope")
     request_id = require(opts, "id")
     by = actor(opts)
     path, flow = load_flow()
@@ -907,6 +926,8 @@ def scope_grant(args):
 
 def scope_revoke(args):
     opts = parse_opts(args)
+    _, _flow = load_flow()
+    require_lease(_flow, opts, "revoking write scope")
     grant_id = require(opts, "id")
     by = actor(opts)
     path, flow = load_flow()
@@ -990,7 +1011,7 @@ def cmd_grant_request(args):
     auth["grants"].append(grant)
     save_authority(path, auth)
     print(f"Requested {grant['id']}: {scope} on {remote}:{branch}")
-    print(f"Ask the user to confirm, then: flow.sh grant approve --id {grant['id']} "
+    print(f"Ask the user to confirm, then: {bin_cmd()} grant approve --id {grant['id']} "
           f'--evidence "<the user\'s words>"')
     return 0
 
@@ -1001,11 +1022,12 @@ def cmd_grant_approve(args):
     evidence = require(opts, "evidence")
     ttl_raw = opts.get("ttl-minutes", "").strip() or str(policy_value("grant.ttl_minutes", 15))
     by = actor(opts)
-    path, _ = load_flow()
+    path, flow = load_flow()
+    require_lease(flow, opts, "approving a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
-        fail(f"grant {grant_id} does not exist; run flow.sh grant list")
+        fail(f"grant {grant_id} does not exist; list them: {bin_cmd()} grant list")
     if grant_state(grant) not in ("pending",):
         fail(f"grant {grant_id} is {grant_state(grant)}, cannot approve")
     try:
@@ -1038,7 +1060,8 @@ def cmd_grant_revoke(args):
     opts = parse_opts(args)
     grant_id = require(opts, "id")
     by = actor(opts)
-    path, _ = load_flow()
+    path, flow = load_flow()
+    require_lease(flow, opts, "approving a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1206,7 +1229,9 @@ def cmd_verify_state(args):
         except OSError as exc:
             problems.append(f"cannot read events.jsonl: {exc}")
     current_seq = int(flow.get("seq", 0))
-    if last_seq and last_seq != current_seq:
+    if current_seq and not last_seq:
+        problems.append(f"events.jsonl is empty but flow.json seq={current_seq}: the run log was wiped")
+    elif last_seq and last_seq != current_seq:
         hint = "truncated tail" if last_seq < current_seq else "flow.json was rolled back"
         problems.append(f"seq mismatch ({hint}): flow.json seq={current_seq}, "
                         f"events.jsonl has {event_count} lines, last seq={last_seq}")
@@ -1226,7 +1251,7 @@ def cmd_verify_state(args):
         save_flow(path, flow, action="verify.repair", detail={"problems": problems}, by=actor(opts))
         print(f"Repaired: re-stamped digest at seq={flow.get('seq')}")
         return 0
-    print("Fix: flow.sh verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
+    print(f"Fix: {bin_cmd()} verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
     return 1
 
 

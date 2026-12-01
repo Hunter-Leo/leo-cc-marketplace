@@ -408,6 +408,99 @@ for cmd in 'git -c alias.p=push p origin main' \
   has "T33 denied: $cmd" "permissionDecision" "$OUT"
 done
 
+# ------------------------------------------------------------------ T34
+say "T34 any allowed git command exits clean (a crashing hook fails open)"
+R=$(new_repo); bootstrap "$R" executing
+ERR="$R/hook.err"
+OUT=$( cd "$R" && printf '%s' "$(bash_payload 'git status')" \
+       | LEO_TEAM_DIR="$R/.team" bash "$SCRIPTS/validate-lane-write.sh" --bash 2>"$ERR" ); ST=$?
+has "T34 git status exits 0" "exit=0" "exit=$ST"
+absent "T34 no traceback" "Traceback" "$(cat "$ERR")"
+absent "T34 no deny on a read-only command" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T35
+say "T35 the commit guard survives the allow path"
+( cd "$R" && git checkout -q -B main )
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git commit -m x')")
+has "T35 commit on main denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T36
+say "T36 quoted operators inside wrappers are parsed, not skipped"
+for cmd in "bash -c 'cd . && git push origin main'" \
+           "bash -c 'git checkout main && git push'" \
+           "eval 'git checkout main && git push'" \
+           "bash -c 'git push origin main; true'" \
+           "bash -c 'true; git push origin main'"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$cmd")")
+  has "T36 denied: $cmd" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T37
+say "T37 push options, wrappers and substitutions do not hide the target"
+for cmd in "git push -o ci.skip origin main" \
+           "git push --push-option ci.skip origin main" \
+           "env -i git push origin main" \
+           "sudo -u root git push origin main" \
+           'git push origin $BRANCH' \
+           'git push origin $(echo main)' \
+           'git push origin `echo main`'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$cmd")")
+  has "T37 denied: $cmd" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push -o ci.skip origin feat/300-demo')")
+absent "T37 a plain push to the run branch is still free" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T38
+say "T38 a wiped event log is a tamper signal"
+R=$(new_repo); bootstrap "$R" executing
+: > "$R/.team/300-demo/events.jsonl"
+OUT=$(flow "$R" verify-state); ST=$?
+has "T38 verify-state fails" "exit=1" "exit=$ST"
+has "T38 names the wipe" "wiped" "$OUT"
+
+# ------------------------------------------------------------------ T39
+say "T39 reopening a verified run resumes it instead of stranding a unit"
+R=$(new_repo); bootstrap "$R" reviewing
+flow "$R" claim --unit U-01 --by spec-executor >/dev/null
+for lane in in_progress for_review approved merged verified; do
+  flow "$R" transition --unit U-01 --to "$lane" --by spec-executor >/dev/null 2>&1
+done
+flow "$R" transition --to verified >/dev/null 2>&1
+flow "$R" reopen --unit U-01 --reason "regression" --force true >/dev/null 2>&1
+state=$(python3 -c 'import json,sys; f=json.load(open(sys.argv[1])); print(f["mission"], f["units"][0]["lane"])' "$R/.team/300-demo/flow.json")
+has "T39 mission reopened to executing" "executing pending" "$state"
+OUT=$(flow "$R" claim --unit U-01 --by spec-executor 2>&1)
+has "T39 the reopened unit can be claimed" "Claimed U-01" "$OUT"
+OUT=$(flow "$R" next)
+absent "T39 next does not suggest a dead action" "blocked_pending" "$OUT"
+
+# ------------------------------------------------------------------ T40
+say "T40 a lease covers every mutating verb"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" lease acquire --session S1 >/dev/null
+OUT=$(flow "$R" set --science-gate-auditor true --session S2 2>&1)
+has "T40 set refused for a second session" "lease held by S1" "$OUT"
+flow "$R" scope request --unit U-01 --file "src/c.py" --reason why >/dev/null
+OUT=$(flow "$R" scope grant --id S-001 --session S2 2>&1)
+has "T40 scope grant refused" "lease held by S1" "$OUT"
+flow "$R" grant request --scope push --branch main >/dev/null
+OUT=$(flow "$R" grant approve --id G-001 --evidence ok --session S2 2>&1)
+has "T40 grant approve refused" "lease held by S1" "$OUT"
+
+# ------------------------------------------------------------------ T41
+say "T41 every hint the scripts print is runnable"
+hints=$(grep -ho '"flow\.sh [a-z-]*' "$SCRIPTS/flow.sh" "$SCRIPTS/validate-lane-write.sh" || true)
+absent "T41 no bare flow.sh hint" "flow.sh " "$hints"
+OUT=$(flow "$R" grant list)
+absent "T41 grant list is a real command" "Unknown command" "$OUT"
+
+# ------------------------------------------------------------------ T42
+say "T42 the completion report fails loudly"
+R=$(new_repo); flow "$R" init --run 300-demo >/dev/null
+OUT=$( cd "$R" && LEO_TEAM_DIR="$R/.team" bash "$SCRIPTS/check-team-complete.sh" ); ST=$?
+has "T42 NOT COMPLETE" "NOT COMPLETE" "$OUT"
+has "T42 exit 1" "exit=1" "exit=$ST"
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then

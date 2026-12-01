@@ -38,7 +38,7 @@ Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-
 | every AC has evidence | AC IDs in `findings.md § PM — Verification Summary` correspond one-to-one with `init.md` |
 | deletion-type requirements pass negative invariants | see section 4 |
 | full tests pass on the merged HEAD | command + exit 0 + pass count |
-| `check-team-complete.sh` outputs `OK` | see section 5 |
+| `check-team-complete.sh` prints `OK` and exits 0 (`NOT COMPLETE` exits 1) | see section 5 |
 | working tree clean | `git status --porcelain` is empty (`.dev/`, `.team/` handled per project ignore rules) |
 
 Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to verified`.

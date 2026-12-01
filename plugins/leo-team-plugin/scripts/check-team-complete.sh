@@ -186,12 +186,12 @@ def main():
         print("NOT COMPLETE")
         for item in blockers:
             print(f"- {item}")
-    else:
-        print("OK")
+        return 1
+    print("OK")
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
 PY
-exit 0
+exit $?

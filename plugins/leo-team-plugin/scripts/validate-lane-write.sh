@@ -98,9 +98,9 @@ def machine_owned(rel):
 
 def machine_next(rel):
     if rel.endswith("flow.json"):
-        return (f"{flow_bin()} status   "
+        return (f"{flow_bin()} verify-state --repair   "
                 f"(state is written by flow.sh: transition|claim|unit|scope|grant)")
-    return f"{flow_bin()} verify-state   (this file is written by flow.sh and the hooks)"
+    return f"{flow_bin()} verify-state   (this file is written by flow.sh and the hooks; --repair re-stamps it)"
 
 
 def active_scope_grants(flow, unit):
@@ -126,8 +126,7 @@ def write_scope(flow):
 def write_next(rel, flow):
     unit = (flow.get("claim") or {}).get("unit")
     if unit:
-        return (f'{flow_bin()} scope request --unit {unit} --file "{rel}" --reason "<why>"'
-                f'; then a human runs: {flow_bin()} scope grant --id <S-id>')
+        return (f'{flow_bin()} scope request --unit {unit} --file "{rel}" --reason "<why>"')
     return (f'{flow_bin()} claim --unit <U> --by <role>   '
             f'(or {flow_bin()} add-unit --id <U> --owner <role> --files "<glob>")')
 
@@ -233,7 +232,7 @@ def state_warning(flow):
     actual = compute_digest(flow)
     if actual != expected:
         return ("flow.json was edited outside flow.sh (digest mismatch); "
-                "run: flow.sh verify-state --repair")
+                f"run: {flow_bin()} verify-state --repair")
     return None
 
 
@@ -342,19 +341,33 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
                   "--exec-path", "--config-env", "--super-prefix"}
 RM_ROOT_RE = re.compile(r"\brm\s+(?:-[^\s]+\s+)*?/(?=\s|$|[;&|*])")
 CHMOD_ROOT_RE = re.compile(r"\bchmod\s+(?:-[^\s]+\s+)*?777\s+/(?=\s|$|[;&|*])")
-PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec"}
+PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
+OPAQUE_RE = re.compile(r"[$`{]")
 
 
 def _clean_token(token):
     return token.strip("(){};\n\t ")
 
 
+PREFIX_CMDS = {"sudo", "command", "env", "nohup", "time", "exec", "builtin",
+               "stdbuf", "timeout", "nice", "setsid"}
+PREFIX_VALUE_FLAGS = {"-u", "--user", "-g", "--group", "-p", "--prompt", "-C",
+                      "--chdir", "-s", "--shell", "-c", "--command", "-n",
+                      "--non-interactive", "-U", "--other-user"}
+
+
 def _skip_prefix(tokens):
+    """Step over wrappers and their own flags: `sudo -u root git` is `git`."""
     i = 0
     while i < len(tokens):
         token = _clean_token(tokens[i])
-        if token in ("sudo", "command", "env", "nohup", "time", "exec"):
+        if token in PREFIX_CMDS:
             i += 1
+            if token == "timeout" and i < len(tokens) and not tokens[i].startswith("-"):
+                i += 1          # the duration positional
+            continue
+        if token.startswith("-"):
+            i += 2 if token in PREFIX_VALUE_FLAGS else 1
             continue
         if re.match(r"^[A-Za-z_]\w*=", token):
             i += 1
@@ -391,6 +404,33 @@ def _alias_definitions(tokens, start, stop):
     return aliases
 
 
+def _segments(command):
+    """Split a shell line into commands, after quotes are resolved.
+
+    Splitting the raw text first would break `bash -c 'cd B && git push'` into
+    two half-commands and drop both; tokenising first keeps the quoted string
+    whole, and the recursion below splits it when it is actually executed.
+    """
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    segments = []
+    current = []
+    for token in tokens:
+        if token and set(token) <= set(";&|"):
+            if current:
+                segments.append(current)
+            current = []
+            continue
+        current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
 def git_invocations(command, depth=0):
     """Yield (subcommand, args, cwd, branch_hint) per shell segment.
 
@@ -405,20 +445,16 @@ def git_invocations(command, depth=0):
         return
     cwd = None
     branch_ctx = None
-    for segment in re.split(r"(?:\|\||&&|[;&|\n])", command):
-        try:
-            tokens = shlex.split(segment)
-        except ValueError:
+    for segment in _segments(command):
+        i = _skip_prefix(segment)
+        if i >= len(segment):
             continue
-        i = _skip_prefix(tokens)
-        if i >= len(tokens):
-            continue
-        head = _clean_token(tokens[i])
-        if head in ("cd", "pushd") and i + 1 < len(tokens):
-            cwd = _clean_token(tokens[i + 1])
+        head = _clean_token(segment[i])
+        if head in ("cd", "pushd") and i + 1 < len(segment):
+            cwd = _clean_token(segment[i + 1])
             continue
         if head in ("eval", "bash", "sh", "zsh", "dash", "xargs"):
-            nested = [_clean_token(t) for t in tokens[i + 1:]
+            nested = [_clean_token(t) for t in segment[i + 1:]
                       if not _clean_token(t).startswith("-")]
             if nested:
                 yield from git_invocations(" ".join(nested), depth + 1)
@@ -427,26 +463,26 @@ def git_invocations(command, depth=0):
             continue
         j = i + 1
         seg_cwd = cwd
-        while j < len(tokens) and tokens[j].startswith("-"):
-            token = tokens[j]
-            if token == "-C" and j + 1 < len(tokens):
-                seg_cwd = tokens[j + 1]
+        while j < len(segment) and segment[j].startswith("-"):
+            token = segment[j]
+            if token == "-C" and j + 1 < len(segment):
+                seg_cwd = segment[j + 1]
                 j += 2
                 continue
             if token.startswith("--git-dir="):
                 seg_cwd = _git_dir_worktree(token.split("=", 1)[1])
                 j += 1
                 continue
-            if token == "--git-dir" and j + 1 < len(tokens):
-                seg_cwd = _git_dir_worktree(tokens[j + 1])
+            if token == "--git-dir" and j + 1 < len(segment):
+                seg_cwd = _git_dir_worktree(segment[j + 1])
                 j += 2
                 continue
             j += 2 if token in GIT_VALUE_OPTS else 1
-        if j >= len(tokens):
+        if j >= len(segment):
             continue
-        sub = _clean_token(tokens[j])
-        args = [_clean_token(a) for a in tokens[j + 1:]]
-        aliases = _alias_definitions(tokens, i + 1, j)
+        sub = _clean_token(segment[j])
+        args = [_clean_token(a) for a in segment[j + 1:]]
+        aliases = _alias_definitions(segment, i + 1, j)
         if sub in aliases:
             value = aliases[sub]
             if value.startswith("!"):
@@ -545,14 +581,14 @@ def parse_push(args):
             bulk = True
         elif arg == "--delete":
             delete = True
+        elif arg in PUSH_VALUE_OPTS:
+            i += 2                    # -o ci.skip: the value is not a remote
+            continue
         elif re.fullmatch(r"-[A-Za-z]+", arg):
             if "f" in arg[1:]:
                 force = True          # -fu, -uf: git accepts combined short flags
             if "d" in arg[1:]:
                 delete = True
-        elif arg in PUSH_VALUE_OPTS:
-            i += 2
-            continue
         elif arg.startswith("-"):
             pass
         elif remote is None:
@@ -662,7 +698,7 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
     if decision == "deny":
         return (f"git {kind} on {branch} ({tier} tier) is not permitted by policy, "
                 f"and it cannot be granted either.",
-                "ask the user; policy is set in the plugin's policy.json, not in the repo")
+                f"{flow_bin()} grant list   (policy is set in the plugin's policy.json, not in the repo)")
     auth = load_authority(path)
     for grant in auth["grants"]:
         if grant_active(grant, kind, remote, branch):
@@ -675,6 +711,11 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
 def handle_git_policy(command, flow, path, base, script_dir):
     for sub, args, cwd, hint in git_invocations(command):
         if sub == "push":
+            opaque = next((a for a in args if OPAQUE_RE.search(a)), None)
+            if opaque:
+                deny(f"git push with a substituted or templated target ({opaque}) cannot be "
+                     f"checked against the branch ladder, so it is refused rather than guessed.",
+                     "write the branch literally: git push origin <branch>")
             remote, refspec, force, bulk, delete = parse_push(args)
             remote = remote or "origin"
             if bulk:
@@ -809,9 +850,9 @@ def handle_bash(data, base):
         deny("Dangerous command blocked: chmod 777 on the root directory")
     handle_git_policy(command, flow, path, base, os.environ.get("LEO_SCRIPT_DIR"))
     policy = policy_load(os.environ.get("LEO_SCRIPT_DIR"), base)
-    for sub, _args, cwd in git_invocations(command):
+    for sub, _args, cwd, hint in git_invocations(command):
         if sub == "commit":
-            branch = current_branch(cwd)
+            branch = current_branch(cwd, hint)
             if branch and branch_tier(branch, policy) != "work":
                 deny(f"Committing on {branch} ({branch_tier(branch, policy)} tier) is forbidden "
                      f"(rails R-8); work on the run branch instead.",
@@ -928,7 +969,7 @@ def classify_blockers(path, flow):
         grant = pending[0]
         items.append((BLOCK_HUMAN,
                       f"grant {grant.get('id')} ({grant.get('scope')} {grant.get('branch')}) "
-                      f"is waiting for the user's approval: flow.sh grant approve --id "
+                      f"is waiting for the user's approval: {flow_bin()} grant approve --id "
                       f"{grant.get('id')} --evidence \"<the user's words>\""))
     if mission in ("planning", "executing", "reviewing"):
         stuck = [u for u in units if u.get("lane") == "blocked"]
@@ -980,7 +1021,7 @@ def write_waiting(path, reasons):
         "waiting_on": "user",
         "reasons": reasons,
         "since": now_iso(),
-        "next": "answer the user's decision, then resume with: flow.sh status",
+        "next": f"answer the user's decision, then resume with: {flow_bin()} status",
     }
     try:
         target = path.parent / "WAITING.json"
@@ -1066,12 +1107,12 @@ def handle_precompact(data, base):
     snaps = list(snap_dir.glob("*.json")) if snap_dir.is_dir() else []
     if not snaps:
         block(f"mission={flow.get('mission')} and snapshots/ is empty; run "
-              f'flow.sh checkpoint --note "..." before compacting context')
+              f'{flow_bin()} checkpoint --note "..." before compacting context')
     latest = max(s.stat().st_mtime for s in snaps)
     age_min = (now_ts() - latest) / 60
     if age_min > 30:
         block(f"mission={flow.get('mission')} and the latest checkpoint is {int(age_min)} minutes old; "
-              f'run flow.sh checkpoint --note "..." before compacting context')
+              f'run {flow_bin()} checkpoint --note "..." before compacting context')
     allow()
 
 
@@ -1090,7 +1131,10 @@ def main(argv):
     elif mode == "--precompact":
         handle_precompact(data, base)
     else:
-        allow()
+        # An unknown mode means the hook was wired wrong; say so instead of
+        # silently allowing everything.
+        deny(f"validate-lane-write.sh: unknown mode {mode!r}. "
+             f"Known: (none) --bash --subagent-stop --stop --precompact")
 
 
 if __name__ == "__main__":
