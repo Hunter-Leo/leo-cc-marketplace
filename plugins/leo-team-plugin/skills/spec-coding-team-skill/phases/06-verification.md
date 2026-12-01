@@ -27,7 +27,7 @@ Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-
 | target branch HEAD contains the merge commit | `git merge-base --is-ancestor <branch> <target>` exit 0 |
 | tests pass after merge | run the full test suite on the merged HEAD, exit 0 |
 
-Executor: the user, or a PM with explicit user authorization. Teammates must not push or merge to trunk (R-8).
+Executor: the user, or the PM acting under a grant (R-8). Merging into `main`/`dev` needs a grant; merging into the run's own `feat/*` branch does not. Teammates never merge or push (R-8).
 Approved evidence must exist before merging; merging directly without approval → process failure.
 Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to merged`.
 
@@ -38,7 +38,7 @@ Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-
 | every AC has evidence | AC IDs in `findings.md § PM — Verification Summary` correspond one-to-one with `init.md` |
 | deletion-type requirements pass negative invariants | see section 4 |
 | full tests pass on the merged HEAD | command + exit 0 + pass count |
-| `check-team-complete.sh` outputs `OK` | see section 5 |
+| `check-team-complete.sh` prints `OK` and exits 0 (`NOT COMPLETE` exits 1) | see section 5 |
 | working tree clean | `git status --porcelain` is empty (`.dev/`, `.team/` handled per project ignore rules) |
 
 Unit action: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to verified`.
@@ -140,10 +140,11 @@ Handling:
 
 ## 6. Stop hook and PreCompact
 
-The Stop hook (`validate-lane-write.sh --stop`) refuses to end when any of the following holds:
+The Stop hook (`validate-lane-write.sh --stop`) sorts every remaining obstacle by who can clear it.
 
-- `flow.json.mission != verified`;
-- `science_gate.auditor=true` but `science-audit.md` cannot be found.
+It **releases the turn** and writes `.team/<run>/WAITING.json` when the obstacle is a person's to clear: `mission` is `gate` or `blocked`, a unit has `failures >= 3`, or a grant is waiting for approval.
+
+It **refuses to end** only for work the agent can still do: the run is not `verified` yet, or `science_gate.auditor=true` and `science-audit.md` is missing while the mission is `reviewing`. The same refusal is repeated at most `limits.stop_block_budget` times (3, from the plugin's `scripts/policy.json`) before it degrades to a release, so a stuck loop cannot hold the turn open forever.
 
 Rules:
 

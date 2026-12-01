@@ -63,6 +63,8 @@ The PM is the main session and is not counted among the roles; the other six are
 
 Roles write only the paths declared in their own `Lane`; out-of-bounds writes are rejected by the `PreToolUse` hook. Every role must return a `verdict` per rails R-10; a missing verdict counts as incomplete.
 
+Spawn names are namespaced: the `name:` in a role file is bare (`spec-executor`), but the Agent tool needs `leo-team-plugin:spec-executor`. Repartitioning a unit is done with `flow.sh unit set-files|split|move-file`, never by editing `flow.json` — the file carries a `seq` and `digest` that `flow.sh verify-state` checks.
+
 ## 5. A typical run
 
 | Phase | What to do | Key gate |

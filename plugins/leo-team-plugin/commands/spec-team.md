@@ -103,6 +103,8 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-team-complete.sh"
 4. **Implementation units are always serial**. There is only one global `claim`; the pairwise disjointness of `owned_files` is only a precondition for scheduling, not permission for parallel writes; two instances of the same role must never exist at the same time.
 5. **Completion means verification**. `approved` ≠ `merged` ≠ `verified`; announce completion only when all three kinds of evidence are complete and `check-team-complete.sh` outputs `OK`.
 6. **Pass paths only, not content**. Teammate replies follow the rails R-10 format, listing only artifact paths and a one-sentence conclusion.
+7. **Branch authority is data, not a judgement call**. `scripts/policy.json` decides `push`/`merge`/`force_push` per branch tier. The PM may push its own `feat/<run>` freely; `main`/`master`/`prod/*` need a one-time, 15-minute grant the user approves (`grant request` → `grant approve`). Teammates never request or use grants.
+8. **Do not wait by polling**. End the turn and let the `SubagentStop` hook wake you, or use one bounded `flow.sh await`. `sleep` loops are forbidden.
 
 ## 5. Resuming an existing run
 

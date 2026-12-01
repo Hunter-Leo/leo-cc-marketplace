@@ -51,14 +51,15 @@ Run `/spec-team <requirement description>` to start a team flow; after the N0 de
 
 ## 2. Collect status
 
-1. Run `flow.sh status` and record: Run, Mission, Round, Branch, Science gate, Units, Claim, Blockers, Next.
+1. Run `flow.sh status` and record: Run, Mission, Round, Branch, Schema/seq, Science gate, Units, Claim, Grants, Lease, Blockers, Next.
 2. Run `check-team-complete.sh` and record `OK` / `NOT COMPLETE` plus the blockers it lists / `NO RUN`.
-3. Locate the artifact directory: prefer `.dev/<run>/generated/`; if it does not exist, take the most recently modified one under `.dev/*/generated/` and note the actual path in the output.
-4. Read the `findings.md` summary:
+3. If `.team/<run>/WAITING.json` exists, read it: it means the run is parked on a human decision. Report its `reasons` array and `waiting_on` verbatim under Blockers; it is the most important thing in the report.
+4. Locate the artifact directory: prefer `.dev/<run>/generated/`; if it does not exist, take the most recently modified one under `.dev/*/generated/` and note the actual path in the output.
+5. Read the `findings.md` summary:
    - Count `open` entries by severity (blocker / critical / major / minor / nit).
    - List only the first 5 entries among blocker, critical, and unaccepted major (ID + `file:line` + one sentence).
    - If the file does not exist, write "no findings.md".
-5. Read the `dead-ends.md` summary:
+6. Read the `dead-ends.md` summary:
    - Total entry count and the latest 3 entries (ID + attempt + one-sentence failure reason).
    - If the file does not exist, write "no dead-ends.md".
 
@@ -83,6 +84,8 @@ Summarize read-only; do not paste the full file contents or copy large blocks of
 ## Active
 
 - Claim: <unit / by / none>
+- Lease: <session / expired / none>
+- Grants: <pending or active grants, or none>
 - In progress: <in_progress / for_review / changes_requested units and owners>
 - Write "none" when there are no active units
 

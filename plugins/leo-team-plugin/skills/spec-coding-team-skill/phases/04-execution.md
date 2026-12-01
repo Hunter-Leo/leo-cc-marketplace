@@ -12,7 +12,7 @@ Spawn each role only once, keeping it alive until N6 ends; spawning a second ins
 | 1 | spec-executor | immediately at N4 start | sole code writer, start of the critical path |
 | 2 | spec-explorer / spec-architect | simultaneously with executor, only when their artifact paths do not overlap the executor's `claim.files` | read-only roles, do not block implementation |
 | 3 | spec-reviewer | at the first checkpoint (3 units complete); if fewer than 3, when all units are `for_review`. This is the reviewer activation point | avoid idling; review a fixed commit; units completed before activation wait in `for_review` |
-| 4 | spec-science-auditor | when `science_gate.auditor=true` and the first auditable artifact appears; no later than N5 | independent of implementation context; `science-audit.md` is on the hook's exception path and may be written while a claim is active |
+| 4 | spec-science-auditor | when `science_gate.auditor=true` and the first auditable artifact appears; no later than N5 | independent of implementation context; `science-audit.md` lives in the run artifact tree, which the hook never gates on the claim |
 
 Must not spawn when preconditions are unmet: `primer.md` missing, units not written into `flow.json`, unit prompt file missing, role has no task in `team-plan.md` (implementation unit or verification arrangement).
 
@@ -64,6 +64,16 @@ Each round, first run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" next` and ac
 3. `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to in_progress --by <role>`.
 4. Role not spawned → spawn per section 2; already spawned → send the unit block via SendMessage, do not re-spawn.
 5. Wait for the report-back. While waiting, obey section 8's prohibitions.
+
+   **How to wait.** End the turn — the `SubagentStop` hook wakes you when the teammate reports back. Do not loop with `sleep`; a polling loop burns the context budget and still cannot see the teammate's result. When you must stay inside one call, use the bounded await:
+
+   ```
+   bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" await --unit <U-ID> --until for_review --timeout 100
+   ```
+
+   It returns as soon as the lane moves, or tells you it timed out (cap 110s, under the 2-minute Bash limit). A timeout is a normal outcome: end the turn.
+
+   **Who wakes the PM.** If the run is stuck because the *user* must decide (mission is `gate` or `blocked`, a unit has `failures >= 3`, a grant is pending), the Stop hook writes `.team/<run>/WAITING.json` and releases the turn instead of blocking. Read that file when you resume.
 6. PM accepts the report-back:
    - `verdict: PASS` → check `artifacts` exist and are non-empty → PM runs `acceptance` in person → on pass `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" release`, then `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to for_review`; on failure treat as FAIL.
    - `verdict: FAIL` → `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to changes_requested` (the script auto-increments `failures += 1`); if <3, redispatch the same unit; if =3, `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --unit <U-ID> --to blocked` and trigger the stop condition.
@@ -164,7 +174,7 @@ Prohibited:
 3. Issuing a `verdict` or filling in `findings` on behalf of the teammate.
 4. Advancing the unit to the next state without receiving a report-back.
 5. Starting the next unit that should be waited on, on the grounds of "just advancing a little".
-6. Repeated polling/nagging; at most send one status query after an explicit timeout.
+6. Polling. No `sleep` loop, no repeated `flow.sh status`; wait for the `SubagentStop` hook or use one bounded `flow.sh await`. At most send one status query after an explicit timeout.
 7. Spawning a second instance of the same role to bypass a block.
 8. Modifying `plan.md` / `tasks.md` to make the plan look consistent with the implementation.
 

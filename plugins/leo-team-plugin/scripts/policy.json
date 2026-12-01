@@ -1,0 +1,51 @@
+{
+  "_comment": "leo-team-plugin branch policy. This file is the single source of truth: the hook and flow.sh both read it, and a policy.json inside the repository is ignored on purpose (the agent it constrains could write it).",
+  "version": 1,
+  "branches": {
+    "work": {
+      "match": [
+        "feat/*",
+        "fix/*",
+        "sancai/*",
+        "chore/*",
+        "docs/*",
+        "test/*"
+      ],
+      "push": "auto",
+      "merge": "auto",
+      "force_push": "auto"
+    },
+    "integration": {
+      "match": [
+        "dev",
+        "develop",
+        "integration",
+        "release/*"
+      ],
+      "push": "auto",
+      "merge": "grant",
+      "force_push": "grant"
+    },
+    "protected": {
+      "match": [
+        "main",
+        "master",
+        "prod/*",
+        "production"
+      ],
+      "push": "grant",
+      "merge": "grant",
+      "force_push": "deny"
+    }
+  },
+  "grant": {
+    "ttl_minutes": 15,
+    "one_time": true
+  },
+  "limits": {
+    "max_concurrent_teammates": 4,
+    "stop_block_budget": 3,
+    "await_max_seconds": 110,
+    "lease_ttl_minutes": 30
+  }
+}
