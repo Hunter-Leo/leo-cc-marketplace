@@ -575,16 +575,21 @@ def _heredoc_delims(line):
 # in x) bash<<EOF`, `timeout 5 bash<<EOF`, `flock f bash<<EOF`) ran the body
 # unscanned. Unknown commands now count as programs; this list is the complete
 # set of exceptions, so adding one is a deliberate decision.
+#
+# A member must be unable to execute its own stdin, or the list is the new hole:
+# `sed 'e'`, `awk '{system($0)}'`, `vi`/`ex`/`ed` (`!cmd`), `less` (`!cmd`),
+# `sqlite3` (`.shell`), `psql`/`mysql` (`\!`) and `docker`/`kubectl exec -i`
+# were all removed for that reason. When unsure, leave it out: a command left
+# off is scanned, and scanning a body only refuses text that already names a
+# forbidden action.
 DATA_CONSUMERS = {
-    "cat", "tee", "grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "head",
-    "tail", "sort", "uniq", "wc", "nl", "cut", "tr", "paste", "join", "comm",
-    "column", "rev", "tac", "fold", "fmt", "expand", "strings", "xxd", "od",
+    "cat", "tee", "grep", "egrep", "fgrep", "rg", "head", "tail", "sort",
+    "uniq", "wc", "nl", "cut", "tr", "paste", "join", "comm", "column", "rev",
+    "tac", "fold", "fmt", "expand", "unexpand", "strings", "xxd", "od",
     "hexdump", "base64", "jq", "patch", "diff", "file", "dd", "install",
-    "less", "more", "vi", "vim", "nano", "ed", "ex", "logger",
-    "psql", "mysql", "sqlite3", "docker", "kubectl", "helm", "terraform",
-    "gh", "hub", "glab",
+    "logger", "gh", "hub", "glab",
 }
-DATA_GIT_SUBS = {"commit", "tag", "notes", "apply", "am", "send-email"}
+DATA_GIT_SUBS = {"commit", "tag", "notes", "apply", "am"}
 GIT_VALUE_FLAGS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
 
 

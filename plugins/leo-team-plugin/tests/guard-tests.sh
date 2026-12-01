@@ -868,6 +868,20 @@ for CMD in "$(printf 'cat <<EOF | tee x | bash\ngit push origin main\nEOF')" \
   has "T69 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
 done
 
+# ------------------------------------------------------------------ T70
+say "T70 no text reader on the list can execute its own stdin"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf "sed 'e' <<EOF\ngit push origin main\nEOF")" \
+           "$(printf "awk '{system(\$0)}' <<EOF\ngit push origin main\nEOF")" \
+           "$(printf 'sqlite3 <<EOF\n.shell git push origin main\nEOF')" \
+           "$(printf 'vi <<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'less <<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'docker run -i alpine bash <<EOF\ngit push origin main\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T70 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then
