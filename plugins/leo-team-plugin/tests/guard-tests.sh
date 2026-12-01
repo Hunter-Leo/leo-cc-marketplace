@@ -791,6 +791,48 @@ has "T62 hint carries the session" "--session S9" "$HINT"
 OUT=$( cd "$R" && eval "$HINT" 2>&1 )
 has "T62 hint runs as printed" "Acknowledged" "$OUT"
 
+# ------------------------------------------------------------------ T63
+say "T63 redirections and control words cannot hide the program behind a heredoc"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf '2>/dev/null bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf '>/tmp/out bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf '</dev/null bash <<EOF\ngit push origin main\nEOF')" \
+           "$(printf '<<EOF bash\ngit push origin main\nEOF')" \
+           "$(printf '! bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'time ! bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'if true; then bash<<EOF\ngit push origin main\nEOF\nfi')" \
+           "$(printf 'for f in a; do bash<<EOF\ngit push origin main\nEOF\ndone')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T63 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T64
+say "T64 a quoted command word after the pipe is still the program"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf 'cat <<EOF | "bash"\ngit push origin main\nEOF')" \
+           "$(printf "cat <<EOF | 'bash'\ngit push origin main\nEOF")" \
+           "$(printf 'cat <<EOF | "python3" -c pass\ngit push origin main\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T64 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T65
+say "T65 bare arithmetic and unknown-inline heredocs"
+R=$(new_repo); bootstrap "$R" executing
+OUT=$(run_hook "$R" --bash "$(bash_payload '((1<<2))')")
+absent "T65 bare (( )) is arithmetic, not a heredoc" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'x=$(((1<<2)))')")
+absent "T65 nested arithmetic passes" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T66
+say "T66 an unresolvable heredoc executor is scanned, not trusted"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf '"$SHELL" <<EOF\ngit push origin main\nEOF')")")
+has "T66 a quoted variable executor is refused" "permissionDecision" "$OUT"
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then

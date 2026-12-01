@@ -354,15 +354,40 @@ PREFIX_VALUE_FLAGS = {"-u", "--user", "-g", "--group", "-p", "--prompt", "-C",
                       "--non-interactive", "-U", "--other-user"}
 
 
+REDIR_OPS = (">>", "<<<", "<<", ">&", "<&", "<>", "&>", ">", "<")
+
+
+def _redir_targets(token):
+    """Tokens a redirection eats: 0 when the target is attached, 1 when it is not.
+
+    `-1` marks "not a redirection". `2>/dev/null` and `<<EOF` carry their own
+    target; a bare `>` or `<` takes the next word.
+    """
+    rest = re.sub(r"^\d*", "", token)
+    for op in REDIR_OPS:
+        if rest.startswith(op):
+            return 0 if rest[len(op):] else 1
+    return -1
+
+
 def _skip_prefix(tokens):
-    """Step over wrappers and their own flags: `sudo -u root git` is `git`."""
+    """Step over wrappers, control words, redirections and assignments.
+
+    `sudo -u root git` is `git`, `2>/dev/null bash<<EOF` is `bash`, and
+    `then bash<<EOF` is `bash`. Only the word the shell would actually run is
+    left, so a leading redirection cannot hide the program behind it.
+    """
     i = 0
     while i < len(tokens):
         token = _clean_token(tokens[i])
-        if token in PREFIX_CMDS:
+        if token in PREFIX_CMDS or token in CONTROL_WORDS:
             i += 1
             if token == "timeout" and i < len(tokens) and not tokens[i].startswith("-"):
                 i += 1          # the duration positional
+            continue
+        eats = _redir_targets(token)
+        if eats >= 0:
+            i += 1 + eats
             continue
         if token.startswith("-"):
             i += 2 if token in PREFIX_VALUE_FLAGS else 1
@@ -372,6 +397,23 @@ def _skip_prefix(tokens):
             continue
         break
     return i
+
+
+def _dequote(token):
+    """`'bash'`, `"bash"` and `b"a"sh` all run bash."""
+    out = []
+    quote = None
+    for ch in token:
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                out.append(ch)
+        elif ch in "'\"":
+            quote = ch
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 def _git_dir_worktree(value):
@@ -470,6 +512,10 @@ def _heredoc_delims(line):
             arith += 1
             i += 3
             continue
+        if line.startswith("((", i):
+            arith += 1          # `((1<<2))` is an arithmetic command too
+            i += 2
+            continue
         if arith:
             if line.startswith("))", i):
                 arith -= 1
@@ -526,19 +572,31 @@ def _heredoc_delims(line):
 def _runs_program(line):
     """Would this line execute the heredoc body?
 
-    `cat <<EOF` is data; `bash<<EOF`, `env bash<<EOF`, `X=1 bash<<EOF` and
-    `cat <<EOF | bash` are code. Only the command position of each pipeline
-    segment decides, so `grep bash <<EOF` or a word in a comment cannot flip it.
+    `cat <<EOF` is data; `bash<<EOF`, `env bash<<EOF`, `2>/dev/null bash<<EOF`,
+    `then bash<<EOF`, `<<EOF bash` and `cat <<EOF | bash` are code. Only the
+    command position of each pipeline segment decides, so `grep bash <<EOF` or
+    a word in a comment cannot flip it. When the command position cannot be
+    resolved (`"$cmd" <<EOF`) the body is scanned: an unreadable line is
+    treated as code, because failing open here is how a push got through.
     """
     for segment in re.split(r"\|\||&&|[;|&]", _strip_comment(line)):
         words = [w for w in re.split(r"[\s(){}]+", segment) if w]
+        if not words:
+            continue
         k = _skip_prefix(words)
         if k >= len(words):
             continue
-        head = words[k].split("<<")[0] or words[k]
-        head = os.path.basename(head)
-        if head in INTERPRETERS or head in CODE_RUNNERS or head.startswith("$"):
+        head = os.path.basename(_dequote(words[k].split("<<")[0]))
+        if not head:
+            return True              # a heredoc operator in command position
+        if head in INTERPRETERS or head in CODE_RUNNERS:
             return True
+        if head.startswith("$"):
+            return True              # `$SHELL <<EOF`: cannot be resolved
+        if head == "xargs":
+            rest = [os.path.basename(_dequote(w)) for w in words[k + 1:]]
+            if any(w in INTERPRETERS or w in CODE_RUNNERS for w in rest):
+                return True
     return False
 
 
