@@ -154,14 +154,14 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" checkpoint --note "<text>"` | writes a snapshot to `.team/<run>/snapshots/` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-lanes.sh" [--json]` | validates that `owned_files` are pairwise disjoint (exit 1 = definite overlap, N3 gate) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit set-files --unit <U-ID> --files "<glob,glob>"` | replaces a unit's `owned_files`; the only supported way to repartition (hand-editing `flow.json` breaks the digest) |
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit split --unit <U-ID> --into <U-ID> --files "<glob,glob>"` | moves part of a unit's files into a new unit |
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit move-file --from <U-ID> --to <U-ID> --file <glob>` | reassigns a single file between units |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit split --unit <U-ID> --into <U-ID> --files "<glob,glob>"` | moves part of a unit's files into a new unit; the source always keeps at least one file |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" unit move-file --from <U-ID> --to <U-ID> --file <glob>` | reassigns a single file between units; refused if it would empty the source unit |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope request --unit <U-ID> --file <path> --reason "<why>"` | asks for a write path outside the unit's lane; the user confirms, then `scope grant --id S-00N` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" scope grant|revoke|list …` | governs scope grants (revocable, not one-time) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant request --scope push|merge|force_push --branch <b> [--remote origin]` | asks for a branch action the policy ladder marks `grant`; the user confirms, then `grant approve --id G-00N --evidence "<user's words>"` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant approve|revoke|list …` | grants are one-time and expire (`--ttl-minutes`, default 15) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" await --unit <U-ID> --until <state> [--timeout <s>]` | blocks inside one call until a unit reaches a state (cap 110s); replaces sleep-polling |
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" lease acquire|renew|release|list [--session <id>]` | prevents two Claude sessions from driving the same run |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" lease acquire|renew|release|list [--session <id>]` | while a lease is live, `claim`/`transition`/`add-unit`/`unit *`/`reopen` from another session are refused; pass `--session <id>` or set `LEO_SESSION_ID` |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" verify-state [--repair]` | checks `seq`/`digest`; reports or re-stamps a hand-edited `flow.json` |
 
 ## Branch authority
@@ -176,7 +176,11 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 
 Branches the ladder does not name (`staging`, `uat`, `hotfix/*`, …) fall into the `other` tier: push is free, merge and force-push need a grant.
 
-The PM **may push its own `feat/<run>` branch without asking**. Anything the ladder marks `grant` needs a one-time, 15-minute grant approved by the user; the deny message always carries the exact `next:` command to request it. Grants, TTLs, the Stop-block budget and the await cap are all read from `policy.json`, which a project can override with `.team/policy.json`.
+The PM **may push its own `feat/<run>` branch without asking**. Anything the ladder marks `grant` needs a one-time, 15-minute grant approved by the user.
+
+All limits — grant TTL, lease TTL, the Stop-block budget, the await cap — come from the plugin's `scripts/policy.json` and nowhere else. There is deliberately **no per-run override**: a file inside the repository would be writable by the agent the policy constrains, which turns every `grant` into a suggestion. Changing policy is a reviewed edit to that file, not a runtime drop.
+
+A refusal always names the next step: a command you can run as printed when the action is mechanical (the hint carries the full path to `flow.sh`), or the person to ask when it needs a human.
 
 `git push --all|--mirror|--branches` is refused outright — one tier cannot describe a push of every branch. Push the branch you mean.
 

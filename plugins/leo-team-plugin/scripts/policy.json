@@ -1,5 +1,5 @@
 {
-  "_comment": "leo-team-plugin branch policy. Override per project with <repo>/.team/policy.json (deep-merged).",
+  "_comment": "leo-team-plugin branch policy. This file is the single source of truth: the hook and flow.sh both read it, and a policy.json inside the repository is ignored on purpose (the agent it constrains could write it).",
   "version": 1,
   "branches": {
     "work": {

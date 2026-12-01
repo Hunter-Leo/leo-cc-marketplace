@@ -54,14 +54,13 @@ RUN_SHARED = [".dev/**", ".team/**"]
 
 # Written by flow.sh and the hooks. A hand edit corrupts seq/digest or forges
 # authority, so these are refused even inside the shared tree.
-MACHINE_OWNED = [
-    ".team/*/flow.json",
-    ".team/*/events.jsonl",
-    ".team/*/authority.json",
-    ".team/*/.stop-budget.json",
-    ".team/*/WAITING.json",
-    ".team/*/snapshots/**",
-]
+MACHINE_BASENAMES = {
+    "flow.json",
+    "events.jsonl",
+    "authority.json",
+    ".stop-budget.json",
+    "WAITING.json",
+}
 
 DEFAULT_POLICY = {
     "version": 1,
@@ -80,15 +79,28 @@ DEFAULT_POLICY = {
 }
 
 
+def flow_bin():
+    """The exact command line that runs the controller, for `next:` hints."""
+    script_dir = os.environ.get("LEO_SCRIPT_DIR")
+    if script_dir:
+        return "bash " + str(Path(script_dir) / "flow.sh")
+    return "bash flow.sh"
+
+
 def machine_owned(rel):
-    return any(path_matches(rel, pattern) for pattern in MACHINE_OWNED)
+    parts = rel.split("/")
+    if len(parts) < 2 or parts[0] != ".team":
+        return False
+    if parts[-1] in MACHINE_BASENAMES:
+        return True
+    return "snapshots" in parts[1:-1]
 
 
 def machine_next(rel):
     if rel.endswith("flow.json"):
-        return ("change state with flow.sh transition|claim|unit set-files|unit split|"
-                "unit move-file|scope grant|grant approve (verify-state checks the digest)")
-    return "this file is written by flow.sh and the hooks only"
+        return (f"{flow_bin()} status   "
+                f"(state is written by flow.sh: transition|claim|unit|scope|grant)")
+    return f"{flow_bin()} verify-state   (this file is written by flow.sh and the hooks)"
 
 
 def active_scope_grants(flow, unit):
@@ -114,9 +126,10 @@ def write_scope(flow):
 def write_next(rel, flow):
     unit = (flow.get("claim") or {}).get("unit")
     if unit:
-        return (f'flow.sh scope request --unit {unit} --file "{rel}" --reason "<why>"'
-                f'  then ask the user to run: flow.sh scope grant --id <S-id>')
-    return 'flow.sh add-unit --id <U> --owner <role> --files "<glob>"'
+        return (f'{flow_bin()} scope request --unit {unit} --file "{rel}" --reason "<why>"'
+                f'; then a human runs: {flow_bin()} scope grant --id <S-id>')
+    return (f'{flow_bin()} claim --unit <U> --by <role>   '
+            f'(or {flow_bin()} add-unit --id <U> --owner <role> --files "<glob>")')
 
 
 
@@ -332,46 +345,92 @@ CHMOD_ROOT_RE = re.compile(r"\bchmod\s+(?:-[^\s]+\s+)*?777\s+/(?=\s|$|[;&|*])")
 PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec"}
 
 
-def git_invocations(command):
-    """Yield (subcommand, args, cwd) per shell segment.
+def _clean_token(token):
+    return token.strip("(){};\n\t ")
 
-    `cd x && git push` and `git -C x push` change which repository the command
-    acts on; ignoring that would evaluate the wrong branch. Best-effort, not a
-    sandbox: only a literal `cd <path>` is followed.
+
+def _skip_prefix(tokens):
+    i = 0
+    while i < len(tokens):
+        token = _clean_token(tokens[i])
+        if token in ("sudo", "command", "env", "nohup", "time", "exec"):
+            i += 1
+            continue
+        if re.match(r"^[A-Za-z_]\w*=", token):
+            i += 1
+            continue
+        break
+    return i
+
+
+def _git_dir_worktree(value):
+    candidate = Path(os.path.expanduser(value))
+    return str(candidate.parent) if candidate.name == ".git" else value
+
+
+def _branch_from_args(args):
+    head = args[: args.index("--")] if "--" in args else args
+    for token in head:
+        if not token.startswith("-"):
+            return token
+    return None
+
+
+def git_invocations(command):
+    """Yield (subcommand, args, cwd, branch_hint) per shell segment.
+
+    The hint is a branch an earlier command in the same line switched to, so
+    `git checkout main && git push` is judged against main and not against the
+    branch the hook happens to be running on. Best-effort, not a sandbox: only
+    literal `cd`/`pushd`/`-C`/`--git-dir` are followed.
     """
     cwd = None
+    branch_ctx = None
     for segment in re.split(r"(?:\|\||&&|[;&|\n])", command):
         try:
             tokens = shlex.split(segment)
         except ValueError:
             continue
-        i = 0
-        while i < len(tokens):
-            token = tokens[i]
-            if token in ("sudo", "command", "env", "nohup", "time") or re.match(r"^[A-Za-z_]\w*=", token):
-                i += 1
-                continue
-            break
+        i = _skip_prefix(tokens)
         if i >= len(tokens):
             continue
-        if tokens[i] == "cd" and i + 1 < len(tokens):
-            cwd = tokens[i + 1]
+        head = _clean_token(tokens[i])
+        if head in ("cd", "pushd") and i + 1 < len(tokens):
+            cwd = _clean_token(tokens[i + 1])
             continue
-        if os.path.basename(tokens[i]) != "git":
+        if os.path.basename(head) != "git":
             continue
         j = i + 1
         seg_cwd = cwd
         while j < len(tokens) and tokens[j].startswith("-"):
-            if tokens[j] == "-C" and j + 1 < len(tokens):
+            token = tokens[j]
+            if token == "-C" and j + 1 < len(tokens):
                 seg_cwd = tokens[j + 1]
                 j += 2
                 continue
-            j += 2 if tokens[j] in GIT_VALUE_OPTS else 1
-        if j < len(tokens):
-            yield tokens[j], tokens[j + 1:], seg_cwd
+            if token.startswith("--git-dir="):
+                seg_cwd = _git_dir_worktree(token.split("=", 1)[1])
+                j += 1
+                continue
+            if token == "--git-dir" and j + 1 < len(tokens):
+                seg_cwd = _git_dir_worktree(tokens[j + 1])
+                j += 2
+                continue
+            j += 2 if token in GIT_VALUE_OPTS else 1
+        if j >= len(tokens):
+            continue
+        sub = _clean_token(tokens[j])
+        args = [_clean_token(a) for a in tokens[j + 1:]]
+        if sub in ("checkout", "switch"):
+            target = _branch_from_args(args)
+            if target:
+                branch_ctx = target.replace("refs/heads/", "")
+        yield sub, args, seg_cwd, branch_ctx
 
 
-def current_branch(cwd=None):
+def current_branch(cwd=None, hint=None):
+    if hint:
+        return hint.split("/", 1)[1] if hint.startswith("origin/") else hint
     run_cwd = None
     if cwd:
         candidate = Path(os.path.expanduser(cwd))
@@ -396,13 +455,16 @@ def deep_merge(dst, src):
             dst[key] = value
 
 
-def policy_load(script_dir, base):
+def policy_load(script_dir, base=None):
+    """Only the plugin's own policy.json is authoritative.
+
+    A per-run override living in the repository would be writable by the very
+    agent the policy constrains, which turns every grant requirement into a
+    suggestion. Changing policy is a reviewed code change, not a file drop.
+    """
     policy = json.loads(json.dumps(DEFAULT_POLICY))
-    candidates = []
     if script_dir:
-        candidates.append(Path(script_dir) / "policy.json")
-    candidates.append(base / "policy.json")
-    for candidate in candidates:
+        candidate = Path(script_dir) / "policy.json"
         if candidate.is_file():
             try:
                 deep_merge(policy, json.loads(candidate.read_text(encoding="utf-8")))
@@ -446,6 +508,11 @@ def parse_push(args):
             bulk = True
         elif arg == "--delete":
             delete = True
+        elif re.fullmatch(r"-[A-Za-z]+", arg):
+            if "f" in arg[1:]:
+                force = True          # -fu, -uf: git accepts combined short flags
+            if "d" in arg[1:]:
+                delete = True
         elif arg in PUSH_VALUE_OPTS:
             i += 2
             continue
@@ -464,15 +531,15 @@ def parse_push(args):
     return remote, refspec, force, bulk, delete
 
 
-def push_target(refspec, cwd=None):
+def push_target(refspec, cwd=None, hint=None):
     if not refspec:
-        return current_branch(cwd)
+        return current_branch(cwd, hint)
     ref = refspec[1:] if refspec.startswith("+") else refspec
     if ":" in ref:
         ref = ref.split(":", 1)[1]
     ref = ref.replace("refs/heads/", "")
     if ref in ("", "HEAD"):
-        return current_branch(cwd)
+        return current_branch(cwd, hint)
     return ref
 
 
@@ -541,7 +608,7 @@ def consume_grant(path, grant, detail):
 
 
 def grant_hint(kind, branch, remote):
-    hint = f"flow.sh grant request --scope {kind} --branch {branch}"
+    hint = f"{flow_bin()} grant request --scope {kind} --branch {branch}"
     if remote:
         hint += f" --remote {remote}"
     return hint
@@ -558,7 +625,7 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
     if decision == "deny":
         return (f"git {kind} on {branch} ({tier} tier) is not permitted by policy, "
                 f"and it cannot be granted either.",
-                "ask the user; a policy change means editing policy.json, not retrying")
+                "ask the user; policy is set in the plugin's policy.json, not in the repo")
     auth = load_authority(path)
     for grant in auth["grants"]:
         if grant_active(grant, kind, remote, branch):
@@ -569,27 +636,27 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
 
 
 def handle_git_policy(command, flow, path, base, script_dir):
-    for sub, args, cwd in git_invocations(command):
+    for sub, args, cwd, hint in git_invocations(command):
         if sub == "push":
             remote, refspec, force, bulk, delete = parse_push(args)
             remote = remote or "origin"
             if bulk:
                 deny("git push --all/--mirror/--branches pushes every branch at once, so no "
                      "single tier can be evaluated.",
-                     f"push the branch you mean: git push origin {current_branch(cwd) or '<branch>'}")
-            branch = push_target(refspec, cwd)
+                     f"push the branch you mean: git push origin {current_branch(cwd, hint) or '<branch>'}")
+            branch = push_target(refspec, cwd, hint)
             kind = "force_push" if (force or delete) else "push"
             refusal = authorize(kind, branch, remote, flow, path, base, script_dir)
             if refusal:
                 deny(refusal[0], refusal[1])
         elif sub == "merge":
-            branch = current_branch(cwd)
+            branch = current_branch(cwd, hint)
             if branch:
                 refusal = authorize("merge", branch, "origin", flow, path, base, script_dir)
                 if refusal:
                     deny(refusal[0], refusal[1])
         elif sub in ("reset", "rebase") and "--hard" in args:
-            branch = current_branch(cwd)
+            branch = current_branch(cwd, hint)
             tier = branch_tier(branch, policy_load(script_dir, base)) if branch else "other"
             if tier != "work":
                 deny(f"git {sub} --hard on {branch} ({tier} tier) would rewrite shared history.",
@@ -938,14 +1005,11 @@ def handle_stop(data, base):
     if not agent:
         allow()
 
-    script_dir = os.environ.get("LEO_SCRIPT_DIR")
-    limit = DEFAULT_POLICY["limits"]["stop_block_budget"]
-    if script_dir:
-        try:
-            policy = json.loads((Path(script_dir) / "policy.json").read_text(encoding="utf-8"))
-            limit = int(((policy.get("limits") or {}).get("stop_block_budget", limit)))
-        except (OSError, json.JSONDecodeError, ValueError, TypeError):
-            pass
+    policy = policy_load(os.environ.get("LEO_SCRIPT_DIR"))
+    try:
+        limit = int(policy["limits"]["stop_block_budget"])
+    except (KeyError, TypeError, ValueError):
+        limit = DEFAULT_POLICY["limits"]["stop_block_budget"]
     signature = hashlib.sha1("; ".join(agent).encode("utf-8")).hexdigest()[:12]
     if bump_stop_budget(path, signature, limit):
         allow_with(f"Stop-block budget exhausted ({limit}); releasing the turn.\n"

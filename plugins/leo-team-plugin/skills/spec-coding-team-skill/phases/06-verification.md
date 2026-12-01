@@ -144,7 +144,7 @@ The Stop hook (`validate-lane-write.sh --stop`) sorts every remaining obstacle b
 
 It **releases the turn** and writes `.team/<run>/WAITING.json` when the obstacle is a person's to clear: `mission` is `gate` or `blocked`, a unit has `failures >= 3`, or a grant is waiting for approval.
 
-It **refuses to end** only for work the agent can still do: the run is not `verified` yet, or `science_gate.auditor=true` and `science-audit.md` is missing while the mission is `reviewing`. The same refusal is repeated at most `limits.stop_block_budget` times (3) before it degrades to a release, so a stuck loop cannot hold the turn open forever.
+It **refuses to end** only for work the agent can still do: the run is not `verified` yet, or `science_gate.auditor=true` and `science-audit.md` is missing while the mission is `reviewing`. The same refusal is repeated at most `limits.stop_block_budget` times (3, from the plugin's `scripts/policy.json`) before it degrades to a release, so a stuck loop cannot hold the turn open forever.
 
 Rules:
 

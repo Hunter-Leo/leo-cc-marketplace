@@ -74,7 +74,9 @@ The `git push` question is answered by the ladder in `scripts/policy.json`, not 
 - **work branches** (`feat/*` `fix/*` `sancai/*` `chore/*` `docs/*` `test/*`) — pushing, merging into them, and force-pushing after a rebase are all fine. The PM pushing its own `feat/<run>` needs no permission.
 - **integration branches** (`dev` `develop` `integration` `release/*`) — pushing is fine; merging into them and force-pushing need a grant.
 - **protected branches** (`main` `master` `prod/*` `production`) — pushing and merging need a grant; force-push is never allowed.
-- A grant is requested with `grant request`, approved by the user, one-time, and expires after 15 minutes. Never re-request in a loop; if the user says "push it", record their words as `--evidence`.
+- A grant is requested with `grant request`, approved by the user, one-time, and expires after `grant.ttl_minutes` (15). Never re-request in a loop; if the user says "push it", record their words as `--evidence`.
+- The ladder is evaluated on the branch the command actually acts on, not the one the session happens to sit on: `git -C <path>`, `cd`/`pushd`, `--git-dir`, and `git checkout|switch <b> && git push` all count. `git push --force-with-lease`, `-f`, `-fu`, `--delete` and `origin :main` are force-push for this purpose.
+- Limits live in the plugin's `scripts/policy.json` only. A `policy.json` inside the repository is ignored on purpose — it would be writable by the agent it is meant to constrain.
 - Teammates never request grants. Only the PM talks to the user about branch authority.
 - Commit messages follow the project's existing style.
 - Before committing: verification passed, no credential leaks, no debug leftovers.

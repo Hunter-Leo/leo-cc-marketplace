@@ -30,6 +30,9 @@
 #        in phases/*.md and check-team-complete.sh.
 set -euo pipefail
 
+LEO_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LEO_SCRIPT_DIR
+
 python3 - "$@" <<'PY'
 import json
 import fcntl
@@ -237,6 +240,32 @@ def actor(opts):
     return opts.get("by", "").strip() or os.environ.get("USER") or "flow.sh"
 
 
+def require_open(flow, action):
+    """A verified run is closed: only a new run may reshape it."""
+    if flow.get("mission") == "verified":
+        fail(f"mission is verified; the run is closed, so {action} is refused. "
+             f"Start a new run (flow.sh init --run <name>) if the work continues.")
+
+
+def caller_session(opts):
+    return opts.get("session", "").strip() or os.environ.get("LEO_SESSION_ID", "").strip()
+
+
+def require_lease(flow, opts, action):
+    """When a live lease exists, only its holder may change the run."""
+    lease = flow.get("lease") or {}
+    if not lease:
+        return
+    if (parse_ts(lease.get("expires_at")) or 0) <= now_dt().timestamp():
+        return
+    session = caller_session(opts)
+    if session and session == lease.get("session"):
+        return
+    fail(f"lease held by {lease.get('session')} until {lease.get('expires_at')}; {action} "
+         f"is refused. Pass --session <id> (or set LEO_SESSION_ID) to act as the holder, "
+         f"or wait for the lease to expire.")
+
+
 def find_unit(flow, unit_id):
     for unit in flow.get("units", []):
         if unit.get("id") == unit_id:
@@ -430,6 +459,7 @@ def cmd_transition(args):
     unit_id = opts.get("unit", "").strip()
     by = actor(opts)
     path, flow = load_flow()
+    require_lease(flow, opts, "a transition")
 
     if unit_id:
         if flow.get("mission") == "verified":
@@ -488,6 +518,8 @@ def cmd_claim(args):
     files_raw = opts.get("files", "").strip()
     by = actor(opts)
     path, flow = load_flow()
+    require_open(flow, "claiming a unit")
+    require_lease(flow, opts, "claiming a unit")
     if flow.get("claim") is not None:
         held = flow["claim"].get("unit", "?")
         fail(f"claim already held ({held}); run flow.sh release first")
@@ -608,6 +640,8 @@ def cmd_add_unit(args):
     by = actor(opts)
     path, flow = load_flow()
     units = flow.setdefault("units", [])
+    require_open(flow, "adding a unit")
+    require_lease(flow, opts, "adding a unit")
     if any(u.get("id") == unit_id for u in units):
         fail(f"unit {unit_id} already exists")
     units.append({
@@ -631,8 +665,11 @@ def cmd_reopen(args):
     force = opts.get("force", "").strip().lower() in ("true", "yes", "1")
     by = actor(opts)
     path, flow = load_flow()
+    require_lease(flow, opts, "reopening a unit")
     unit = find_unit(flow, unit_id)
     current = unit.get("lane", "pending")
+    if flow.get("mission") == "verified" and not force:
+        fail("mission is verified; reopening changes a closed run. Add --force true and say why.")
     if unit.get("failures", 0) >= 3 and not force:
         fail(f"{unit_id} failures={unit.get('failures', 0)} >= 3, human decision required;"
              f"after user confirmation add --force true and state the reason")
@@ -725,6 +762,8 @@ def unit_set_files(args):
     path, flow = load_flow()
     unit = find_unit(flow, unit_id)
     previous = unit.get("owned_files") or []
+    require_open(flow, "changing a unit's files")
+    require_lease(flow, opts, "changing a unit's files")
     unit["owned_files"] = globs
     append_event(flow, {"type": "unit_set_files", "unit": unit_id,
                         "from": previous, "to": globs, "by": by})
@@ -741,6 +780,8 @@ def unit_split(args):
     globs = split_globs(require(opts, "files"))
     by = actor(opts)
     path, flow = load_flow()
+    require_open(flow, "splitting a unit")
+    require_lease(flow, opts, "splitting a unit")
     if into == unit_id:
         fail("--into must differ from --unit")
     if any(u.get("id") == into for u in flow.get("units", [])):
@@ -753,8 +794,7 @@ def unit_split(args):
     remaining = [g for g in owned if g not in globs]
     if not remaining:
         fail(f"{unit_id} would be left with no owned_files; a unit with an empty lane "
-             f"cannot be claimed or executed. Keep at least one file, or use "
-             f"flow.sh unit move-file for the last one.")
+             f"cannot be claimed or executed. Keep at least one file on {unit_id}.")
     unit["owned_files"] = remaining
     flow.setdefault("units", []).append({
         "id": into,
@@ -778,10 +818,16 @@ def unit_move_file(args):
     by = actor(opts)
     path, flow = load_flow()
     src = find_unit(flow, source)
+    require_open(flow, "moving a file between units")
+    require_lease(flow, opts, "moving a file between units")
     dst = find_unit(flow, target)
     if glob not in (src.get("owned_files") or []):
         fail(f"{glob} is not owned by {source}; available: {', '.join(src.get('owned_files') or []) or 'none'}")
-    src["owned_files"] = [g for g in src["owned_files"] if g != glob]
+    remaining = [g for g in src["owned_files"] if g != glob]
+    if not remaining:
+        fail(f"{source} would be left with no owned_files and could never be claimed again. "
+             f"Keep at least one file on it, or fold the unit into {target} instead.")
+    src["owned_files"] = remaining
     dst.setdefault("owned_files", []).append(glob)
     append_event(flow, {"type": "unit_move_file", "from": source, "to": target, "file": glob, "by": by})
     save_flow(path, flow, action="unit.move_file",
@@ -1112,18 +1158,24 @@ def cmd_lease(args):
 # ---------------------------------------------------------------- verification
 
 def policy_value(dotted, default):
-    """Read a dotted key from policy.json (script dir, then the run directory)."""
-    for candidate in (Path(__file__).resolve().parent / "policy.json",
-                      base_dir() / "policy.json"):
-        try:
-            data = json.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        node = data
-        for part in dotted.split("."):
-            node = node.get(part) if isinstance(node, dict) else None
-        if isinstance(node, (int, float)):
-            return int(node)
+    """Read a dotted key from the plugin's policy.json.
+
+    Only the shipped file counts. A copy in the run directory would be writable
+    by the agents it constrains, so a limit the user can edit is a limit anyone
+    can edit.
+    """
+    script_dir = os.environ.get("LEO_SCRIPT_DIR")
+    if not script_dir:
+        return default
+    try:
+        data = json.loads((Path(script_dir) / "policy.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
+    node = data
+    for part in dotted.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    if isinstance(node, (int, float)):
+        return int(node)
     return default
 
 

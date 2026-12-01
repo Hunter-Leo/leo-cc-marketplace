@@ -202,8 +202,11 @@ SPLIT_OUT=$(flow "$R" unit split --unit U-01 --into U-03 --files "src/a.py" 2>&1
 has "T15 split refuses to empty the source" "no owned_files" "$SPLIT_OUT"
 flow "$R" unit set-files --unit U-01 --files "src/a.py,tests/test_a.py" >/dev/null
 flow "$R" unit split --unit U-01 --into U-03 --files "tests/test_a.py" >/dev/null
+flow "$R" unit set-files --unit U-02 --files "src/b.py,src/b2.py" >/dev/null
 OUT=$(flow "$R" unit move-file --from U-02 --to U-03 --file "src/b.py")
 has "T15 move-file succeeded" "Moved src/b.py: U-02 → U-03" "$OUT"
+OUT=$(flow "$R" unit move-file --from U-02 --to U-03 --file "src/b2.py" 2>&1)
+has "T15 move-file refuses the last file" "no owned_files" "$OUT"
 OUT=$(flow "$R" verify-state)
 has "T15 state still consistent" "State OK" "$OUT"
 OUT=$(flow "$R" unit set-files --unit U-01 --files "**" 2>&1)
@@ -297,6 +300,96 @@ flow "$R" grant request --scope push --branch main >/dev/null
 OUT=$(run_hook "$R" --stop '{"stop_hook_active":false}')
 absent "T24 stop not blocked on a pending grant" '"decision": "block"' "$OUT"
 has "T24 WAITING.json mentions the grant" "grant" "$(cat "$R/.team/300-demo/WAITING.json" 2>/dev/null)"
+
+# ------------------------------------------------------------------ T25
+say "T25 a policy file dropped in the repo cannot widen the policy"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push --force origin main"}}')
+has "T25 force-push on main denied before" "permissionDecision" "$OUT"
+printf '%s' '{"branches":{"protected":{"push":"auto","force_push":"auto"}}}' > "$R/.team/policy.json"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push --force origin main"}}')
+has "T25 force-push on main still denied after" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T26
+say "T26 the shipped policy.json is the one that takes effect"
+D=$(mktemp -d)
+cp "$SCRIPTS/flow.sh" "$SCRIPTS/policy.json" "$D/"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["grant"]["ttl_minutes"]=1; d["limits"]["lease_ttl_minutes"]=7; json.dump(d,open(p,"w"))' "$D/policy.json"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" grant request --scope push --branch main >/dev/null
+OUT=$( cd "$R" && LEO_TEAM_DIR="$R/.team" bash "$D/flow.sh" grant approve --id G-001 --evidence "short" )
+EXPIRES=$(printf '%s' "$OUT" | sed -n 's/.*until \([0-9T:-]*\)Z.*/\1/p')
+EPOCH=$(python3 -c 'import datetime,sys; print(int(datetime.datetime.strptime(sys.argv[1],"%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()))' "$EXPIRES" 2>/dev/null || echo 0)
+DIFF=$(( EPOCH - $(date -u +%s) ))
+has "T26 grant honours the shipped ttl_minutes=1" "1" "$([ "$DIFF" -ge 0 ] && [ "$DIFF" -le 120 ] && echo 1 || echo 0)"
+OUT=$( cd "$R" && LEO_TEAM_DIR="$R/.team" LEO_SESSION_ID=s1 bash "$D/flow.sh" lease acquire )
+has "T26 lease honours the shipped lease_ttl_minutes=7" "1" "$(printf '%s' "$OUT" | grep -q "Lease acquired" && echo 1)"
+
+# ------------------------------------------------------------------ T27
+say "T27 structural verbs are refused once the run is verified"
+R=$(new_repo); bootstrap "$R" executing
+for state in reviewing verified; do flow "$R" transition --to "$state" >/dev/null; done
+OUT=$(flow "$R" add-unit --id U-09 --owner spec-executor --files "src/z.py" 2>&1)
+has "T27 add-unit refused" "run is closed" "$OUT"
+OUT=$(flow "$R" unit set-files --unit U-01 --files "src/z.py" 2>&1)
+has "T27 set-files refused" "run is closed" "$OUT"
+OUT=$(flow "$R" unit split --unit U-01 --into U-09 --files "src/a.py" 2>&1)
+has "T27 split refused" "run is closed" "$OUT"
+OUT=$(flow "$R" unit move-file --from U-01 --to U-02 --file "src/a.py" 2>&1)
+has "T27 move-file refused" "run is closed" "$OUT"
+
+# ------------------------------------------------------------------ T28
+say "T28 a branch switch earlier in the line changes what push targets"
+A=$(new_repo); bootstrap "$A" executing
+B=$(mktemp -d); ( cd "$B" && git init -q && git config user.email t@t && git config user.name t \
+  && git commit -q --allow-empty -m init && git checkout -q -B main )
+for cmd in "(cd $B && git push)" "pushd $B && git push" "git --git-dir=$B/.git push" \
+           "git checkout main && git push" "git switch main && git push"; do
+  OUT=$(run_hook "$A" --bash "{\"tool_input\":{\"command\":\"$cmd\"}}")
+  has "T28 denied: $cmd" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T29
+say "T29 combined short flags still count as force"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B dev )
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push -fu origin dev"}}')
+has "T29 -fu on integration denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash '{"tool_input":{"command":"git push -uf origin dev"}}')
+has "T29 -uf on integration denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T30
+say "T30 a live lease refuses to be bypassed"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" lease acquire --session AAA >/dev/null
+OUT=$(flow "$R" claim --unit U-01 --by spec-executor --session BBB 2>&1)
+has "T30 other session cannot claim" "lease held by AAA" "$OUT"
+OUT=$(flow "$R" transition --unit U-01 --to in_progress --session BBB 2>&1)
+has "T30 other session cannot transition" "lease held by AAA" "$OUT"
+OUT=$(flow "$R" claim --unit U-01 --by spec-executor --session AAA 2>&1)
+has "T30 holder can claim" "Claimed U-01" "$OUT"
+OUT=$(flow "$R" transition --to reviewing --session AAA 2>&1)
+has "T30 holder can transition the run" "mission: executing" "$OUT"
+
+# ------------------------------------------------------------------ T31
+say "T31 nested harness files are machine owned"
+R=$(new_repo); bootstrap "$R" executing
+OUT=$(run_hook "$R" '' "{\"tool_input\":{\"file_path\":\"$R/.team/300-demo/sub/flow.json\"}}")
+has "T31 nested flow.json denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T32
+say "T32 the stop budget comes from the shipped policy"
+D=$(mktemp -d)
+cp "$SCRIPTS/validate-lane-write.sh" "$SCRIPTS/policy.json" "$D/"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["limits"]["stop_block_budget"]=1; json.dump(d,open(p,"w"))' "$D/policy.json"
+R=$(new_repo); bootstrap "$R" executing
+DECISIONS=""
+for _ in 1 2 3; do
+  OUT=$( cd "$R" && printf '%s' '{"stop_hook_active":false}' | LEO_TEAM_DIR="$R/.team" bash "$D/validate-lane-write.sh" --stop )
+  case "$OUT" in *'"decision": "block"'*) DECISIONS="${DECISIONS}B" ;; *) DECISIONS="${DECISIONS}A" ;; esac
+done
+has "T32 one block then release" "BAA" "$DECISIONS"
 
 say ""
 say "PASS=$PASS FAIL=$FAIL"
