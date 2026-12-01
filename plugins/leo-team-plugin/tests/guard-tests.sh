@@ -833,6 +833,41 @@ R=$(new_repo); bootstrap "$R" executing
 OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf '"$SHELL" <<EOF\ngit push origin main\nEOF')")")
 has "T66 a quoted variable executor is refused" "permissionDecision" "$OUT"
 
+# ------------------------------------------------------------------ T67
+say "T67 an unrecognised command that reads a heredoc is treated as a program"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf 'case x in x) bash<<EOF\ngit push origin main\nEOF\nesac')" \
+           "$(printf 'timeout --preserve-status 5 bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'timeout -s KILL 5 bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'flock /tmp/l bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'b\\ash<<EOF\ngit push origin main\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T67 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T68
+say "T68 a command known to read text still gets its body as data"
+R=$(new_repo); bootstrap "$R" executing
+for CMD in "$(printf 'cat <<EOF\ngit push origin main is prose\nEOF')" \
+           "$(printf 'cat > /tmp/f <<EOF\ngit push origin main is prose\nEOF')" \
+           "$(printf 'git add -A && cat > /tmp/f <<EOF\ngit push origin main is prose\nEOF')" \
+           "$(printf 'git commit -F - <<EOF\ngit push origin main is prose\nEOF')" \
+           "$(printf 'grep bash <<EOF\ngit push origin main is prose\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  absent "T68 data passes: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T69
+say "T69 a program later in the same pipeline still reads the body"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf 'cat <<EOF | tee x | bash\ngit push origin main\nEOF')" \
+           "$(printf 'cat <<EOF | xargs bash\ngit push origin main\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T69 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then

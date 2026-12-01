@@ -569,34 +569,74 @@ def _heredoc_delims(line):
     return found
 
 
-def _runs_program(line):
-    """Would this line execute the heredoc body?
+# A heredoc body is text unless the command reading it is known to treat it as
+# text. The old rule was the other way round — "code only when I recognise the
+# program" — and every unrecognised spelling (`2>/dev/null bash<<EOF`, `case x
+# in x) bash<<EOF`, `timeout 5 bash<<EOF`, `flock f bash<<EOF`) ran the body
+# unscanned. Unknown commands now count as programs; this list is the complete
+# set of exceptions, so adding one is a deliberate decision.
+DATA_CONSUMERS = {
+    "cat", "tee", "grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "head",
+    "tail", "sort", "uniq", "wc", "nl", "cut", "tr", "paste", "join", "comm",
+    "column", "rev", "tac", "fold", "fmt", "expand", "strings", "xxd", "od",
+    "hexdump", "base64", "jq", "patch", "diff", "file", "dd", "install",
+    "less", "more", "vi", "vim", "nano", "ed", "ex", "logger",
+    "psql", "mysql", "sqlite3", "docker", "kubectl", "helm", "terraform",
+    "gh", "hub", "glab",
+}
+DATA_GIT_SUBS = {"commit", "tag", "notes", "apply", "am", "send-email"}
+GIT_VALUE_FLAGS = {"-c", "-C", "--git-dir", "--work-tree", "--namespace"}
 
-    `cat <<EOF` is data; `bash<<EOF`, `env bash<<EOF`, `2>/dev/null bash<<EOF`,
-    `then bash<<EOF`, `<<EOF bash` and `cat <<EOF | bash` are code. Only the
-    command position of each pipeline segment decides, so `grep bash <<EOF` or
-    a word in a comment cannot flip it. When the command position cannot be
-    resolved (`"$cmd" <<EOF`) the body is scanned: an unreadable line is
-    treated as code, because failing open here is how a push got through.
+
+def _data_consumer(head, words, k):
+    """Does this command read its heredoc as text instead of running it?"""
+    if head in DATA_CONSUMERS:
+        return True
+    if head != "git":
+        return False
+    i = k + 1
+    while i < len(words):
+        token = _dequote(words[i])
+        if token in GIT_VALUE_FLAGS:
+            i += 2
+            continue
+        if token.startswith("-"):
+            i += 1
+            continue
+        return token in DATA_GIT_SUBS
+    return False
+
+
+def _heredoc_is_code(line):
+    """Would the shell run this heredoc body as a script?
+
+    Only the command the operator is attached to decides, so `git add . && cat
+    > f <<EOF` is still data. Inside that command's pipeline any program means
+    code (`cat <<EOF | bash`). Anything unresolved — a bare `$SHELL`, an empty
+    command position, a command missing from the list above — is code.
     """
-    for segment in re.split(r"\|\||&&|[;|&]", _strip_comment(line)):
-        words = [w for w in re.split(r"[\s(){}]+", segment) if w]
-        if not words:
+    for command in re.split(r"\|\||&&|[;&]", _strip_comment(line)):
+        if "<<" not in command:
             continue
-        k = _skip_prefix(words)
-        if k >= len(words):
-            continue
-        head = os.path.basename(_dequote(words[k].split("<<")[0]))
-        if not head:
-            return True              # a heredoc operator in command position
-        if head in INTERPRETERS or head in CODE_RUNNERS:
-            return True
-        if head.startswith("$"):
-            return True              # `$SHELL <<EOF`: cannot be resolved
-        if head == "xargs":
-            rest = [os.path.basename(_dequote(w)) for w in words[k + 1:]]
-            if any(w in INTERPRETERS or w in CODE_RUNNERS for w in rest):
+        for segment in command.split("|"):
+            words = [w for w in re.split(r"[\s(){}]+", segment) if w]
+            if not words:
+                continue
+            k = _skip_prefix(words)
+            if k >= len(words):
+                continue
+            head = os.path.basename(_dequote(words[k].split("<<")[0]))
+            if not head or head.startswith("$"):
+                return True          # `<<EOF bash`, `$SHELL <<EOF`
+            if head in INTERPRETERS or head in CODE_RUNNERS:
                 return True
+            if head == "xargs":
+                rest = [os.path.basename(_dequote(w)) for w in words[k + 1:]]
+                if any(w in INTERPRETERS or w in CODE_RUNNERS for w in rest):
+                    return True
+                continue
+            if not _data_consumer(head, words, k):
+                return True          # unknown command: its stdin may be script
     return False
 
 
@@ -606,7 +646,7 @@ def _strip_heredocs(command):
     Scanning bodies unconditionally (the v0.4.0 behaviour) meant an apostrophe
     in prose — `it's` — looked like an unterminated quote and disabled the whole
     guard; dropping them unconditionally would let `bash <<EOF` run a push.
-    So a body is a command only when the line feeding it runs a program.
+    So a body is a command unless the command reading it is known to read text.
     """
     lines = command.split("\n")
     kept = []
@@ -628,7 +668,7 @@ def _strip_heredocs(command):
                 body.append(candidate)
             if not closed:
                 kept.append("LEOUNCLOSED")
-            elif body and _runs_program(line):
+            elif body and _heredoc_is_code(line):
                 bodies.append("\n".join(body))
     return "\n".join(kept), bodies
 
