@@ -44,6 +44,10 @@ new_repo() {
   printf '%s' "$dir"
 }
 
+bash_payload() { # bash_payload "<command>" -> JSON that survives quoting
+  python3 -c 'import json,sys; print(json.dumps({"tool_input": {"command": sys.argv[1]}}))' "$1"
+}
+
 run_hook() { # run_hook <repo> <mode> <payload-json>
   ( cd "$1" && printf '%s' "$3" | LEO_TEAM_DIR="$1/.team" bash "$SCRIPTS/validate-lane-write.sh" "$2" )
 }
@@ -390,6 +394,19 @@ for _ in 1 2 3; do
   case "$OUT" in *'"decision": "block"'*) DECISIONS="${DECISIONS}B" ;; *) DECISIONS="${DECISIONS}A" ;; esac
 done
 has "T32 one block then release" "BAA" "$DECISIONS"
+
+# ------------------------------------------------------------------ T33
+say "T33 shell wrappers and git aliases do not hide a push"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for cmd in 'git -c alias.p=push p origin main' \
+           'git -c "alias.p=push --force" p origin main' \
+           'xargs -0 git push origin main' \
+           'bash -c "git push origin main"' \
+           'eval "git push origin main"'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$cmd")")
+  has "T33 denied: $cmd" "permissionDecision" "$OUT"
+done
 
 say ""
 say "PASS=$PASS FAIL=$FAIL"

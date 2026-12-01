@@ -376,14 +376,33 @@ def _branch_from_args(args):
     return None
 
 
-def git_invocations(command):
+def _alias_definitions(tokens, start, stop):
+    """`-c alias.p=push` makes `git p` a push. Resolve what the line defines."""
+    aliases = {}
+    i = start
+    while i < stop - 1:
+        if tokens[i] == "-c" and tokens[i + 1].startswith("alias."):
+            name, _, value = tokens[i + 1][len("alias."):].partition("=")
+            if name and value:
+                aliases[name] = value
+            i += 2
+            continue
+        i += 1
+    return aliases
+
+
+def git_invocations(command, depth=0):
     """Yield (subcommand, args, cwd, branch_hint) per shell segment.
 
     The hint is a branch an earlier command in the same line switched to, so
     `git checkout main && git push` is judged against main and not against the
-    branch the hook happens to be running on. Best-effort, not a sandbox: only
-    literal `cd`/`pushd`/`-C`/`--git-dir` are followed.
+    branch the hook happens to be running on. Best-effort, not a sandbox: it
+    follows the wrappers agents actually emit (`cd`/`pushd`, `-C`,
+    `--git-dir`, `bash -c`, `eval`, `xargs`, `git -c alias.x=...`), and a
+    determined obfuscation can still slip past it.
     """
+    if depth > 4:
+        return
     cwd = None
     branch_ctx = None
     for segment in re.split(r"(?:\|\||&&|[;&|\n])", command):
@@ -397,6 +416,12 @@ def git_invocations(command):
         head = _clean_token(tokens[i])
         if head in ("cd", "pushd") and i + 1 < len(tokens):
             cwd = _clean_token(tokens[i + 1])
+            continue
+        if head in ("eval", "bash", "sh", "zsh", "dash", "xargs"):
+            nested = [_clean_token(t) for t in tokens[i + 1:]
+                      if not _clean_token(t).startswith("-")]
+            if nested:
+                yield from git_invocations(" ".join(nested), depth + 1)
             continue
         if os.path.basename(head) != "git":
             continue
@@ -421,6 +446,18 @@ def git_invocations(command):
             continue
         sub = _clean_token(tokens[j])
         args = [_clean_token(a) for a in tokens[j + 1:]]
+        aliases = _alias_definitions(tokens, i + 1, j)
+        if sub in aliases:
+            value = aliases[sub]
+            if value.startswith("!"):
+                yield from git_invocations(value[1:], depth + 1)
+                continue
+            try:
+                expanded = shlex.split(value) + args
+            except ValueError:
+                expanded = args
+            if expanded:
+                sub, args = _clean_token(expanded[0]), [_clean_token(a) for a in expanded[1:]]
         if sub in ("checkout", "switch"):
             target = _branch_from_args(args)
             if target:
