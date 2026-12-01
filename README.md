@@ -31,7 +31,7 @@ See the [plugin docs](plugins/leo-dev-plugin/docs/) for detailed usage guides, w
 
 ### leo-team-plugin
 
-Classic multi-agent workflow for M-sized and larger requirements. A PM-led Agent Team runs a spec-driven pipeline — Phase A → hard user gate → formation → parallel execution → round review → verification — with mechanical state control and an optional science-fact review lane.
+Classic multi-agent workflow for M-sized and larger requirements. A PM-led Agent Team runs a spec-driven pipeline — Phase A → hard user gate → formation → parallel execution → round review → verification — with data-driven state control (leases, branch grants, bounded waits) and an optional science-fact review lane.
 
 | Component | Usage | Description |
 |-----------|-------|-------------|
@@ -43,7 +43,7 @@ Requires Agent Teams in an interactive Claude Code session (`CLAUDE_CODE_EXPERIM
 
 ### sancai-loop-plugin
 
-Agent-in-the-loop harness. Three layers: **L3 Human Intent → L2 Harness Work Orders/Gates → L1 isolated executor**. Evidence is harness-owned; irreversible actions require a one-time human capability token. Test governance adds structured test/coverage reports and an explicit expected-change protocol: protected-path changes need a frozen EC, not a silently edited golden file. Once every Work Order is verified, a run-level integration gate (G0-R) re-runs the declared integration command against the exact worktree and binds the evidence to it; H3 acceptance then publishes project-ledger changes through a journaled closeout transaction. The MVP is single-repository, single-writer, serial — **no worktree required**.
+Agent-in-the-loop harness. Three layers: **L3 Human Intent → L2 Harness Work Orders/Gates → L1 isolated executor**. Evidence is harness-owned; irreversible actions require a one-time human capability token. Test governance adds structured test/coverage reports and an explicit expected-change protocol: protected-path changes need a frozen EC, not a silently edited golden file. Once every Work Order is verified, a run-level integration gate (G0-R) re-runs the declared integration command against the exact worktree and binds the evidence to it; H3 acceptance then publishes project-ledger changes through a journaled closeout transaction. Signing writes the Intent Contract to `L3-intent/intent.html`, a standalone brief that includes the narrative, recorded alignment choices, glossary, and ADRs. The MVP is single-repository, single-writer, serial — **no worktree required**.
 
 | Component | Usage | Description |
 |-----------|-------|-------------|

@@ -12,6 +12,11 @@ No secret or key setup is required. Human gates use Claude Code's native
 permission prompt plus the run state machine; cards and one-time tokens are
 ordinary files whose integrity hash detects accidental edits.
 
+Signing also writes `.sancai/runs/<run>/L3-intent/intent.html` — a standalone
+brief with the goal, acceptance, scope, narrative, recorded alignment choices,
+glossary, and ADRs. Regenerate it with
+`sancai_state.py brief --run <run>`.
+
 Humans only need one entrypoint and five subcommands:
 
 ```bash

@@ -1,6 +1,6 @@
 {
   "name": "leo-team-plugin",
-  "description": "Multi-agent spec-driven development: a PM-led Agent Team with persistent-context executors, mechanical flow control, and an optional scientific-fact review lane.",
+  "description": "Multi-agent spec-driven development: a PM-led Agent Team with persistent-context executors, data-driven flow control (leases, branch grants, bounded waits), and an optional scientific-fact review lane.",
   "version": "0.4.0",
   "author": {
     "name": "Fightinglee"
