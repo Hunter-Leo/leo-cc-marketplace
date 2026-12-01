@@ -340,7 +340,7 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
 RM_ROOT_RE = re.compile(r"\brm\s+(?:-[^\s]+\s+)*?/(?=\s|$|[;&|*])")
 CHMOD_ROOT_RE = re.compile(r"\bchmod\s+(?:-[^\s]+\s+)*?777\s+/(?=\s|$|[;&|*])")
 PUSH_VALUE_OPTS = {"--repo", "--receive-pack", "--exec", "-o", "--push-option"}
-OPAQUE_RE = re.compile(r"[$`{@%]")
+OPAQUE_RE = re.compile(r"[$`{@%]|LEOSUBST")
 
 
 def _clean_token(token):
@@ -402,12 +402,159 @@ def _alias_definitions(tokens, start, stop):
     return aliases
 
 
-def _split_newlines(command):
-    """A newline ends a command; shlex treats it as plain whitespace.
+# A shell block is read the way the shell reads it: heredoc bodies, comments,
+# newlines, substitutions and control-flow keywords are resolved before a token
+# is judged. Every path that cannot resolve a token *refuses*; a guard that
+# fails open on a parse error guards nothing, which is exactly how a multi-line
+# block slipped past v0.4.0.
 
-    Quotes are respected so a multi-line string argument stays one token.
-    Heredoc bodies are scanned too — a script that merely *contains* a
-    protected push is refused, which is the safe direction for a guard.
+CONTROL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until",
+                 "do", "done", "case", "esac", "in", "select", "function",
+                 "!", "{", "}", "time"}
+SHELL_NAMES = {"bash", "sh", "zsh", "dash", "ksh", "ash"}
+INTERPRETERS = SHELL_NAMES | {"eval", "source", "."}
+CODE_RUNNERS = {"python", "python2", "python3", "perl", "ruby", "node"}
+OPAQUE = "__LEO_OPAQUE__"
+SUBST = "LEOSUBST"
+
+
+def _heredoc_delims(line):
+    """`<<EOF` / `<<-'EOF'` declared on this line, quote-aware."""
+    found = []
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if line.startswith("<<<", i):
+            i += 3
+            continue
+        if line.startswith("<<", i):
+            j = i + 2
+            strip_tabs = False
+            if j < len(line) and line[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < len(line) and line[j] in " \t":
+                j += 1
+            delim = []
+            inner_quote = None
+            while j < len(line):
+                ch = line[j]
+                if inner_quote:
+                    if ch == inner_quote:
+                        inner_quote = None
+                    else:
+                        delim.append(ch)
+                elif ch in "'\"":
+                    inner_quote = ch
+                elif ch in " \t;&|<>()":
+                    break
+                elif ch == "\\":
+                    j += 1
+                    if j < len(line):
+                        delim.append(line[j])
+                else:
+                    delim.append(ch)
+                j += 1
+            if delim:
+                found.append(("".join(delim), strip_tabs))
+            i = j
+            continue
+        i += 1
+    return found
+
+
+def _runs_program(line):
+    """A heredoc body is data for `cat` and a script for `bash`."""
+    try:
+        tokens = shlex.split(line, comments=False)
+    except ValueError:
+        tokens = line.split()
+    return any(os.path.basename(token) in INTERPRETERS or os.path.basename(token) in CODE_RUNNERS
+               for token in tokens)
+
+
+def _strip_heredocs(command):
+    """Cut heredoc bodies out; keep the ones something would execute.
+
+    Scanning bodies unconditionally (the v0.4.0 behaviour) meant an apostrophe
+    in prose — `it's` — looked like an unterminated quote and disabled the whole
+    guard; dropping them unconditionally would let `bash <<EOF` run a push.
+    So a body is a command only when the line feeding it runs a program.
+    """
+    lines = command.split("\n")
+    kept = []
+    bodies = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        kept.append(line)
+        for delim, strip_tabs in _heredoc_delims(line):
+            body = []
+            closed = False
+            while i < len(lines):
+                candidate = lines[i]
+                i += 1
+                if (candidate.lstrip("\t") if strip_tabs else candidate) == delim:
+                    closed = True
+                    break
+                body.append(candidate)
+            if not closed:
+                kept.append("LEOUNCLOSED")
+            elif body and _runs_program(line):
+                bodies.append("\n".join(body))
+    return "\n".join(kept), bodies
+
+
+def _strip_comment(line):
+    """`#` starts a comment only at a word boundary, as in bash: `a#b` is data."""
+    quote = None
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+            return line[:i]
+        i += 1
+    return line
+
+
+def _split_newlines(command):
+    """A newline ends a command; shlex would treat it as plain whitespace.
+
+    Quotes are respected so a multi-line string argument stays one token. Run
+    this after heredoc bodies and comments are gone, so prose cannot swallow
+    the rest of the block.
     """
     out = []
     quote = None
@@ -439,20 +586,95 @@ def _split_newlines(command):
     return "".join(out)
 
 
-def _segments(command):
-    """Split a shell line into commands, after quotes are resolved.
+def _extract_substitutions(text):
+    """Pull `$(…)`, `` `…` ``, `<(…)` and `>(…)` out — bash runs all of them."""
+    inners = []
+    out = []
+    broken = ""
+    quote = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(text):
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if text.startswith("$(", i) or text.startswith("<(", i) or text.startswith(">(", i):
+            depth = 1
+            j = i + 2
+            inner_quote = None
+            while j < len(text):
+                c = text[j]
+                if inner_quote:
+                    if c == "\\" and inner_quote == '"':
+                        j += 2
+                        continue
+                    if c == inner_quote:
+                        inner_quote = None
+                    j += 1
+                    continue
+                if c in "'\"":
+                    inner_quote = c
+                    j += 1
+                    continue
+                if c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if depth != 0:
+                broken = "an unclosed $( ) or <( ) substitution"
+                break
+            inners.append(text[i + 2:j])
+            out.append(SUBST)
+            i = j + 1
+            continue
+        if ch == "`":
+            j = i + 1
+            while j < len(text) and text[j] != "`":
+                j += 2 if text[j] == "\\" else 1
+            if j >= len(text):
+                broken = "an unclosed backtick substitution"
+                break
+            inners.append(text[i + 1:j])
+            out.append(SUBST)
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), inners, broken
 
-    Splitting the raw text first would break `bash -c 'cd B && git push'` into
-    two half-commands and drop both; tokenising first keeps the quoted string
-    whole, and the recursion below splits it when it is actually executed.
+
+def _segments(text):
+    """Split a shell block into commands, after quotes are resolved.
+
+    Returns None when the block cannot be tokenised; the caller refuses rather
+    than treating "unreadable" as "nothing to check".
     """
-    command = _split_newlines(command)
     try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
+        lexer.commenters = ""
         tokens = list(lexer)
     except ValueError:
-        return []
+        return None
     segments = []
     current = []
     for token in tokens:
@@ -467,30 +689,77 @@ def _segments(command):
     return segments
 
 
-def git_invocations(command, depth=0):
-    """Yield (subcommand, args, cwd, branch_hint) per shell segment.
+def _wrapper_payload(head, rest):
+    """The command a wrapper would run, or None when it runs none."""
+    if head in SHELL_NAMES:
+        for k, token in enumerate(rest):
+            if token == "-c":
+                return rest[k + 1] if k + 1 < len(rest) else OPAQUE
+        return None                     # `bash < script`: heredoc bodies cover it
+    if head in INTERPRETERS:
+        return " ".join(rest) or None
+    if head == "xargs":
+        if any(t.startswith("-I") or t.startswith("--replace") for t in rest):
+            return OPAQUE                # `-I` is textual: the target is unreadable
+        return " ".join(t for t in rest if not t.startswith("-")) or None
+    if head in CODE_RUNNERS:
+        for k, token in enumerate(rest):
+            if token in ("-c", "-e") and k + 1 < len(rest):
+                return rest[k + 1]
+        return None
+    return None
 
-    The hint is a branch an earlier command in the same line switched to, so
+
+def git_invocations(command, depth=0):
+    """Yield (subcommand, args, cwd, branch_hint) per command in a block.
+
+    The hint is a branch an earlier command in the same block switched to, so
     `git checkout main && git push` is judged against main and not against the
     branch the hook happens to be running on. Best-effort, not a sandbox: it
-    follows the wrappers agents actually emit (`cd`/`pushd`, `-C`,
-    `--git-dir`, `bash -c`, `eval`, `xargs`, `git -c alias.x=...`), and a
-    determined obfuscation can still slip past it.
+    follows what agents actually emit (`cd`/`pushd`, `-C`, `--git-dir`,
+    `bash -c`, `eval`, `xargs`, `git -c alias.x=...`, heredocs fed to a shell,
+    `$(…)` and `<(…)`), and anything it cannot read comes back as OPAQUE.
     """
     if depth > 4:
+        yield OPAQUE, ["substitutions nested deeper than the guard follows"], None, None
+        return
+    text, bodies = _strip_heredocs(command)
+    text = "\n".join(_strip_comment(line) for line in text.split("\n"))
+    text = _split_newlines(text)
+    text, inners, broken = _extract_substitutions(text)
+    for inner in inners + bodies:
+        yield from git_invocations(inner, depth + 1)
+    if broken:
+        yield OPAQUE, [broken], None, None
+        return
+    if "LEOUNCLOSED" in text:
+        yield OPAQUE, ["a heredoc that is never closed"], None, None
+        return
+    segments = _segments(text)
+    if segments is None:
+        yield OPAQUE, ["unbalanced quotes in this command"], None, None
         return
     cwd = None
     branch_ctx = None
-    for segment in _segments(command):
+    for segment in segments:
         i = _skip_prefix(segment)
+        while i < len(segment) and (segment[i] in CONTROL_WORDS
+                                    or _clean_token(segment[i]) in CONTROL_WORDS
+                                    or _clean_token(segment[i]) == ""):
+            i += 1
         if i >= len(segment):
             continue
         head = _clean_token(segment[i])
-        if head in ("eval", "bash", "sh", "zsh", "dash", "xargs"):
-            nested = [_clean_token(t) for t in segment[i + 1:]
-                      if not _clean_token(t).startswith("-")]
-            if nested:
-                yield from git_invocations(" ".join(nested), depth + 1)
+        if head in ("cd", "pushd"):
+            if i + 1 < len(segment):
+                cwd = _clean_token(segment[i + 1])
+            continue
+        payload = _wrapper_payload(head, [_clean_token(t) for t in segment[i + 1:]])
+        if payload == OPAQUE:
+            yield OPAQUE, [f"{head} rewrites its arguments textually, so the target cannot be read"], None, None
+            continue
+        if payload is not None:
+            yield from git_invocations(payload, depth + 1)
             continue
         # `{ git push ...; }`, `if ...; then git push; fi`, `! git push` and
         # `( git push )` all reach git one token in, so scan the segment rather
@@ -753,6 +1022,11 @@ def authorize(kind, branch, remote, flow, path, base, script_dir):
 
 def handle_git_policy(command, flow, path, base, script_dir):
     for sub, args, cwd, hint in git_invocations(command):
+        if sub == OPAQUE:
+            reason = args[0] if args else "unreadable"
+            deny(f"The guard cannot read this command ({reason}), so it cannot tell whether "
+                 f"it reaches a protected branch.",
+                 "run it as one plain command, with the branch written literally")
         if sub == "push":
             opaque = next((a for a in args if OPAQUE_RE.search(a)), None)
             if opaque:

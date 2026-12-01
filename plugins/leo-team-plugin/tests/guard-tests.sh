@@ -270,7 +270,7 @@ lines = open(p).read().splitlines()
 open(p, "w").write("\n".join(lines[:-2]) + "\n")
 PY
 OUT=$(flow "$R" verify-state)
-has "T20 truncation reported" "seq mismatch" "$OUT"
+has "T20 truncation reported" "is missing seq" "$OUT"
 
 # ------------------------------------------------------------------ T21
 say "T21 a closed run rejects unit transitions"
@@ -569,6 +569,125 @@ flow "$R" transition --to blocked >/dev/null
 OUT=$(flow "$R" set --branch evil 2>&1); ST=$?
 has "T48 refused" "cannot be changed now" "$OUT"
 has "T48 exit 1" "exit=1" "exit=$ST"
+
+# ------------------------------------------------------------------ T49
+say "T49 a heredoc body cannot hide a push (apostrophes are ordinary prose)"
+R=$(new_repo); bootstrap "$R" executing
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf '%s\n' "git commit -m \"it's a fix\"")")")
+absent "T49 an apostrophe in a commit message still passes" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf '%s\n' "cat >/tmp/n <<EOF" "it's fine" "EOF")")")
+absent "T49 a heredoc of prose with no push passes" "permissionDecision" "$OUT"
+( cd "$R" && git checkout -q -B main )
+CMD=$(printf '%s\n' "cat >/tmp/n <<EOF" "it's fine" "EOF" "git push origin main")
+OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+has "T49 apostrophe heredoc + push denied" "permissionDecision" "$OUT"
+CMD=$(printf '%s\n' 'cat >x.json <<EOF' '{"a": "unterminated' "EOF" "git push origin main")
+OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+has "T49 unbalanced-quote heredoc + push denied" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T50
+say "T50 a comment does not swallow the rest of the block"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+CMD=$(printf '%s\n' "git status # check the tree" "git push origin main")
+OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+has "T50 trailing comment + push denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo a#b; git push origin main')")
+has "T50 mid-word # + push denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo a#b')")
+absent "T50 mid-word # alone passes" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T51
+say "T51 a keyword does not hide a wrapper"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "if true; then bash -c 'git push origin main'; fi" \
+           "{ bash -c 'git push origin main'; }" \
+           "! bash -c 'git push origin main'" \
+           "if true; then eval 'git push origin main'; fi"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T51 denied: $CMD" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload "if true; then bash -c 'echo hi'; fi")")
+absent "T51 a harmless keyword block passes" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T52
+say "T52 process substitution is executed, so it is read"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "cat <(git push origin main)" "source <(git push origin main)" \
+           'echo $(git push origin main)' 'echo `git push origin main`'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T52 denied: $CMD" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T53
+say "T53 any xargs -I replacement is unreadable, not just the known ones"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo main | xargs -IX git push origin X')")
+has "T53 -IX denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo main | xargs -I_ git push origin _')")
+has "T53 -I_ denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'echo a | xargs -n1 echo')")
+absent "T53 xargs without -I passes" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T54
+say "T54 a truncated event log cannot be repaired away"
+R=$(new_repo); bootstrap "$R" executing
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-2]) + "\n")
+PY
+OUT=$(flow "$R" verify-state); ST=$?
+has "T54 gap reported" "is missing seq" "$OUT"
+has "T54 exit 1" "exit=1" "exit=$ST"
+OUT=$(flow "$R" verify-state --repair 2>&1); ST=$?
+has "T54 repair refused" "Refused" "$OUT"
+has "T54 repair still exits 1" "exit=1" "exit=$ST"
+OUT=$(flow "$R" verify-state 2>&1)
+has "T54 the log is still missing after a refused repair" "is missing seq" "$OUT"
+OUT=$(flow "$R" verify-state --ack-loss --note "lost the tail while testing")
+has "T54 ack records the loss" "Acknowledged" "$OUT"
+OUT=$(flow "$R" verify-state)
+has "T54 acked loss is reported as acknowledged, not as OK" "acknowledged loss" "$OUT"
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-1]) + "\n")
+PY
+OUT=$(flow "$R" verify-state); ST=$?
+has "T54 a loss after the ack is reported again" "is missing seq" "$OUT"
+has "T54 exit 1 after ack" "exit=1" "exit=$ST"
+
+# ------------------------------------------------------------------ T55
+say "T55 a hint names the session that can run it"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" lease acquire --session S1 >/dev/null
+flow "$R" transition --to blocked --session S1 >/dev/null
+OUT=$(flow "$R" set --branch evil --session S2 2>&1)
+has "T55 hint carries the lease holder" "--session S1" "$OUT"
+
+# ------------------------------------------------------------------ T56
+say "T56 the branch ladder end to end"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main && git init -q --bare "$R/../remote-$$.git" 2>/dev/null || true )
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin main')")
+has "T56 protected push without a grant denied" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push --force origin main')")
+has "T56 force push on protected denied" "permissionDecision" "$OUT"
+OUT=$(flow "$R" grant request --scope push --branch main)
+has "T56 grant request prints an id" "Requested G-" "$OUT"
+flow "$R" grant approve --id G-001 --evidence "user said push it" >/dev/null
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin main')")
+absent "T56 approved grant releases the push" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin main')")
+has "T56 a one-time grant is spent" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin feat/300-demo')")
+absent "T56 work branch pushes without asking" "permissionDecision" "$OUT"
 
 say ""
 say "PASS=$PASS FAIL=$FAIL"

@@ -22,7 +22,7 @@
 #   flow.sh grant revoke --id <G-id> | grant list
 #   flow.sh await --unit <U> --until <lane> [--timeout 100]
 #   flow.sh lease acquire|renew|release [--session <id>] [--force true]
-#   flow.sh verify-state [--repair]
+#   flow.sh verify-state [--repair | --ack-loss --note <text>]
 #
 # State: <repo>/.team/<run>/{flow.json,authority.json,events.jsonl}
 #        (base dir override: LEO_TEAM_DIR)
@@ -270,8 +270,8 @@ def require_lease(flow, opts, action):
     if session and session == lease.get("session"):
         return
     fail(f"lease held by {lease.get('session')} until {lease.get('expires_at')}; {action} "
-         f"is refused. Pass --session <id> (or set LEO_SESSION_ID) to act as the holder, "
-         f"or wait for the lease to expire.")
+         f"is refused. Pass --session {lease.get('session')} (or set LEO_SESSION_ID) to act as "
+         f"the holder, or wait for the lease to expire.")
 
 
 def find_unit(flow, unit_id):
@@ -740,8 +740,11 @@ def cmd_set(args):
     branch = opts.get("branch", "").strip()
     if branch:
         if flow.get("mission") in ("blocked", "verified"):
+            lease = flow.get("lease") or {}
+            holder = lease.get("session") if lease else ""
+            who = f" --session {holder}" if holder else ""
             fail(f"mission is {flow.get('mission')}; the run's branch cannot be changed now. "
-                 f"Resume the run first: {bin_cmd()} recover   (or reopen the round)")
+                 f"Resume the run first: {bin_cmd()} recover{who}   (or reopen the round)")
         flow["branch"] = branch
         changed.append(f"branch={branch}")
     round_raw = opts.get("round", "").strip()
@@ -1028,7 +1031,7 @@ def cmd_grant_approve(args):
     ttl_raw = opts.get("ttl-minutes", "").strip() or str(policy_value("grant.ttl_minutes", 15))
     by = actor(opts)
     path, flow = load_flow()
-    require_lease(flow, opts, "revoking a grant")
+    require_lease(flow, opts, "approving a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1066,7 +1069,7 @@ def cmd_grant_revoke(args):
     grant_id = require(opts, "id")
     by = actor(opts)
     path, flow = load_flow()
-    require_lease(flow, opts, "revoking a grant")
+    require_lease(flow, opts, "approving a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1207,8 +1210,26 @@ def policy_value(dotted, default):
     return default
 
 
+def _seq_ranges(nums):
+    """[4,5,7] -> "4-5, 7" so one gap reads as one line."""
+    out = []
+    for n in sorted(nums):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in out)
+
+
 def cmd_verify_state(args):
-    opts = parse_opts(args, flags=("repair",))
+    """Check that flow.json and events.jsonl tell the same story.
+
+    A missing event is not repair-able: re-stamping the digest would erase the
+    only record that something is gone. It can only be acknowledged, and an
+    acknowledgement is itself an event with a watermark, so a *later* loss is
+    still reported.
+    """
+    opts = parse_opts(args, flags=("repair", "ack-loss"))
     path, flow = load_flow()
     problems = []
     expected = flow.get("digest")
@@ -1218,7 +1239,7 @@ def cmd_verify_state(args):
         problems.append("digest mismatch: flow.json was edited outside flow.sh")
 
     events_file = path.parent / "events.jsonl"
-    last_seq = 0
+    seqs = set()
     event_count = 0
     if events_file.is_file():
         try:
@@ -1228,40 +1249,81 @@ def cmd_verify_state(args):
                     continue
                 event_count += 1
                 try:
-                    last_seq = max(last_seq, int(json.loads(line).get("seq", 0)))
+                    seqs.add(int(json.loads(line).get("seq", 0)))
                 except (json.JSONDecodeError, ValueError, TypeError):
                     problems.append("events.jsonl contains an unreadable line")
         except OSError as exc:
             problems.append(f"cannot read events.jsonl: {exc}")
     current_seq = int(flow.get("seq", 0))
-    if current_seq and not last_seq:
-        problems.append(f"events.jsonl is empty but flow.json seq={current_seq}: the run log was wiped")
-    elif last_seq and last_seq != current_seq:
-        hint = "truncated tail" if last_seq < current_seq else "flow.json was rolled back"
-        problems.append(f"seq mismatch ({hint}): flow.json seq={current_seq}, "
-                        f"events.jsonl has {event_count} lines, last seq={last_seq}")
+    ack_upto = 0
+    for ack in flow.get("state_loss_acks") or []:
+        try:
+            ack_upto = max(ack_upto, int(ack.get("missing_upto", 0) or 0))
+        except (ValueError, TypeError):
+            continue
+    missing = [n for n in range(1, current_seq + 1) if n not in seqs]
+    acked = [n for n in missing if n <= ack_upto]
+    live = [n for n in missing if n > ack_upto]
+    ahead = [n for n in seqs if n > current_seq]
+    if ahead:
+        problems.append(f"events.jsonl has seq {_seq_ranges(ahead)} beyond flow.json seq={current_seq}: "
+                        "flow.json was rolled back")
+    if live and seqs:
+        problems.append(f"events.jsonl is missing seq {_seq_ranges(live)} "
+                        f"({event_count} events present, flow.json seq={current_seq})")
+    if current_seq and not seqs:
+        problems.append("events.jsonl is empty: the run log was wiped")
     for unit in flow.get("units", []):
         for glob in unit.get("owned_files") or []:
             if glob in BROAD_GLOBS:
                 problems.append(f"{unit.get('id')} owned_files contains the broad glob {glob!r}")
 
+    log_problems = [p for p in problems if "events.jsonl" in p or "rolled back" in p.lower()]
+
+    if opts.get("__ack-loss"):
+        note = (opts.get("note") or "").strip()
+        if not note:
+            fail("--ack-loss needs --note: write down what was lost and how you know")
+        if not live:
+            print("Nothing to acknowledge: no event is missing beyond what is already on record.")
+            return 0
+        require_lease(flow, opts, "acknowledging a lost event log")
+        flow.setdefault("state_loss_acks", []).append(
+            {"ts": now_dt().strftime("%Y-%m-%dT%H:%M:%SZ"), "note": note,
+             "missing_upto": max(live), "missing": live, "by": actor(opts)})
+        save_flow(path, flow, action="verify.ack_loss", detail={"missing": live}, by=actor(opts))
+        print(f"Acknowledged: seq {_seq_ranges(live)} is lost and cannot be rebuilt. "
+              "verify-state will report it as acknowledged, not as OK.")
+        return 0
+
     if not problems:
-        print(f"State OK: schema={flow.get('schema')} seq={flow.get('seq')} digest={str(expected)[:19]}…")
+        if acked:
+            print(f"State OK with {len(acked)} acknowledged loss(es): seq {_seq_ranges(acked)} (on record)")
+        else:
+            print(f"State OK: schema={flow.get('schema')} seq={flow.get('seq')} digest={str(expected)[:19]}…")
         return 0
     print("State problems:")
     for problem in problems:
         print(f"- {problem}")
     if opts.get("__repair"):
-        if any("wiped" in problem for problem in problems):
-            print("Refused: the event log was wiped and cannot be reconstructed, so re-stamping "
-                  "the digest would erase the only evidence. Restore events.jsonl from a checkpoint "
-                  f"({bin_cmd()} status lists the snapshots) or accept the run as compromised.")
+        if log_problems:
+            print("Refused: the event log does not match flow.json, so re-stamping the digest "
+                  "would erase the only evidence of what is missing.")
+            print(f"Nothing restores a lost event. The last checkpoint is under {path.parent / 'snapshots'}; "
+                  "if the loss is understood, record it:")
+            print(f"{bin_cmd()} verify-state --ack-loss --note \"<what was lost and why>\"")
             return 1
         flow.pop("digest", None)
         save_flow(path, flow, action="verify.repair", detail={"problems": problems}, by=actor(opts))
         print(f"Repaired: re-stamped the digest at seq={flow.get('seq')} (this does not restore a lost log)")
         return 0
-    print(f"Fix: {bin_cmd()} verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
+    if live:
+        print("Fix: the event log cannot be rebuilt. Check "
+              f"{path.parent / 'snapshots'} for the last checkpoint; if the loss is understood and "
+              "cannot be undone, record it:")
+        print(f"  {bin_cmd()} verify-state --ack-loss --note \"<what was lost and why>\"")
+    else:
+        print(f"Fix: {bin_cmd()} verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
     return 1
 
 

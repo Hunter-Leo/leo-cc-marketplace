@@ -162,7 +162,7 @@ Unit states: `pending → in_progress → for_review → approved → merged →
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" grant approve|revoke|list …` | grants are one-time and expire (`--ttl-minutes`, default 15) |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" await --unit <U-ID> --until <state> [--timeout <s>]` | blocks inside one call until a unit reaches a state (cap 110s); replaces sleep-polling |
 | `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" lease acquire|renew|release|list [--session <id>]` | while a lease is live, every mutating verb — `claim`/`release`/`recover`/`transition`/`add-unit`/`unit *`/`reopen`/`set`/`checkpoint`/`scope grant|revoke`/`grant approve|revoke` — is refused to another session; pass `--session <id>` or set `LEO_SESSION_ID` |
-| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" verify-state [--repair]` | checks `seq`/`digest`; reports or re-stamps a hand-edited `flow.json` |
+| `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" verify-state [--repair \| --ack-loss --note <text>]` | checks that `flow.json` and `events.jsonl` tell the same story; `--repair` re-stamps a hand-edited digest but refuses when events are missing, and `--ack-loss` records a loss that cannot be undone (a later loss is still reported) |
 
 ## Branch authority
 
@@ -184,7 +184,7 @@ A refusal always names the next step: a command you can run as printed when the 
 
 `git push --all|--mirror|--branches` is refused outright — one tier cannot describe a push of every branch. Push the branch you mean. A push whose target cannot be resolved statically (`$BRANCH`, `$(…)`, backticks, `xargs -I{}`/`-I@`/`-I%`) is refused rather than guessed: write the branch literally.
 
-The guard reads a Bash block command by command — newlines, `;`, `&&`, `||`, pipes, sub-shells, `{ …; }`, `if …; then …; fi`, `!` and the `cd`/`pushd`/`-C` in front of a command all count. A heredoc body is scanned as if it ran. It is a tripwire, not a sandbox: deliberate obfuscation can still get past it.
+The guard reads a Bash block the way the shell does: newlines, `;`, `&&`, `||`, pipes, sub-shells, `{ …; }`, `if …; then …; fi`, `!`, comments, `$( )`, backticks, `<( )` and the `cd`/`pushd`/`-C` in front of a command all count. A heredoc body is read as commands when the line it feeds runs a program (`bash <<EOF`), and ignored as data otherwise (`cat <<EOF`). Anything it cannot read — `xargs -I`, nested substitutions, unbalanced quotes — is refused, never assumed harmless. It is a tripwire, not a sandbox: deliberate obfuscation can still get past it.
 
 Key constraints:
 
