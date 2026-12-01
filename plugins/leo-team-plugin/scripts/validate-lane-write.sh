@@ -418,110 +418,6 @@ OPAQUE = "__LEO_OPAQUE__"
 SUBST = "LEOSUBST"
 
 
-def _heredoc_delims(line):
-    """`<<EOF` / `<<-'EOF'` declared on this line, quote-aware."""
-    found = []
-    quote = None
-    i = 0
-    while i < len(line):
-        ch = line[i]
-        if quote:
-            if ch == "\\" and quote == '"':
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in "'\"":
-            quote = ch
-            i += 1
-            continue
-        if ch == "\\":
-            i += 2
-            continue
-        if line.startswith("<<<", i):
-            i += 3
-            continue
-        if line.startswith("<<", i):
-            j = i + 2
-            strip_tabs = False
-            if j < len(line) and line[j] == "-":
-                strip_tabs = True
-                j += 1
-            while j < len(line) and line[j] in " \t":
-                j += 1
-            delim = []
-            inner_quote = None
-            while j < len(line):
-                ch = line[j]
-                if inner_quote:
-                    if ch == inner_quote:
-                        inner_quote = None
-                    else:
-                        delim.append(ch)
-                elif ch in "'\"":
-                    inner_quote = ch
-                elif ch in " \t;&|<>()":
-                    break
-                elif ch == "\\":
-                    j += 1
-                    if j < len(line):
-                        delim.append(line[j])
-                else:
-                    delim.append(ch)
-                j += 1
-            if delim:
-                found.append(("".join(delim), strip_tabs))
-            i = j
-            continue
-        i += 1
-    return found
-
-
-def _runs_program(line):
-    """A heredoc body is data for `cat` and a script for `bash`."""
-    try:
-        tokens = shlex.split(line, comments=False)
-    except ValueError:
-        tokens = line.split()
-    return any(os.path.basename(token) in INTERPRETERS or os.path.basename(token) in CODE_RUNNERS
-               for token in tokens)
-
-
-def _strip_heredocs(command):
-    """Cut heredoc bodies out; keep the ones something would execute.
-
-    Scanning bodies unconditionally (the v0.4.0 behaviour) meant an apostrophe
-    in prose — `it's` — looked like an unterminated quote and disabled the whole
-    guard; dropping them unconditionally would let `bash <<EOF` run a push.
-    So a body is a command only when the line feeding it runs a program.
-    """
-    lines = command.split("\n")
-    kept = []
-    bodies = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        i += 1
-        kept.append(line)
-        for delim, strip_tabs in _heredoc_delims(line):
-            body = []
-            closed = False
-            while i < len(lines):
-                candidate = lines[i]
-                i += 1
-                if (candidate.lstrip("\t") if strip_tabs else candidate) == delim:
-                    closed = True
-                    break
-                body.append(candidate)
-            if not closed:
-                kept.append("LEOUNCLOSED")
-            elif body and _runs_program(line):
-                bodies.append("\n".join(body))
-    return "\n".join(kept), bodies
-
-
 def _strip_comment(line):
     """`#` starts a comment only at a word boundary, as in bash: `a#b` is data."""
     quote = None
@@ -547,6 +443,136 @@ def _strip_comment(line):
             return line[:i]
         i += 1
     return line
+
+
+def _heredoc_delims(line):
+    """`<<EOF` declarations on this line, as (delimiter, strip-tabs, text-before).
+
+    The text before the operator matters: `bash<<EOF` executes its body even
+    though the token has no spaces, and `$((1<<2))` is arithmetic, not a
+    heredoc. Inside `$(( ))` nothing is a redirection.
+    """
+    found = []
+    quote = None
+    arith = 0
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if line.startswith("$((", i):
+            arith += 1
+            i += 3
+            continue
+        if arith:
+            if line.startswith("))", i):
+                arith -= 1
+                i += 2
+                continue
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+            continue
+        if line.startswith("<<<", i):
+            i += 3
+            continue
+        if line.startswith("<<", i):
+            j = i + 2
+            strip_tabs = False
+            if j < len(line) and line[j] == "-":
+                strip_tabs = True
+                j += 1
+            while j < len(line) and line[j] in " \t":
+                j += 1
+            delim = []
+            inner_quote = None
+            while j < len(line):
+                ch2 = line[j]
+                if inner_quote:
+                    if ch2 == inner_quote:
+                        inner_quote = None
+                    else:
+                        delim.append(ch2)
+                elif ch2 in "'\"":
+                    inner_quote = ch2
+                elif ch2 in " \t;&|<>()":
+                    break
+                elif ch2 == "\\":
+                    j += 1
+                    if j < len(line):
+                        delim.append(line[j])
+                else:
+                    delim.append(ch2)
+                j += 1
+            if delim:
+                found.append(("".join(delim), strip_tabs, line[:i]))
+            i = j
+            continue
+        i += 1
+    return found
+
+
+def _runs_program(line):
+    """Would this line execute the heredoc body?
+
+    `cat <<EOF` is data; `bash<<EOF`, `env bash<<EOF`, `X=1 bash<<EOF` and
+    `cat <<EOF | bash` are code. Only the command position of each pipeline
+    segment decides, so `grep bash <<EOF` or a word in a comment cannot flip it.
+    """
+    for segment in re.split(r"\|\||&&|[;|&]", _strip_comment(line)):
+        words = [w for w in re.split(r"[\s(){}]+", segment) if w]
+        k = _skip_prefix(words)
+        if k >= len(words):
+            continue
+        head = words[k].split("<<")[0] or words[k]
+        head = os.path.basename(head)
+        if head in INTERPRETERS or head in CODE_RUNNERS or head.startswith("$"):
+            return True
+    return False
+
+
+def _strip_heredocs(command):
+    """Cut heredoc bodies out; keep the ones something would execute.
+
+    Scanning bodies unconditionally (the v0.4.0 behaviour) meant an apostrophe
+    in prose — `it's` — looked like an unterminated quote and disabled the whole
+    guard; dropping them unconditionally would let `bash <<EOF` run a push.
+    So a body is a command only when the line feeding it runs a program.
+    """
+    lines = command.split("\n")
+    kept = []
+    bodies = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        kept.append(line)
+        for delim, strip_tabs, prefix in _heredoc_delims(line):
+            body = []
+            closed = False
+            while i < len(lines):
+                candidate = lines[i]
+                i += 1
+                if (candidate.lstrip("\t") if strip_tabs else candidate) == delim:
+                    closed = True
+                    break
+                body.append(candidate)
+            if not closed:
+                kept.append("LEOUNCLOSED")
+            elif body and _runs_program(line):
+                bodies.append("\n".join(body))
+    return "\n".join(kept), bodies
 
 
 def _split_newlines(command):
@@ -596,16 +622,18 @@ def _extract_substitutions(text):
     while i < len(text):
         ch = text[i]
         if quote:
-            out.append(ch)
-            if ch == "\\" and quote == '"' and i + 1 < len(text):
-                out.append(text[i + 1])
-                i += 2
+            # bash still runs $( ) and backticks inside double quotes
+            if not (quote == '"' and (text.startswith("$(", i) or ch == "`")):
+                out.append(ch)
+                if ch == "\\" and quote == '"' and i + 1 < len(text):
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
                 continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in "'\"":
+        elif ch in "'\"":
             quote = ch
             out.append(ch)
             i += 1
@@ -613,6 +641,22 @@ def _extract_substitutions(text):
         if ch == "\\" and i + 1 < len(text):
             out.append(text[i:i + 2])
             i += 2
+            continue
+        if text.startswith("$((", i):
+            depth = 2
+            j = i + 2
+            while j < len(text) and depth:
+                if text.startswith("((", j):
+                    depth += 1
+                    j += 2
+                    continue
+                if text.startswith("))", j):
+                    depth -= 1
+                    j += 2
+                    continue
+                j += 1
+            out.append(text[i:j])
+            i = j
             continue
         if text.startswith("$(", i) or text.startswith("<(", i) or text.startswith(">(", i):
             depth = 1

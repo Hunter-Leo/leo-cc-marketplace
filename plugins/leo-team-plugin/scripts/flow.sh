@@ -255,6 +255,13 @@ def require_open(flow, action):
              f"round to continue: {bin_cmd()} reopen --unit <U-ID> --reason \"<why>\" --force true")
 
 
+def session_hint(flow):
+    """` --session <id>` when a lease is live, so a printed hint runs as printed."""
+    lease = flow.get("lease") or {}
+    holder = lease.get("session") if lease else ""
+    return f" --session {holder}" if holder else ""
+
+
 def caller_session(opts):
     return opts.get("session", "").strip() or os.environ.get("LEO_SESSION_ID", "").strip()
 
@@ -1069,7 +1076,7 @@ def cmd_grant_revoke(args):
     grant_id = require(opts, "id")
     by = actor(opts)
     path, flow = load_flow()
-    require_lease(flow, opts, "approving a grant")
+    require_lease(flow, opts, "revoking a grant")
     auth = load_authority(path)
     grant = next((g for g in auth["grants"] if g.get("id") == grant_id), None)
     if grant is None:
@@ -1240,6 +1247,7 @@ def cmd_verify_state(args):
 
     events_file = path.parent / "events.jsonl"
     seqs = set()
+    ack_seqs = set()
     event_count = 0
     if events_file.is_file():
         try:
@@ -1249,21 +1257,20 @@ def cmd_verify_state(args):
                     continue
                 event_count += 1
                 try:
-                    seqs.add(int(json.loads(line).get("seq", 0)))
+                    event = json.loads(line)
+                    seqs.add(int(event.get("seq", 0)))
+                    if event.get("action") == "verify.ack_loss":
+                        ack_seqs.update(int(n) for n in (event.get("detail") or {}).get("missing") or [])
                 except (json.JSONDecodeError, ValueError, TypeError):
                     problems.append("events.jsonl contains an unreadable line")
         except OSError as exc:
             problems.append(f"cannot read events.jsonl: {exc}")
     current_seq = int(flow.get("seq", 0))
-    ack_upto = 0
-    for ack in flow.get("state_loss_acks") or []:
-        try:
-            ack_upto = max(ack_upto, int(ack.get("missing_upto", 0) or 0))
-        except (ValueError, TypeError):
-            continue
     missing = [n for n in range(1, current_seq + 1) if n not in seqs]
-    acked = [n for n in missing if n <= ack_upto]
-    live = [n for n in missing if n > ack_upto]
+    # An acknowledgement counts only if the event log records it: a hand-written
+    # state_loss_acks in flow.json is exactly the edit verify-state exists to catch.
+    acked = [n for n in missing if n in ack_seqs]
+    live = [n for n in missing if n not in ack_seqs]
     ahead = [n for n in seqs if n > current_seq]
     if ahead:
         problems.append(f"events.jsonl has seq {_seq_ranges(ahead)} beyond flow.json seq={current_seq}: "
@@ -1290,7 +1297,7 @@ def cmd_verify_state(args):
         require_lease(flow, opts, "acknowledging a lost event log")
         flow.setdefault("state_loss_acks", []).append(
             {"ts": now_dt().strftime("%Y-%m-%dT%H:%M:%SZ"), "note": note,
-             "missing_upto": max(live), "missing": live, "by": actor(opts)})
+             "missing": live, "by": actor(opts)})
         save_flow(path, flow, action="verify.ack_loss", detail={"missing": live}, by=actor(opts))
         print(f"Acknowledged: seq {_seq_ranges(live)} is lost and cannot be rebuilt. "
               "verify-state will report it as acknowledged, not as OK.")
@@ -1311,7 +1318,8 @@ def cmd_verify_state(args):
                   "would erase the only evidence of what is missing.")
             print(f"Nothing restores a lost event. The last checkpoint is under {path.parent / 'snapshots'}; "
                   "if the loss is understood, record it:")
-            print(f"{bin_cmd()} verify-state --ack-loss --note \"<what was lost and why>\"")
+            print(f"{bin_cmd()} verify-state --ack-loss{session_hint(flow)} "
+                  f"--note \"<what was lost and why>\"")
             return 1
         flow.pop("digest", None)
         save_flow(path, flow, action="verify.repair", detail={"problems": problems}, by=actor(opts))
@@ -1321,7 +1329,8 @@ def cmd_verify_state(args):
         print("Fix: the event log cannot be rebuilt. Check "
               f"{path.parent / 'snapshots'} for the last checkpoint; if the loss is understood and "
               "cannot be undone, record it:")
-        print(f"  {bin_cmd()} verify-state --ack-loss --note \"<what was lost and why>\"")
+        print(f"  {bin_cmd()} verify-state --ack-loss{session_hint(flow)} "
+              f"--note \"<what was lost and why>\"")
     else:
         print(f"Fix: {bin_cmd()} verify-state --repair   (re-stamps the digest; the event log keeps this finding)")
     return 1

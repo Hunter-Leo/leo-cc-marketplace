@@ -689,6 +689,108 @@ has "T56 a one-time grant is spent" "permissionDecision" "$OUT"
 OUT=$(run_hook "$R" --bash "$(bash_payload 'git push origin feat/300-demo')")
 absent "T56 work branch pushes without asking" "permissionDecision" "$OUT"
 
+# ------------------------------------------------------------------ T57
+say "T57 a heredoc body is code whenever a shell consumes it"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in "$(printf 'bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'env bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'X=1 bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf '/bin/bash<<EOF\ngit push origin main\nEOF')" \
+           "$(printf '$SHELL <<EOF\ngit push origin main\nEOF')" \
+           "$(printf 'cat <<EOF | bash\ngit push origin main\nEOF')"; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T57 denied: $(printf '%s' "$CMD" | head -1)" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'cat <<EOF\ngit push origin main is prose\nEOF')")")
+absent "T57 a data heredoc passes" "permissionDecision" "$OUT"
+OUT=$(run_hook "$R" --bash "$(bash_payload "$(printf 'cat <<EOF # bash\ngit push origin main is prose\nEOF')")")
+absent "T57 a word in a comment does not make a body executable" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T58
+say "T58 bash runs capture expressions inside double quotes"
+R=$(new_repo); bootstrap "$R" executing
+( cd "$R" && git checkout -q -B main )
+for CMD in 'out="$(git push origin main 2>&1)"' 'echo "$(git push origin main)"' \
+           'cat <<< "$(git push origin main)"' 'out=`git push origin main`'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  has "T58 denied: $CMD" "permissionDecision" "$OUT"
+done
+OUT=$(run_hook "$R" --bash "$(bash_payload 'out=$(git status)')")
+absent "T58 a harmless capture passes" "permissionDecision" "$OUT"
+
+# ------------------------------------------------------------------ T59
+say "T59 arithmetic is not a heredoc"
+R=$(new_repo); bootstrap "$R" executing
+for CMD in 'echo $((1<<2))' 'x=$((1<<2))'; do
+  OUT=$(run_hook "$R" --bash "$(bash_payload "$CMD")")
+  absent "T59 passes: $CMD" "permissionDecision" "$OUT"
+done
+
+# ------------------------------------------------------------------ T60
+say "T60 an acknowledgement is only real when the log records it"
+R=$(new_repo); bootstrap "$R" executing
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-1]) + "\n")
+PY
+flow "$R" verify-state --ack-loss --note "tail lost while testing" >/dev/null
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[1:]) + "\n")
+PY
+OUT=$(flow "$R" verify-state); ST=$?
+has "T60 a loss below the acked ceiling is reported" "is missing seq" "$OUT"
+has "T60 exits 1" "exit=1" "exit=$ST"
+
+R=$(new_repo); bootstrap "$R" executing
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-2]) + "\n")
+PY
+python3 - "$R/.team/300-demo/flow.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["state_loss_acks"] = [{"missing": [4, 5], "note": "forged"}]
+json.dump(d, open(p, "w"), indent=2)
+PY
+flow "$R" verify-state --repair >/dev/null 2>&1
+OUT=$(flow "$R" verify-state); ST=$?
+has "T60 a forged ack does not survive a repair" "is missing seq" "$OUT"
+has "T60 forged ack exits 1" "exit=1" "exit=$ST"
+
+# ------------------------------------------------------------------ T61
+say "T61 grant refusals name their own verb"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" grant request --scope push --branch main >/dev/null
+flow "$R" lease acquire --session S1 >/dev/null
+OUT=$(flow "$R" grant revoke --id G-001 --session S2 2>&1)
+has "T61 revoke says revoking" "revoking a grant" "$OUT"
+OUT=$(flow "$R" grant approve --id G-001 --evidence x --session S2 2>&1)
+has "T61 approve says approving" "approving a grant" "$OUT"
+
+# ------------------------------------------------------------------ T62
+say "T62 the ack hint runs as printed under a lease"
+R=$(new_repo); bootstrap "$R" executing
+flow "$R" lease acquire --session S9 >/dev/null
+python3 - "$R/.team/300-demo/events.jsonl" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join(lines[:-1]) + "\n")
+PY
+HINT=$(flow "$R" verify-state 2>&1 | tail -1 | sed 's/^  //')
+has "T62 hint carries the session" "--session S9" "$HINT"
+OUT=$( cd "$R" && eval "$HINT" 2>&1 )
+has "T62 hint runs as printed" "Acknowledged" "$OUT"
+
 say ""
 say "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -gt 0 ]; then
