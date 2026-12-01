@@ -139,7 +139,9 @@ copying.
 
 Signing prints the complete intent map (goal, non-goals, acceptance, scope,
 requirements, Work Orders, budget, integration/science policy, snapshot, next
-action). Keep it visible when moving to execution: it is the contract the run is
+action) and writes `<run>/L3-intent/intent.html`. Give the human the printed
+`file://` link; if the harness has a browser view tool, open that URI with it.
+Keep the map visible when moving to execution: it is the contract the run is
 held to, not a status line.
 
 Stop and ask the human only on: irreversible / out_of_scope / spec_ambiguous.

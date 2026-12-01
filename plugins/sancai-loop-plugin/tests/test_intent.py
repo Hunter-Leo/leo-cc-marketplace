@@ -315,6 +315,19 @@ class IntentAlignmentTest(unittest.TestCase):
         self.assertIn("Sancai intent", signed.stdout)
         self.assertIn("ACCEPTANCE", signed.stdout)
         self.assertIn("NEXT: transition --to executing", signed.stdout)
+        self.assertIn("intent html:", signed.stdout)
+        self.assertIn("file://", signed.stdout)
+        brief = pathlib.Path(
+            self.tmp, ".sancai", "runs", "001-intent", "L3-intent", "intent.html"
+        )
+        self.assertTrue(brief.is_file())
+        brief.unlink()
+        regen = self.run_script(
+            "sancai_state.py", "brief", "--run", "001-intent", check=True
+        )
+        self.assertIn("intent html:", regen.stdout)
+        self.assertIn("file://", regen.stdout)
+        self.assertTrue(brief.is_file())
         proc = self.run_script(
             "sancai_intent.py", "record", "--run", "001-intent",
             "--status", "aligned", "--answers", "changed", "--session-id", "s1",

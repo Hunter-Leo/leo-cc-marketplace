@@ -380,6 +380,19 @@ def cmd_init(args):
     print(f"initialized {args.run} at {rd}")
 
 
+def _print_brief(root, run, data, intent, snapshot=None):
+    """Print the HTML path/link and the terminal map; never fail a signature."""
+    try:
+        path = sancai_brief.write_html(root, run, data, intent, snapshot)
+    except OSError as exc:
+        print(f"warning: could not write the intent html: {exc}", file=sys.stderr)
+    else:
+        print(f"intent html: {path}")
+        print(f"open: {sancai_brief.html_uri(path)}")
+    print()
+    print(sancai_brief.render(root, run, data, intent, snapshot))
+
+
 def cmd_sign(args):
     root = find_root()
     run = resolve_run(root, args)
@@ -440,8 +453,7 @@ def cmd_sign(args):
         "latency_seconds": latency,
     })
     print(f"signed {run} at {snapshot}")
-    print()
-    print(sancai_brief.render(root, run, data, intent, snapshot))
+    _print_brief(root, run, data, intent, snapshot)
 
 
 def cmd_record_intent(args):
@@ -503,8 +515,19 @@ def cmd_record_intent(args):
         "latency_seconds": latency,
     })
     print(f"signed {run} at {snapshot} (interactive)")
+    _print_brief(root, run, data, intent, snapshot)
+
+
+def cmd_brief(args):
+    root = find_root()
+    run = resolve_run(root, args)
+    _, data = load_run(root, run)
+    intent = load(paths.intent_path(root, run, data))
+    path = sancai_brief.write_html(root, run, data, intent)
+    print(f"intent html: {path}")
+    print(f"open: {sancai_brief.html_uri(path)}")
     print()
-    print(sancai_brief.render(root, run, data, intent, snapshot))
+    print(sancai_brief.render(root, run, data, intent))
 
 
 def cmd_status(args):
@@ -655,8 +678,7 @@ def cmd_transition(args):
     append_event(root, run, "run_transition", {"from": cur, "to": nxt})
     print(f"{run}: {cur} -> {nxt}")
     if nxt == "executing" and cur == "planning" and not data.get("intent_brief_shown_at"):
-        print()
-        print(sancai_brief.render(root, run, data, intent, snapshot=None))
+        _print_brief(root, run, data, intent)
 
 
 def cmd_add_wo(args):
@@ -1204,6 +1226,8 @@ def main():
     p = sub.add_parser("activate"); p.add_argument("--run", required=True); p.set_defaults(func=cmd_activate)
 
     p = sub.add_parser("status"); p.add_argument("--run"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("brief"); p.add_argument("--run"); p.set_defaults(func=cmd_brief)
 
     p = sub.add_parser("transition"); p.add_argument("--run"); p.add_argument("--to", required=True); p.set_defaults(func=cmd_transition)
 

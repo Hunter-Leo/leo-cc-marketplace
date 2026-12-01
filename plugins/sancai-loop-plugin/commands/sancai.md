@@ -402,12 +402,18 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" sign \
 `sancai_human.py sign` remains the T4/terminal-only path when the repository
 requires a real TTY process.
 
-On success, `sign` and `record-intent` print a deterministic intent map: goal,
+On success, `sign` and `record-intent` write
+`<run>/L3-intent/intent.html` and print a deterministic intent map: goal,
 non-goals, acceptance commands and expected results, owned scope, selected
 requirements, work orders with their file/requirement bindings, budget,
 integration/science policy, open questions, the signed snapshot, and the next
-command. Show that map to the human; do not replace it with a prose summary or
-skip straight to `claim`.
+command. The command also prints the absolute HTML path and its `file://` URI.
+
+Show the map to the human and give them the HTML link. If the harness has a
+browser/view tool, open the URI with it; otherwise show the `file://` link for
+the human to click. Do not replace the map with a prose summary or skip straight
+to `claim`. The same file can be regenerated at any time with
+`sancai_state.py brief --run <run>`.
 
 ### 5. Run the loop automatically
 
