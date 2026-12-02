@@ -53,11 +53,23 @@ def sanitize(text, limit=200):
     return value
 
 
+_SECRET_KEY = re.compile(
+    r"(?i)(token|secret|password|passwd|api[-_]?key|authorization)"
+)
+
+
 def _sanitize_value(value, limit=300):
     if isinstance(value, str):
         return sanitize(value, limit)
     if isinstance(value, dict):
-        return {key: _sanitize_value(item, limit) for key, item in value.items()}
+        return {
+            key: (
+                "<redacted>"
+                if _SECRET_KEY.search(str(key))
+                else _sanitize_value(item, limit)
+            )
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
         return [_sanitize_value(item, limit) for item in value]
     return value

@@ -36,7 +36,11 @@ class AdvisoryEventTest(unittest.TestCase):
             self.root, None, advisory.CAUTION, "test.policy",
             "token=abc123 should not leak",
             command="git push https://user:pw@example.com/repo?token=abc123",
-            meta={"action": "git push https://x-token:SUPERSECRET@github.com/o/r"},
+            meta={
+                "action": "git push https://x-token:SUPERSECRET@github.com/o/r",
+                "token": "BARE_TOKEN_VALUE",
+                "nested": {"password": "BARE_PASSWORD_VALUE"},
+            },
             would_have_blocked=True,
         ))
         rows = advisory.events(self.root)
@@ -45,6 +49,8 @@ class AdvisoryEventTest(unittest.TestCase):
         self.assertIn("<redacted>", rows[0]["command"])
         self.assertNotIn("abc123", rows[0]["reason"])
         self.assertNotIn("SUPERSECRET", json.dumps(rows[0]))
+        self.assertNotIn("BARE_TOKEN_VALUE", json.dumps(rows[0]))
+        self.assertNotIn("BARE_PASSWORD_VALUE", json.dumps(rows[0]))
         self.assertNotIn("user:pw@", json.dumps(rows[0]))
         self.assertNotIn("ghp_TOKEN", advisory.sanitize("https://ghp_TOKEN@github.com/o/r"))
         counts = advisory.counts(self.root)
@@ -75,6 +81,10 @@ class AdvisoryEventTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("Traceback", proc.stderr)
+        rows = advisory.events(self.root, "r1")
+        self.assertEqual(
+            sum(row["policy_id"] == "state.missing_intent" for row in rows), 1
+        )
 
     def test_strict_flag(self):
         old = os.environ.pop("SANCAI_STRICT", None)

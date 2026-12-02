@@ -278,8 +278,7 @@ grep -R -n '"deny"\|"ask"\|"block"' plugins/sancai-loop-plugin/scripts/sancai_ho
 ### 3.3 `sancai_state.py`
 
 - [ ] 新增 `--force`：`sign`、`record-intent`、`accept`、`transition`、`claim`、`wo-transition`、`budget-grant`。
-- [ ] 新增 `--repair`：`status`、`transition`、`accept`。
-- [ ] 策略性 `sys.exit` 改为可视化错误 + `--force` / `--repair`。
+- [ ] 策略性 `sys.exit` 改为可视化错误 + `--force`。
 - [ ] `cmd_sign`：card 可选；human round 只记录；TTY 只在 `SANCAI_REQUIRE_TTY_SIGN=1` 要求。
 - [ ] `cmd_transition`：
   - 非法转换：默认报错 + `--force`；

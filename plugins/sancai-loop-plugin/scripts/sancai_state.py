@@ -972,7 +972,7 @@ def _all_findings(root, run):
     return findings
 
 
-def accept_payload(root, run, data):
+def accept_payload(root, run, data, intent=None):
     """Mirror sancai_card._accept_payload for card binding."""
     wos = {wid: wo.get("state") for wid, wo in data.get("work_orders", {}).items()}
     gate_results = {}
@@ -981,7 +981,8 @@ def accept_payload(root, run, data):
         if os.path.isfile(gate_path):
             gate_results[wid] = load(gate_path).get("result")
     findings = _all_findings(root, run)
-    intent = load_intent(root, run, data)
+    if intent is None:
+        intent = load_intent(root, run, data)
     try:
         effect_sha = closeout.closeout_sha(
             closeout.base_plan(root, run, data, intent)
@@ -1055,7 +1056,7 @@ def cmd_accept(args):
         coverage[req_id] = covered
     warn(data["state"] == "reviewing", f"run must be reviewing, currently {data['state']}", "accept.state")
     ctl = control.control_of(data)
-    expected = accept_payload(root, run, data)
+    expected = accept_payload(root, run, data, intent)
     wos = data.get("work_orders", {})
     warn(
         bool(wos) and all(wo.get("state") in ("verified", "merged") for wo in wos.values()),
