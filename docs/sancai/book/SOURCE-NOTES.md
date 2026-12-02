@@ -4,7 +4,7 @@
 >
 > **v0.13 更新（2026-11-30）**：卡片与 token 的 HMAC/secret 已全部移除；卡片只做完整性哈希与单次消费，verifier token 只存 token 哈希并带 TTL。下文凡出现 `SANCAI_SECRET`/HMAC 的段落均为 v0.12 历史记录，当前实现以本节与代码为准。
 >
-> 基线：分支 `main`，插件版本 `0.12.0-rc.2`，仓库 `/Users/leoluo/Documents/code/leo-cc-marketplace`。
+> 基线：分支 `main`，插件版本 `0.12.0-rc.3`，仓库 `/Users/leoluo/Documents/code/leo-cc-marketplace`。
 > 调查日期：2026-11-28。若代码与旧设计文档冲突，以代码为准，并在第 8 节标注。
 >
 > 置信标签：`[code-verified]` 读当前代码或运行命令确认；`[doc-verified]` 文档明示但未逐行对照代码；`[inferred]` 由代码结构合理推断；`[needs-check]` 值得作者或审稿人再确认。
@@ -15,7 +15,7 @@
 
 - 仓库：`/Users/leoluo/Documents/code/leo-cc-marketplace`。当前分支 `main`，跟踪 `origin/main`；插件代码与设计书均已提交。`[code-verified]`
 - 插件：`plugins/sancai-loop-plugin`，plugin id `sancai-loop-plugin`，命令入口 `/sancai`，运行时状态在 `.sancai/`。`[code-verified]`
-- 版本：`plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 为 `0.12.0-rc.2`；根 `.claude-plugin/marketplace.json` 中 sancai 条目同为 `0.12.0-rc.2`。`[code-verified]`
+- 版本：`plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 为 `0.12.0-rc.3`；根 `.claude-plugin/marketplace.json` 中 sancai 条目同为 `0.12.0-rc.3`。`[code-verified]`
 - 插件结构：`agents/`（6 个角色卡）、`commands/sancai.md`、`hooks/hooks.json`、`skills/sancai-loop/SKILL.md`、`references/*.md`、`scripts/*.py`、`tests/`、`evals/`。`[code-verified]`
 
 ### 1.1 明确提供的能力
@@ -612,7 +612,7 @@ Bash 策略要点：
     - `docs/sancai/design/requirements-management.md` 写 “Implemented v0.10.0-rc.8”，文末版本也是 `0.10.0-rc.8`。
     - `docs/sancai/design/test-governance-design.md` 写 “Implemented 0.11.0-rc.1”。
     - `docs/sancai/design/v0.11-reliability-design.md` 写 “Draft v0.11”，并称当前实现是 `0.10.0-rc.8`。
-    - 当前插件是 `0.12.0-rc.2`。内容可能仍适用，但状态头会误导作者。
+    - 当前插件是 `0.12.0-rc.3`。内容可能仍适用，但状态头会误导作者。
 
 12. **README 的测试命令与本次验证方式不同** — `[ambiguous]`
     - README 写 `python3 -m unittest discover ...`；本次用 `python3 -m pytest tests -q` 通过 204 项。
@@ -651,7 +651,7 @@ Bash 策略要点：
 
 | # | Claim | Evidence | Tag |
 |---|---|---|---|
-| C01 | 当前插件版本是 `0.12.0-rc.2`，marketplace 条目一致。 | `plugins/sancai-loop-plugin/.claude-plugin/plugin.json`; `.claude-plugin/marketplace.json` | [code-verified] |
+| C01 | 当前插件版本是 `0.12.0-rc.3`，marketplace 条目一致。 | `plugins/sancai-loop-plugin/.claude-plugin/plugin.json`; `.claude-plugin/marketplace.json` | [code-verified] |
 | C02 | 唯一人类入口是 `/sancai`，五个子命令：`start`、`approve`、`accept`、`status`、`abandon`。 | `plugins/sancai-loop-plugin/commands/sancai.md`; `README.md` | [code-verified] |
 | C03 | `run` 与 `check` 不是人类命令；H1 之后 PM 自动执行 add-wo → claim → executor → G0 → G3 → gate。 | `README.md`; `commands/sancai.md` | [doc-verified] |
 | C04 | MVP 是单仓库、单写者、串行；插件不使用 worktree。 | `README.md` “MVP scope” | [doc-verified] |
@@ -717,7 +717,7 @@ Bash 策略要点：
 
 > 对应 `docs/sancai/book/OUTLINE.md` §8（第 467–482 行）。以下为当前代码/文档证据；标 `[needs-check]` 的仍需主编或技术编辑拍板。
 
-1. **版本一致性** — 已确认一致：`docs/sancai/book/index.html:19`、`assets/book.js:8` 写 `v0.12.0-rc.2`；`plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 的 sancai 条目也都是 `0.12.0-rc.2`。`[code-verified]`
+1. **版本一致性** — 已确认一致：`docs/sancai/book/index.html:19`、`assets/book.js:8` 写 `v0.12.0-rc.3`；`plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 的 sancai 条目也都是 `0.12.0-rc.3`。`[code-verified]`
 2. **“四类人类判断” vs “三类 escalation trigger”** — 必须分开写。设计文档的四类是：价值/优先级歧义、不可逆/高爆炸、残余风险接受、权威扩张（`docs/sancai/design/first-principles-design.md:180-186`、`:359`）。当前 `sancai_escalate.py new --type` 只有三类：`irreversible`、`out_of_scope`、`spec_ambiguous`（`scripts/sancai_escalate.py` argparse）。映射建议：不可逆→`irreversible`；价值/优先级歧义→`spec_ambiguous`；权威扩张→`out_of_scope`；残余风险接受→H3 的 `waive:`/`defer:` disposition，不是 escalation 类型。`[code-verified]`
 3. **`reviewing → executing` 是否存在** — 存在。`scripts/sancai_state.py` `RUN_TRANSITIONS` 明列 `reviewing -> executing`；`cmd_transition` 要求存在失败的 integration attempt（`integration.load_evidence` 非空且 `success` 为假）。README 的状态机图未画这条边，书里可以画，但必须注明“仅 integration 失败回退”。`[code-verified]`
 4. **状态行格式与 schema 名** — 当前是 Sancai，不是 AITL。`scripts/sancai_hook.py::status_line` 输出 `Sancai {run} | {state} | {stage} | {progress} | next={action}`，有 open escalation 时追加 `| esc=...`；`scripts/sancai_graph.py::position` 的 `schema_version` 是 `"sancai.status.v1"`。`[code-verified]`

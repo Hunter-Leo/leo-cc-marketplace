@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0-rc.3] - 2026-12-02
+
 ### Added
 
 - Add the `sancai-handoff` skill for migrating a project from any prior
