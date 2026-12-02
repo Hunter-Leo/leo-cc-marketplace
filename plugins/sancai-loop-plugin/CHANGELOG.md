@@ -17,6 +17,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Every policy outcome is appended to
   `.sancai/runs/<run>/audit/events.jsonl` with a `policy_id`, `level`
   (`info` / `caution` / `strong`), `would_have_blocked`, and override flag.
+  Credentials in commands, reasons, paths, and metadata are masked before
+  they reach the audit log or a native prompt.
 - Cards, card codes, human-round dwell, verifier tokens, and native decision
   prompts are optional evidence. H1/H2/H3 decisions, requirement
   promote/accept/defer/reject, claim, transition, and accept may run directly;
@@ -24,8 +26,8 @@ follow [Semantic Versioning](https://semver.org/).
   enforcement.
 - H3 acceptance, gate checks, verifier independence, and finding blockers are
   advisories by default; `--ack-findings`, coverage, and disposition problems
-  are reported instead of refused. Data corruption still exits with a visual
-  repair path.
+  are reported instead of refused. Missing state files are reported and the
+  command continues with an empty value where possible.
 - H1 intent alignment, work-order `pending → verified` transitions, and claim
   state checks now record advisories by default; strict mode restores the
   previous exits.

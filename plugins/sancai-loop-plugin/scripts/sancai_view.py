@@ -147,7 +147,7 @@ def _advisory_lines(rows):
 def _error_lines(data):
     problem = data.get("problem") or data.get("message") or "Unknown problem"
     why = data.get("why") or "The harness could not safely interpret the current state."
-    nxt = data.get("next") or "Inspect the paths above, then retry with --repair or --force."
+    nxt = data.get("next") or "Inspect the paths above, then retry with --force."
     lines = []
     lines.extend(section("What happened", [problem]))
     lines.append("")

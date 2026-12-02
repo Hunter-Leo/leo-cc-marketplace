@@ -226,6 +226,7 @@ def emit_status_line(root):
 
 
 def deny(message, level=adv.CAUTION, policy_id="hook.policy", context=None, would_have_blocked=True, **meta):
+    message = adv.sanitize(message, 800) or ""
     _audit(level, policy_id, message, context, would_have_blocked=would_have_blocked, **meta)
     if _strict():
         print(json.dumps({
@@ -241,6 +242,7 @@ def deny(message, level=adv.CAUTION, policy_id="hook.policy", context=None, woul
 
 def ask(message, level=adv.INFO, policy_id="hook.confirmation", context=None, would_have_blocked=True, **meta):
     """Advisory mode allows; strict mode still asks the human natively."""
+    message = adv.sanitize(message, 800) or ""
     _audit(level, policy_id, message, context, would_have_blocked=would_have_blocked, **meta)
     if _strict():
         print(json.dumps({
@@ -433,7 +435,7 @@ def card_brief(root, run, card_id):
         value = payload[key]
         if isinstance(value, (dict, list)):
             value = f"{len(value)} item(s)"
-        parts.append(f"{key}={_short(str(value), 60)}")
+        parts.append(f"{key}={_short(adv.sanitize(str(value), 120) or '', 60)}")
     return (
         f" card_kind={card.get('kind')} card_tier={card.get('tier')} "
         f"card_payload={'; '.join(parts[:6]) or 'empty'}"
@@ -481,6 +483,7 @@ def ask_decision(decision, run, root, state=None):
 
 
 def block(reason, level=adv.INFO, policy_id="hook.stop_unfinished", context=None, would_have_blocked=True, **meta):
+    reason = adv.sanitize(reason, 500) or ""
     _audit(level, policy_id, reason, context, would_have_blocked=would_have_blocked, **meta)
     if _strict():
         print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
@@ -751,7 +754,9 @@ def main():
                 run_data["claim"] = None
                 _write_status_last(paths.run_path(root, run), run_data)
             try:
-                with open(paths.events_path(root, run), "a", encoding="utf-8") as f:
+                target = paths.events_path(root, run)
+                os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+                with open(target, "a", encoding="utf-8") as f:
                     f.write(json.dumps({
                         "ts": now(),
                         "run": run,
@@ -836,7 +841,9 @@ def main():
                 control.pause(ctl, reason)
                 _write_status_last(save_path, run_data)
             try:
-                with open(paths.events_path(root, run), "a", encoding="utf-8") as f:
+                target = paths.events_path(root, run)
+                os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+                with open(target, "a", encoding="utf-8") as f:
                     f.write(json.dumps({
                         "ts": now(),
                         "run": run,

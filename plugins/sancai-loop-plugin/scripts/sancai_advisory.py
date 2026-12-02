@@ -27,6 +27,9 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)(authorization:\s*bearer\s+)(\S+)"),
     re.compile(r"(?i)(https?://[^?\s]+)\?([^\s]+)"),
 )
+_URL_USERINFO = re.compile(
+    r"(?i)(\b[a-z][a-z0-9+.-]*://)([^/\s@]+)@"
+)
 
 
 def now():
@@ -44,8 +47,19 @@ def sanitize(text, limit=200):
     value = " ".join(str(text).split())
     for pattern in _SECRET_PATTERNS:
         value = pattern.sub(lambda m: m.group(1) + "=<redacted>", value)
+    value = _URL_USERINFO.sub(lambda m: m.group(1) + "<redacted>@", value)
     if len(value) > limit:
         value = value[: limit - 3] + "..."
+    return value
+
+
+def _sanitize_value(value, limit=300):
+    if isinstance(value, str):
+        return sanitize(value, limit)
+    if isinstance(value, dict):
+        return {key: _sanitize_value(item, limit) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_value(item, limit) for item in value]
     return value
 
 
@@ -89,12 +103,12 @@ def emit(
         "level": level,
         "policy_id": policy_id,
         "tool": tool,
-        "path": path,
+        "path": sanitize(path, 300),
         "command": sanitize(command),
-        "reason": " ".join(str(reason or "").split()),
+        "reason": sanitize(reason, 500) or "",
         "would_have_blocked": bool(would_have_blocked),
         "override": bool(override),
-        "meta": detail,
+        "meta": _sanitize_value(detail),
     }
     if strict:
         record["strict"] = True

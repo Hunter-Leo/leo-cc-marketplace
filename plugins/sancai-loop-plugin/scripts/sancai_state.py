@@ -281,6 +281,18 @@ def load(path):
         return json.load(f)
 
 
+def load_intent(root, run, data):
+    target = paths.intent_path(root, run, data)
+    if os.path.isfile(target):
+        return load(target)
+    advisory.emit(
+        root, run, advisory.STRONG, "state.missing_intent",
+        "intent.json is missing; continuing with an empty intent",
+        actor="harness", would_have_blocked=True,
+    )
+    return {}
+
+
 def save(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
@@ -311,7 +323,7 @@ def run_dir(root, run):
 
 def _signed_intent(root, run, data):
     try:
-        intent = load(paths.intent_path(root, run, data))
+        intent = load_intent(root, run, data)
     except (OSError, ValueError):
         return False
     return bool(intent.get("approval"))
@@ -561,7 +573,7 @@ def cmd_brief(args):
     root = find_root()
     run = resolve_run(root, args)
     _, data = load_run(root, run)
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     path = sancai_brief.write_html(root, run, data, intent)
     print(f"intent html: {path}")
     print(f"open: {sancai_brief.html_uri(path)}")
@@ -644,13 +656,13 @@ def cmd_transition(args):
             return
         if advisory.is_strict() and not getattr(args, "force", False):
             sys.exit(message)
-        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True)
+        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True, override=bool(getattr(args, "force", False)))
 
     cur, nxt = data["state"], args.to
     warn(nxt != "accepted", "use accept to accept a run; transition cannot set accepted", "transition.accepted")
     warn(nxt != "abandoned", "use abandon to abandon a run; transition cannot set abandoned", "transition.abandoned")
     warn(nxt in RUN_TRANSITIONS.get(cur, set()), f"illegal run transition: {cur} -> {nxt}", "transition.illegal", advisory.STRONG)
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     if nxt == "executing":
         validate_intent(intent, root, run)
         require_signed_intent(run, intent)
@@ -711,7 +723,7 @@ def cmd_add_wo(args):
     require_control(root, run, path, data, "add a work order")
     if args.id in data["work_orders"]:
         sys.exit(f"work order already exists: {args.id}")
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     selected = intent.get("requirements") or []
     req = args.req
     is_integration = bool(getattr(args, "integration", False))
@@ -778,7 +790,7 @@ def cmd_claim(args):
             return
         if advisory.is_strict() and not getattr(args, "force", False):
             sys.exit(message)
-        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True)
+        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True, override=bool(getattr(args, "force", False)))
 
     warn(data.get("state") == "executing", f"claiming while run is {data.get('state')}", "claim.state", advisory.STRONG)
     if data.get("claim"):
@@ -797,7 +809,7 @@ def cmd_claim(args):
     if not wo:
         sys.exit(f"work order not found: {args.wo}")
     warn(wo["state"] in ("pending", "changes_requested", "blocked"), f"work order {args.wo} is {wo['state']}, not usually claimable", "claim.wo_state")
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
     ok, reason = control.consume_attempt(ctl, budget, wo)
@@ -857,7 +869,7 @@ def cmd_wo_transition(args):
     def warn(condition, message, policy_id, level=advisory.CAUTION):
         if condition:
             return
-        advisory.emit(root, run, level, policy_id, message, wo=args.wo, would_have_blocked=True)
+        advisory.emit(root, run, level, policy_id, message, wo=args.wo, would_have_blocked=True, override=bool(getattr(args, "force", False)))
         if advisory.is_strict():
             sys.exit(message)
 
@@ -969,7 +981,7 @@ def accept_payload(root, run, data):
         if os.path.isfile(gate_path):
             gate_results[wid] = load(gate_path).get("result")
     findings = _all_findings(root, run)
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     try:
         effect_sha = closeout.closeout_sha(
             closeout.base_plan(root, run, data, intent)
@@ -1019,14 +1031,18 @@ def cmd_accept(args):
     def warn(condition, message, policy_id, level=advisory.CAUTION):
         if condition:
             return
-        if advisory.is_strict():
+        if advisory.is_strict() and not getattr(args, "force", False):
             sys.exit(message)
         advisory.emit(
             root, run, level, policy_id, message,
             actor="harness", would_have_blocked=True,
+            override=bool(getattr(args, "force", False)),
         )
 
-    intent = load(paths.intent_path(root, run, data))
+    intent_file = paths.intent_path(root, run, data)
+    intent = load_intent(root, run, data)
+    if advisory.is_strict() and not os.path.isfile(intent_file):
+        sys.exit("intent.json is missing")
     selected = intent.get("requirements") or []
     wos = data.get("work_orders", {})
     coverage = {}
@@ -1246,7 +1262,7 @@ def cmd_budget_grant(args):
     run = resolve_run(root, args)
     path, data = load_run(root, run)
     require_nonterminal(data, "grant budget to")
-    intent = load(paths.intent_path(root, run, data))
+    intent = load_intent(root, run, data)
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
     if args.field not in budget:
@@ -1303,11 +1319,11 @@ def main():
 
     p = sub.add_parser("activate"); p.add_argument("--run", required=True); p.set_defaults(func=cmd_activate)
 
-    p = sub.add_parser("status"); p.add_argument("--run"); p.add_argument("--json", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_status)
+    p = sub.add_parser("status"); p.add_argument("--run"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("brief"); p.add_argument("--run"); p.set_defaults(func=cmd_brief)
 
-    p = sub.add_parser("transition"); p.add_argument("--run"); p.add_argument("--to", required=True); p.add_argument("--force", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_transition)
+    p = sub.add_parser("transition"); p.add_argument("--run"); p.add_argument("--to", required=True); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_transition)
 
     p = sub.add_parser("add-wo"); p.add_argument("--run"); p.add_argument("--id", required=True); p.add_argument("--files", required=True); p.add_argument("--req"); p.add_argument("--integration", action="store_true"); p.add_argument("--reversible", default="true"); p.add_argument("--blast-radius", default="low"); p.set_defaults(func=cmd_add_wo)
 
@@ -1325,7 +1341,7 @@ def main():
 
     p = sub.add_parser("progress"); p.add_argument("--run"); p.add_argument("--wo"); p.add_argument("--item", required=True); p.add_argument("--status", choices=["todo", "doing", "done", "blocked"], default="doing"); p.set_defaults(func=cmd_progress)
 
-    p = sub.add_parser("accept"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--card-id", default=""); p.add_argument("--card-code", default=""); p.add_argument("--ack-findings", action="store_true"); p.add_argument("--disposition", action="append", default=[]); p.add_argument("--force", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_accept)
+    p = sub.add_parser("accept"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--card-id", default=""); p.add_argument("--card-code", default=""); p.add_argument("--ack-findings", action="store_true"); p.add_argument("--disposition", action="append", default=[]); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_accept)
 
     args = ap.parse_args()
     args.func(args)

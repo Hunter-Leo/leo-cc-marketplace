@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import sancai_advisory as advisory  # noqa: E402
 import sancai_capability as capability  # noqa: E402
+import sancai_state  # noqa: E402
 import sancai_view  # noqa: E402
 
 
@@ -35,15 +36,45 @@ class AdvisoryEventTest(unittest.TestCase):
             self.root, None, advisory.CAUTION, "test.policy",
             "token=abc123 should not leak",
             command="git push https://user:pw@example.com/repo?token=abc123",
+            meta={"action": "git push https://x-token:SUPERSECRET@github.com/o/r"},
             would_have_blocked=True,
         ))
         rows = advisory.events(self.root)
         self.assertEqual(len(rows), 1)
         self.assertNotIn("abc123", rows[0]["command"])
         self.assertIn("<redacted>", rows[0]["command"])
+        self.assertNotIn("abc123", rows[0]["reason"])
+        self.assertNotIn("SUPERSECRET", json.dumps(rows[0]))
+        self.assertNotIn("user:pw@", json.dumps(rows[0]))
+        self.assertNotIn("ghp_TOKEN", advisory.sanitize("https://ghp_TOKEN@github.com/o/r"))
         counts = advisory.counts(self.root)
         self.assertEqual(counts["caution"], 1)
         self.assertEqual(counts["would_have_blocked"], 1)
+
+    def test_missing_intent_is_advisory(self):
+        old = os.environ.pop("SANCAI_STRICT", None)
+        try:
+            self.assertEqual(sancai_state.load_intent(self.root, "r1", {}), {})
+        finally:
+            if old is not None:
+                os.environ["SANCAI_STRICT"] = old
+        rows = advisory.events(self.root, "r1")
+        self.assertEqual(rows[-1]["policy_id"], "state.missing_intent")
+
+    def test_accept_without_intent_does_not_traceback(self):
+        run_dir = os.path.join(self.root, ".sancai", "runs", "r1", "L2-harness")
+        os.makedirs(run_dir)
+        with open(os.path.join(run_dir, "run.json"), "w", encoding="utf-8") as f:
+            json.dump({"run": "r1", "state": "reviewing", "work_orders": {}, "control": {}}, f)
+        with open(os.path.join(self.root, ".sancai", "active"), "w", encoding="utf-8") as f:
+            f.write("r1\n")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_state.py"), "accept",
+             "--run", "r1", "--message", "accepted"],
+            cwd=self.root, env=advisory_env(), capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_strict_flag(self):
         old = os.environ.pop("SANCAI_STRICT", None)
