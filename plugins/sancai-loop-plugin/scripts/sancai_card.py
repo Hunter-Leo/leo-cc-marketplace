@@ -484,6 +484,29 @@ def flow_context(card):
     return lines
 
 
+def _value_lines(value, indent=0):
+    pad = " " * indent
+    if isinstance(value, dict):
+        out = []
+        for key, item in value.items():
+            if isinstance(item, (dict, list)):
+                out.append(f"{pad}{key}:")
+                out.extend(_value_lines(item, indent + 2))
+            else:
+                out.append(f"{pad}{key}: {item}")
+        return out
+    if isinstance(value, list):
+        out = []
+        for item in value:
+            if isinstance(item, (dict, list)):
+                out.append(f"{pad}-")
+                out.extend(_value_lines(item, indent + 2))
+            else:
+                out.append(f"{pad}- {item}")
+        return out
+    return [f"{pad}{value}"]
+
+
 def render(card):
     lines = []
     lines.append(f"【{card['title']}】  {card['run']}")
@@ -595,7 +618,13 @@ def cmd_verify(root, run, card_id, as_json):
         print(f"used_at     : {card.get('used_at') or '—'}")
         print(f"card_hash   : {card.get('card_hash')}")
         print("payload     :")
-        print(json.dumps(card.get("payload"), ensure_ascii=False, indent=2))
+        for key, value in (card.get("payload") or {}).items():
+            if isinstance(value, (dict, list)):
+                print(f"  {key}:")
+                for line in _value_lines(value, 4):
+                    print(line)
+            else:
+                print(f"  {key}: {value}")
         print("verification:")
         print(f"  ok        : {verification['ok']}")
         for problem in problems:

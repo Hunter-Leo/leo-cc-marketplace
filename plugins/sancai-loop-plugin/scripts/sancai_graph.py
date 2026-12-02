@@ -392,6 +392,7 @@ def build_graph(root, run):
     median_latency = round(statistics.median(latencies), 1) if latencies else 0.0
     fatigue_suspected = len(latencies) >= 5 and median_latency < 2.0
 
+    advisory_events = [e for e in events if e.get("event") == "advisory"]
     metrics = {
         "wo_total": wo_total,
         "wo_verified": verified,
@@ -407,6 +408,13 @@ def build_graph(root, run):
         "decisions": len(latencies),
         "median_latency_seconds": median_latency,
         "fatigue_suspected": fatigue_suspected,
+        "advisories": len(advisory_events),
+        "advisories_info": sum(1 for e in advisory_events if e.get("level") == "info"),
+        "advisories_caution": sum(1 for e in advisory_events if e.get("level") == "caution"),
+        "advisories_strong": sum(1 for e in advisory_events if e.get("level") == "strong"),
+        "advisories_would_have_blocked": sum(
+            1 for e in advisory_events if e.get("would_have_blocked")
+        ),
     }
 
     # Intent summary (for the intent card).
@@ -713,6 +721,15 @@ def status_object(root, run=None):
     status["work_orders"] = run_data.get("work_orders", {})
     status["acceptance"] = run_data.get("acceptance")
     status["outcome"] = run_data.get("outcome")
+    metrics = graph.get("metrics") or {}
+    if metrics.get("advisories"):
+        status["advisories"] = {
+            "total": metrics.get("advisories", 0),
+            "info": metrics.get("advisories_info", 0),
+            "caution": metrics.get("advisories_caution", 0),
+            "strong": metrics.get("advisories_strong", 0),
+            "would_have_blocked": metrics.get("advisories_would_have_blocked", 0),
+        }
     return status
 
 
@@ -913,7 +930,9 @@ def cmd_metrics(args):
         "tokens", "human_minutes", "decisions", "median_latency_seconds",
         "fatigue_suspected", "control_status", "control_reason",
         "attempts_budget", "attempts_remaining", "human_rounds_budget",
-        "human_rounds_used", "no_progress_streak",
+        "human_rounds_used", "no_progress_streak", "advisories",
+        "advisories_info", "advisories_caution", "advisories_strong",
+        "advisories_would_have_blocked",
     ):
         print(f"{key:26s} {metrics[key]}")
 

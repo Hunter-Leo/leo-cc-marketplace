@@ -117,31 +117,31 @@ def main(argv=None):
     p.add_argument("--run", required=True)
     p.add_argument("--message", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
 
     p = sub.add_parser("approve", help="approve an escalation")
     p.add_argument("--run", required=True)
     p.add_argument("--id", required=True)
     p.add_argument("--message", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
 
     p = sub.add_parser("reject", help="reject an escalation")
     p.add_argument("--run", required=True)
     p.add_argument("--id", required=True)
     p.add_argument("--reason", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
 
     p = sub.add_parser("accept", help="accept the run outcome")
     p.add_argument("--run", required=True)
     p.add_argument("--message", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
     p.add_argument("--ack-findings", action="store_true")
     p.add_argument("--disposition", action="append", default=[])
 
@@ -248,9 +248,9 @@ def main(argv=None):
             "--run", args.run,
             "--message", args.message,
             "--session-id", session,
-            "--card-id", args.card_id,
-            "--card-code", args.card_code,
         ]
+        if args.card_id:
+            forwarded += ["--card-id", args.card_id, "--card-code", args.card_code]
         if args.cmd == "accept":
             if args.ack_findings:
                 forwarded.append("--ack-findings")
@@ -262,9 +262,9 @@ def main(argv=None):
         "--run", args.run,
         "--id", args.id,
         "--session-id", session,
-        "--card-id", args.card_id,
-        "--card-code", args.card_code,
     ]
+    if args.card_id:
+        forwarded += ["--card-id", args.card_id, "--card-code", args.card_code]
     if args.cmd == "approve":
         forwarded += ["--message", args.message]
     else:

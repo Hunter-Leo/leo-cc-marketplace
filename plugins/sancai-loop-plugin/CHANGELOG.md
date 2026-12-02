@@ -6,6 +6,57 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0-rc.1] - 2026-12-02
+
+### Changed
+
+- Default behavior is advisory: the hook no longer returns
+  `permissionDecision: "deny"` or `"ask"`, and the Stop/SubagentStop guards no
+  longer return `{"decision": "block"}`. Policy outcomes become a short
+  `systemMessage` plus agent context, and never mutate run state.
+- Every policy outcome is appended to
+  `.sancai/runs/<run>/audit/events.jsonl` with a `policy_id`, `level`
+  (`info` / `caution` / `strong`), `would_have_blocked`, and override flag.
+- Cards, card codes, human-round dwell, verifier tokens, and native decision
+  prompts are optional evidence. H1/H2/H3 decisions, requirement
+  promote/accept/defer/reject, claim, transition, and accept may run directly;
+  missing bindings record an advisory. `SANCAI_STRICT=1` restores the previous
+  enforcement.
+- H3 acceptance, gate checks, verifier independence, and finding blockers are
+  advisories by default; `--ack-findings`, coverage, and disposition problems
+  are reported instead of refused. Data corruption still exits with a visual
+  repair path.
+- H1 intent alignment, work-order `pending → verified` transitions, and claim
+  state checks now record advisories by default; strict mode restores the
+  previous exits.
+- Unlisted tools and commands run with an `info` advisory; shell metacharacters,
+  writes outside a claim, paused/integrating state, and harness-state writes
+  record `caution` or `strong` advisories. Paused runs and expired budgets now
+  warn and continue by default instead of exiting at `require_control`.
+- Closeout accepts without a card: the journal records an empty card binding,
+  emits `accept.no_card`, and resumes cleanly after a partial apply.
+- Human-facing commands render terminal views (`sancai_view.py`) and HTML
+  briefs; raw JSON is available only with `--json`.
+- `sancai_state.py status` and `sancai_graph.py metrics` surface advisory
+  counts; `status` shows info/caution/strong and would-have-blocked totals.
+- `sancai_card.py verify` prints readable key/value lines instead of the raw
+  card payload.
+- Missing gate/verdict/evidence files now produce advisories and continue
+  instead of raising a traceback in default mode; `view html --kind advisory`
+  accepts `--limit` and reads both run-level and project-level advisories.
+  Strict SubagentStop behavior is unchanged.
+
+### Added
+
+- `scripts/sancai_advisory.py`: advisory event constants, sanitization,
+  append/count helpers, and `is_strict()`.
+- `scripts/sancai_view.py`: Unicode terminal and self-contained HTML views for
+  status, advisories, errors, requirements, intent, and cards.
+- `tests/test_advisory.py` and the strict-mode autouse fixture in
+  `tests/conftest.py`; the legacy suite now asserts `SANCAI_STRICT=1`.
+- `evals/advisory/`: a standalone behavior scenario and 16-point rubric for
+  "allow, remind, and audit" semantics.
+
 ## [0.12.0-rc.3] - 2026-12-02
 
 ### Added

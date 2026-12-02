@@ -730,6 +730,7 @@ class SancaiCoreTest(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertNotIn("permissionDecision", proc.stdout)
+            self.assertNotIn('"decision"', proc.stdout)
             run_data = json.loads(pathlib.Path(
                 self.tmp, ".sancai/runs/001-test/L2-harness/run.json"
             ).read_text())

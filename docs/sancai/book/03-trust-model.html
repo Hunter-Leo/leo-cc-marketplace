@@ -34,7 +34,7 @@
 
       <p>先从“信任谁”退一步，问“信任什么”。同一个模型，读一个文件、改一个测试、删一个远端分支，风险完全不同。如果信任按模型身份授予，那么“这个模型表现不错”会自然滑向“它可以做任何事”；一旦滑过去，不可逆动作就只剩模型自己的判断。所以信任的最小单位不是 Agent，而是动作类：工具、命令、路径、外部副作用。</p>
 
-      <p>动作类要变成可执行谓词，就需要一张能力表。表里列出允许的动作与条件，表外默认拒绝；不可逆动作额外需要一次性人类 token。这样“允许”不再是一句描述，而是一个每次调用都要重新计算的判定。</p>
+      <p>动作类要变成可执行谓词，就需要一张能力表。表里列出推荐的动作与条件；默认模式下，表外动作仍执行，但记录一条提醒；<code>SANCAI_STRICT=1</code> 才把表外动作直接拒绝。不可逆动作额外建议一次性人类 token；没有 token 时记录 <code>strong</code> 提醒。</p>
 
       <p>证据要成立，同样需要四个条件。第一，采集者必须是被委托方之外的角色；executor 可以引用证据，不能写证据。第二，证据要能哈希：退出码、输出、diff、报告都要有稳定摘要。第三，证据要绑定到具体对象：哪一次 intent、哪一个 claim、哪一份 diff。第四，收集之后不可改；改了就必须重新采集，而不是在原文件上覆盖。</p>
 
@@ -140,11 +140,11 @@
 
       <p>verdict 只回答“AC 是否被满足”，gate 才决定 Work Order 的状态；完整的映射与判定优先级见<a href="08-verification.html">第 8 章</a>。本章只记两条容易误读的结论：缺 evidence、缺 verdict 文件或独立性失败时，gate 把它当作协议问题，结果是 <span class="pill bad">blocked</span>；只有 verifier 已启动却未写出 verdict 就停止时，<code>SubagentStop</code> 才把 WO 置为 <code>changes_requested</code>。blocker/critical finding 是工作问题，走 <span class="pill warn">changes_requested</span>，回到 executor 改代码。</p>
 
-      <h3>能力：四个条件与 fail closed</h3>
+      <h3>能力：四个条件，默认提醒，strict 才阻断</h3>
 
-      <p>能力表把“允许”变成每次调用都重新计算的谓词。一个动作要通过，至少满足四个条件：它在表里；它的范围在当前的 claim 与 <code>owned_files</code> 内；如果不可逆，它携带一次性 token；token 绑定 action、当前 diff 的 sha、nonce 与过期时间，并且只能消费一次。表里没有的工具或命令，默认拒绝。</p>
+      <p>能力表把“建议的允许”变成每次调用都重新计算的谓词。一个动作要完全通过，至少满足四个条件：它在表里；它的范围在当前的 claim 与 <code>owned_files</code> 内；如果不可逆，它携带一次性 token；token 绑定 action、当前 diff 的 sha、nonce 与过期时间，并且只能消费一次。默认模式下，未满足的条件会变成对应等级的提醒；只有 <code>SANCAI_STRICT=1</code> 才把“表外”与“未携带 token”变成拒绝。</p>
 
-      <p>Bash 不是简单的前缀匹配。当前实现先做参数切分，含 shell 元字符的命令直接拒绝；harness 脚本必须以 <code>python3</code> 调用；<code>sign</code>、<code>accept</code>、<code>abandon</code>、<code>record-intent</code> 等人类决策子命令不允许 agent 直接执行。这些规则不追求“覆盖所有攻击”，只追求“未知动作不自动放行”。</p>
+      <p>Bash 不是简单的前缀匹配。当前实现先做参数切分，含 shell 元字符的命令默认记录 <code>caution</code> 或 <code>strong</code> 提醒；harness 脚本建议以 <code>python3</code> 调用；<code>sign</code>、<code>accept</code>、<code>abandon</code>、<code>record-intent</code> 等人类决策子命令在默认模式可执行，并留下 <code>info</code> 提醒，strict 模式下才被拒绝。这套规则的目标从“未知动作不自动放行”改为“未知动作不被静默放行”。</p>
 
       <p>一次性 token 的完整生命周期值得单独看。<code>verifier-prepare</code> 消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>；payload 绑定 run、wo、<code>evidence_sha</code>、创建时间与 token 哈希，无需 secret，默认 TTL 600 秒。文件里只存 token 值的 sha256，<code>write</code> 时校验哈希、run/wo、evidence、TTL 与一次性 <code>.used</code> 标记；消费还要求 action 与当前 <code>git diff HEAD</code> 的 sha 匹配。diff 变了，token 就失效。</p>
 
@@ -214,7 +214,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 03 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 03 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

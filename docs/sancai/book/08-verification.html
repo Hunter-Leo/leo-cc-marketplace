@@ -173,10 +173,10 @@ integrity = integrity_violations 为空</code></pre>
       <p>verdict 的 findings 使用固定格式 <code>severity|file:line|evidence|fix</code>，严重度为 <code>blocker</code>、<code>critical</code>、<code>major</code>、<code>minor</code>、<code>info</code>。<code>pass</code> 不能携带 blocker/critical；<code>sancai_verdict.py write</code> 会直接拒绝这种组合。</p>
 
       <h3>token、verdict 与 attestation</h3>
-      <p>verifier 不能手写 verdict。流程是：PM 通过 <code>sancai_decide.py verifier-prepare</code> 触发 <code>sancai_verdict.py prepare</code>；后者消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>，把 run、WO、<code>evidence_sha</code>、创建时间与 token 值的 sha256 绑进 payload，无需 secret，然后把 <code>&lt;token-id&gt;:&lt;token-value&gt;</code> 打到 stdout，交给被派生的 verifier。token 文件只存 token 哈希，TTL 600 秒。</p>
-      <p>verifier 用这个 token 调用 <code>sancai_verdict.py write</code>。write 校验 token 哈希、run/WO、<code>evidence_sha</code> 与 TTL，并创建一次性 <code>.used</code> 标记；成功后写入 verdict。token 与当前 evidence 绑定，evidence 变了就不能复用。</p>
-      <p>这带来一个可检查的后果：如果 G0 重跑，<code>evidence_sha</code> 变化，之前准备的 token 立即失效；verifier 不能拿旧 token 给新证据背书。反过来，如果 evidence 没变，token 也只能用一次；重复使用会被 <code>.used</code> 标记拒绝。它保证的是“这一份证据被这一次判定消费”，不是“判定者身份可信”。</p>
-      <p>attestation 来自 <code>SubagentStop</code>。只有当存在 claim、且 <code>agent_type</code> 含 <code>verifier</code> 时，hook 才处理：没有 verdict，它把 <code>in_progress</code>/<code>for_review</code> 的 WO 置为 <code>changes_requested</code>、清空 claim、记录事件，然后允许停止，不会伪造通过；有 verdict，它要求 transcript path，写 <code>verifier/&lt;WO&gt;.attest.json</code>，记录 run、WO、agent id/type、session、<code>evidence_sha</code>、<code>verdict_sha</code>、<code>transcript_sha</code>。</p>
+      <p>verifier 不直接手写 verdict。推荐流程是：PM 通过 <code>sancai_decide.py verifier-prepare</code> 触发 <code>sancai_verdict.py prepare</code>；后者消费一个 human round，生成 <code>VT-&lt;12hex&gt;</code>，把 run、WO、<code>evidence_sha</code>、创建时间与 token 值的 sha256 绑进 payload，无需 secret，然后把 <code>&lt;token-id&gt;:&lt;token-value&gt;</code> 打到 stdout，交给被派生的 verifier。token 文件只存 token 哈希，TTL 600 秒。0.13 默认模式下 token 是可选的审计凭据；strict 模式才要求。</p>
+      <p>verifier 用这个 token 调用 <code>sancai_verdict.py write</code>。write 校验 token 哈希、run/WO、<code>evidence_sha</code> 与 TTL，并创建一次性 <code>.used</code> 标记；成功后写入 verdict。token 与当前 evidence 绑定，evidence 变了就不能复用。没有 token 时，默认模式记录 <code>verdict.no_token</code> 提醒并写入 verdict；strict 模式拒绝。</p>
+      <p>如果使用了 token，就有一个可检查的后果：如果 G0 重跑，<code>evidence_sha</code> 变化，之前准备的 token 立即失效；verifier 不能拿旧 token 给新证据背书。反过来，如果 evidence 没变，token 也只能用一次；重复使用会被 <code>.used</code> 标记拒绝。它保证的是“这一份证据被这一次判定消费”，不是“判定者身份可信”。</p>
+      <p>attestation 来自 <code>SubagentStop</code>。只有当存在 claim、且 <code>agent_type</code> 含 <code>verifier</code> 时，hook 才处理。0.13 默认模式只记录提醒，不改 WO 状态、不清 claim：没有 verdict 是 <code>hook.verifier_no_verdict</code> strong 提醒，缺 transcript 是 <code>hook.verifier_no_transcript</code> strong 提醒；strict 模式才把 <code>in_progress</code>/<code>for_review</code> 置为 <code>changes_requested</code> 并清空 claim。有 verdict 时，默认与 strict 都可以写 <code>verifier/&lt;WO&gt;.attest.json</code>，记录 run、WO、agent id/type、session、<code>evidence_sha</code>、<code>verdict_sha</code>、<code>transcript_sha</code>。</p>
       <p>这些机制提高的是伪造门槛，不是密码学信任根。卡片与 token 只做完整性哈希，没有 MAC；gate 会复验 token 的 <code>used_at</code> 与 run/wo/evidence 绑定，但仍不校验密码学签名；token 值会出现在 stdout 与 PostToolUse 记录的 Bash 命令里；独立性是 context 级、且多个字段由调用者自报。把它们写成“进程级隔离”或“不可伪造的身份”都超出当前实现。</p>
 
       <h3>gate：状态写入口，不是第三票</h3>
@@ -288,7 +288,7 @@ integrity = integrity_violations 为空</code></pre>
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 08 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 08 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

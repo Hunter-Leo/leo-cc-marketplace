@@ -23,12 +23,14 @@ import os
 import subprocess
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as advisory  # type: ignore
 
 import re
 import sys
 
 import sancai_brief  # type: ignore
 import sancai_cards  # type: ignore
+import sancai_view  # type: ignore
 import sancai_change as change  # type: ignore
 import sancai_closeout as closeout  # type: ignore
 import sancai_control as control  # type: ignore
@@ -87,13 +89,21 @@ def require_control(root, run, path, data, action="continue"):
     intent = load(intent_path) if os.path.isfile(intent_path) else {}
     ctl = control.control_of(data)
     if ctl.get("status") == "paused":
-        sys.exit(f"run is paused: {ctl.get('reason') or 'budget exhausted'}")
+        message = f"run is paused: {ctl.get('reason') or 'budget exhausted'}"
+        if advisory.is_strict():
+            sys.exit(message)
+        advisory.emit(root, run, advisory.CAUTION, "state.paused", message,
+                      would_have_blocked=True, action=action)
+        return
     reason = control.deadline_reason(ctl, control.effective_budget(intent, ctl))
     if reason:
-        control.pause(ctl, reason)
-        save(path, data)
-        append_event(root, run, "budget_exhausted", {"reason": reason, "action": action})
-        sys.exit(reason)
+        if advisory.is_strict():
+            control.pause(ctl, reason)
+            save(path, data)
+            append_event(root, run, "budget_exhausted", {"reason": reason, "action": action})
+            sys.exit(reason)
+        advisory.emit(root, run, advisory.CAUTION, "state.deadline_exceeded", reason,
+                      would_have_blocked=True, action=action)
 
 
 def resolve_run(root, args):
@@ -178,7 +188,14 @@ def validate_intent(intent, root=None, run=None):
         if ac.get("check") == "manual" or ac.get("type") == "manual":
             manual += 1
     if manual / len(acceptance) > 0.2 + 1e-9:
-        sys.exit(f"manual acceptance criteria exceed 20% ({manual}/{len(acceptance)})")
+        message = f"manual acceptance criteria exceed 20% ({manual}/{len(acceptance)})"
+        if advisory.is_strict():
+            sys.exit(message)
+        if root:
+            advisory.emit(
+                root, run, advisory.CAUTION, "intent.manual_ac", message,
+                actor="harness", would_have_blocked=True,
+            )
     if "requirements" not in intent:
         return
     selected = intent.get("requirements")
@@ -212,15 +229,18 @@ def require_signed_intent(run, intent):
         sys.exit("intent changed after approval; re-sign before executing")
 
 
-def require_alignment(intent):
-    """H1 must record intent alignment before the human starts the run."""
+def require_alignment(intent, root=None, run=None):
+    """H1 should record intent alignment before the human starts the run."""
     alignment = intent.get("alignment") or {}
     status = alignment.get("status")
     if status not in ("aligned", "deferred"):
-        sys.exit(
+        message = (
             "H1 requires intent alignment: run `sancai_intent.py assess --run <run>`, "
             "then `sancai_intent.py record --status aligned|deferred`"
         )
+        if advisory.is_strict():
+            sys.exit(message)
+        advisory.emit(root, run, advisory.CAUTION, "intent.alignment", message, would_have_blocked=True)
 
 
 def validate_owned_files(root, files):
@@ -271,8 +291,11 @@ def save(path, data):
 
 
 def _file_sha(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return ""
 
 
 def _evidence_sha(evidence):
@@ -409,11 +432,11 @@ def cmd_sign(args):
     intent_path = paths.intent_path(root, run, data)
     intent = load(intent_path)
     validate_intent(intent, root, run)
-    require_alignment(intent)
+    require_alignment(intent, root, run)
     snapshot = intent_snapshot(intent)
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
-    ok, reason = control.consume_human_round(ctl, budget, "sign")
+    ok, reason = control.consume_human_round(ctl, budget, "sign", root, run)
     if not ok:
         sys.exit(reason)
     save(run_path, data)
@@ -428,10 +451,26 @@ def cmd_sign(args):
             "SANCAI_REQUIRE_TTY_SIGN=1: the human must run sign in a terminal; "
             "the agent's shell is not an interactive human gate"
         )
-    try:
-        card = sancai_cards.consume_card(root, run, args.card_id, args.card_code, expected)
-    except sancai_cards.CardError as exc:
-        sys.exit(str(exc))
+    if not args.card_id:
+        if advisory.is_strict():
+            sys.exit("a bound card is required in strict mode; pass --card-id/--card-code")
+        advisory.emit(
+            root, run, advisory.CAUTION, "sign.no_card",
+            "intent signed without a bound card; the human confirmation is conversational",
+            actor="harness", would_have_blocked=True,
+        )
+        card = {"card_id": "", "created_at": now()}
+    else:
+        try:
+            card = sancai_cards.consume_card(root, run, args.card_id, args.card_code, expected)
+        except sancai_cards.CardError as exc:
+            if advisory.is_strict():
+                sys.exit(str(exc))
+            advisory.emit(
+                root, run, advisory.CAUTION, "sign.card",
+                str(exc), actor="harness", would_have_blocked=True,
+            )
+            card = {"card_id": "", "created_at": now()}
     latency = round(sancai_cards.card_age_seconds(card), 3)
     intent["approval"] = {
         "approved_in_session": session_id,
@@ -478,11 +517,11 @@ def cmd_record_intent(args):
     intent_path = paths.intent_path(root, run, data)
     intent = load(intent_path)
     validate_intent(intent, root, run)
-    require_alignment(intent)
+    require_alignment(intent, root, run)
     snapshot = intent_snapshot(intent)
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
-    ok, reason = control.consume_human_round(ctl, budget, "record-intent")
+    ok, reason = control.consume_human_round(ctl, budget, "record-intent", root, run)
     if not ok:
         sys.exit(reason)
     save(run_path, data)
@@ -564,19 +603,7 @@ def cmd_status(args):
     if args.json:
         print(json.dumps(status, ensure_ascii=False, indent=2))
         return
-    claim = status.get("claim") or {}
-    print(f"run       : {status['run']}")
-    print(f"state     : {status['state']}")
-    print(f"stage     : {status['stage']}")
-    print(f"layer     : {status['layer']}")
-    print(f"progress  : {status['progress']}")
-    print(f"claim     : {claim.get('wo', '-')} by {claim.get('by', '-')}")
-    print(f"trigger   : {status['trigger'] or '-'}")
-    print(f"next      : {status['next']['action']}")
-    print(f"reason    : {status['next']['reason']}")
-    print(f"check     : {status['next']['check']}")
-    print(f"open esc  : {', '.join(status['open_escalations']) or '-'}")
-    print(f"active    : {status['active']}")
+    print(sancai_view.render_terminal("status", status))
 
 
 def cmd_activate(args):
@@ -611,64 +638,53 @@ def cmd_transition(args):
     run = resolve_run(root, args)
     path, data = load_run(root, run)
     require_control(root, run, path, data, "transition the run")
+
+    def warn(condition, message, policy_id, level=advisory.CAUTION):
+        if condition:
+            return
+        if advisory.is_strict() and not getattr(args, "force", False):
+            sys.exit(message)
+        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True)
+
     cur, nxt = data["state"], args.to
-    if nxt == "accepted":
-        sys.exit("use accept to accept a run; transition cannot set accepted")
-    if nxt == "abandoned":
-        sys.exit("use abandon to abandon a run; transition cannot set abandoned")
-    if nxt not in RUN_TRANSITIONS.get(cur, set()):
-        sys.exit(f"illegal run transition: {cur} -> {nxt}")
+    warn(nxt != "accepted", "use accept to accept a run; transition cannot set accepted", "transition.accepted")
+    warn(nxt != "abandoned", "use abandon to abandon a run; transition cannot set abandoned", "transition.abandoned")
+    warn(nxt in RUN_TRANSITIONS.get(cur, set()), f"illegal run transition: {cur} -> {nxt}", "transition.illegal", advisory.STRONG)
     intent = load(paths.intent_path(root, run, data))
     if nxt == "executing":
         validate_intent(intent, root, run)
         require_signed_intent(run, intent)
         if cur in ("integrating", "reviewing"):
             evidence = integration.load_evidence(root, run)
-            if not evidence or evidence.get("success"):
-                sys.exit(
-                    "returning to executing requires a failed integration attempt; "
-                    "run `sancai_integration.py check` first"
-                )
+            warn(
+                not evidence or evidence.get("success"),
+                "returning to executing usually needs a failed integration attempt; run `sancai_integration.py check` first",
+                "transition.return_executing",
+            )
         else:
             dirty = _dirty_files(root)
-            if dirty:
-                sys.exit(
-                    "working tree has uncommitted tracked changes; commit or stash "
-                    "before starting the run branch: " + ", ".join(dirty[:5])
-                )
+            warn(not dirty, "working tree has uncommitted tracked changes: " + ", ".join(dirty[:5]), "transition.dirty")
             data["project_baseline"] = requirements.record_baseline(root, run)
     if nxt == "integrating":
-        if cur != "executing":
-            sys.exit("only an executing run can enter integrating")
-        if not integration.required(intent):
-            sys.exit("intent.integration_policy is not required; transition to reviewing")
+        warn(cur == "executing", "only an executing run can enter integrating", "transition.integrating_state", advisory.STRONG)
+        warn(integration.required(intent), "intent.integration_policy is not required; review directly", "transition.integration_not_required")
         wos = data.get("work_orders", {})
         bad = [wid for wid, wo in wos.items() if wo.get("state") not in ("verified", "merged")]
-        if not wos or bad:
-            sys.exit(f"integration requires all work orders verified; not verified: {bad or 'none'}")
+        warn(bool(wos) and not bad, f"integration with unverified work orders: {bad or 'none'}", "transition.integration_wos", advisory.STRONG)
     if nxt == "reviewing":
         wos = data.get("work_orders", {})
-        if not wos:
-            sys.exit("cannot review a run with no work orders")
+        warn(bool(wos), "reviewing a run with no work orders", "transition.no_wos")
         bad = [wid for wid, wo in wos.items() if wo.get("state") not in ("verified", "merged")]
-        if bad:
-            sys.exit(f"work orders not verified: {bad}")
+        warn(not bad, f"work orders not verified: {bad}", "transition.unverified_wos")
         for wid in wos:
             gate_path = os.path.join(paths.gates_dir(root, run), f"{wid}.json")
-            if not os.path.isfile(gate_path):
-                sys.exit(f"gate result missing for {wid}")
-            gate = load(gate_path)
-            if gate.get("result") != "verified":
-                sys.exit(f"gate is not verified for {wid}: {gate.get('result')}")
+            warn(os.path.isfile(gate_path), f"gate result missing for {wid}", "transition.no_gate")
+            gate = load(gate_path) if os.path.isfile(gate_path) else {}
+            warn(gate.get("result") == "verified", f"gate is not verified for {wid}: {gate.get('result')}", "transition.gate")
         if integration.required(intent):
-            if cur == "executing":
-                sys.exit(
-                    "run integration is required; transition to integrating and "
-                    "run `sancai_integration.py check`"
-                )
+            warn(cur != "executing", "run integration is required; transition to integrating and run `sancai_integration.py check`", "transition.integration_required")
             problems = integration.evidence_problems(root, run, data, intent)
-            if problems:
-                sys.exit("integration evidence is not valid: " + "; ".join(problems))
+            warn(not problems, "integration evidence is not valid: " + "; ".join(problems), "transition.integration_evidence")
     data["state"] = nxt
     data["updated_at"] = now()
     save(path, data)
@@ -723,7 +739,13 @@ def cmd_add_wo(args):
         for wid, wo in data["work_orders"].items():
             overlap = set(new_files) & set(wo.get("owned_files", []))
             if overlap:
-                sys.exit(f"owned_files overlap with {wid}: {sorted(overlap)}; split or serialize")
+                if advisory.is_strict():
+                    sys.exit(f"owned_files overlap with {wid}: {sorted(overlap)}; split or serialize")
+                advisory.emit(
+                    root, run, advisory.CAUTION, "work_order.overlap",
+                    f"owned_files overlap with {wid}: {sorted(overlap)}; split or serialize",
+                    actor="harness", would_have_blocked=True,
+                )
     data["work_orders"][args.id] = {
         "id": args.id,
         "state": "pending",
@@ -750,28 +772,46 @@ def cmd_claim(args):
     validate_id(args.wo, "work order")
     path, data = load_run(root, run)
     require_nonterminal(data, "claim work in")
-    if data.get("state") != "executing":
-        sys.exit(f"work can only be claimed while executing, run is {data.get('state')}")
+
+    def warn(condition, message, policy_id, level=advisory.CAUTION):
+        if condition:
+            return
+        if advisory.is_strict() and not getattr(args, "force", False):
+            sys.exit(message)
+        advisory.emit(root, run, level, policy_id, message, actor="harness", would_have_blocked=True)
+
+    warn(data.get("state") == "executing", f"claiming while run is {data.get('state')}", "claim.state", advisory.STRONG)
     if data.get("claim"):
-        sys.exit(f"claim already held: {data['claim']}")
+        if advisory.is_strict() and not getattr(args, "force", False):
+            sys.exit(f"claim already held: {data['claim']}")
+        if not getattr(args, "force", False):
+            advisory.emit(
+                root, run, advisory.CAUTION, "claim.held",
+                f"claim already held by {data['claim'].get('by')} for {data['claim'].get('wo')}; use --force to replace",
+                actor="harness", would_have_blocked=True,
+            )
+            print(f"claim already held: {data['claim'].get('wo')} by {data['claim'].get('by')} (use --force to replace)")
+            return
+        advisory.emit(root, run, advisory.STRONG, "claim.override", f"replacing claim {data['claim']}", actor="harness")
     wo = data["work_orders"].get(args.wo)
     if not wo:
         sys.exit(f"work order not found: {args.wo}")
-    if wo["state"] not in ("pending", "changes_requested", "blocked"):
-        sys.exit(f"work order {args.wo} is {wo['state']}, not claimable")
+    warn(wo["state"] in ("pending", "changes_requested", "blocked"), f"work order {args.wo} is {wo['state']}, not usually claimable", "claim.wo_state")
     intent = load(paths.intent_path(root, run, data))
     ctl = control.control_of(data)
     budget = control.effective_budget(intent, ctl)
     ok, reason = control.consume_attempt(ctl, budget, wo)
     if not ok:
-        control.pause(ctl, reason)
-        data["updated_at"] = now()
-        save(path, data)
+        advisory.emit(root, run, advisory.CAUTION, "claim.budget", reason, actor="harness", would_have_blocked=True)
         append_event(root, run, "budget_exhausted", {
             "wo": args.wo,
             "reason": reason,
         })
-        sys.exit(reason)
+        if advisory.is_strict() and not getattr(args, "force", False):
+            control.pause(ctl, reason)
+            data["updated_at"] = now()
+            save(path, data)
+            sys.exit(reason)
     change.reset_freeze(root, run, args.wo)
     data["claim"] = {
         "wo": args.wo,
@@ -813,14 +853,23 @@ def cmd_wo_transition(args):
     if not wo:
         sys.exit(f"work order not found: {args.wo}")
     cur, nxt = wo["state"], args.to
-    if nxt == "verified":
-        sys.exit("verified is set by sancai_gate.py --apply; do not transition directly")
-    if nxt not in WO_TRANSITIONS.get(cur, set()):
-        sys.exit(f"illegal work order transition: {cur} -> {nxt}")
+
+    def warn(condition, message, policy_id, level=advisory.CAUTION):
+        if condition:
+            return
+        advisory.emit(root, run, level, policy_id, message, wo=args.wo, would_have_blocked=True)
+        if advisory.is_strict():
+            sys.exit(message)
+
+    warn(nxt != "verified", "verified is normally set by sancai_gate.py --apply", "wo_transition.direct_verified", advisory.STRONG)
+    warn(nxt in WO_TRANSITIONS.get(cur, set()), f"illegal work order transition: {cur} -> {nxt}", "wo_transition.illegal")
     if nxt in ("in_progress", "for_review"):
         claim = data.get("claim")
-        if not claim or claim.get("wo") != args.wo:
-            sys.exit(f"{args.wo} is not claimed; claim it before {nxt}")
+        warn(
+            bool(claim) and claim.get("wo") == args.wo,
+            f"{args.wo} is not claimed; claim it before {nxt}",
+            "wo_transition.no_claim",
+        )
     wo["state"] = nxt
     if nxt in ("merged", "blocked"):
         data["claim"] = None
@@ -963,11 +1012,20 @@ def cmd_accept(args):
     run = resolve_run(root, args)
     if args.message.strip() not in ALLOWED_ACCEPTS:
         sys.exit(f"acceptance must be one of {sorted(ALLOWED_ACCEPTS)}; got {args.message!r}")
-    session_id = args.session_id or ""
-    if not session_id:
-        sys.exit("accept requires a session id; pass --session-id")
+    session_id = default_session(args.session_id or "")
     validate_id(session_id, "session id")
     path, data = load_run(root, run)
+
+    def warn(condition, message, policy_id, level=advisory.CAUTION):
+        if condition:
+            return
+        if advisory.is_strict():
+            sys.exit(message)
+        advisory.emit(
+            root, run, level, policy_id, message,
+            actor="harness", would_have_blocked=True,
+        )
+
     intent = load(paths.intent_path(root, run, data))
     selected = intent.get("requirements") or []
     wos = data.get("work_orders", {})
@@ -977,16 +1035,17 @@ def cmd_accept(args):
             wid for wid, wo in wos.items()
             if wo.get("req") == req_id and wo.get("state") in ("verified", "merged")
         ]
-        if not covered:
-            sys.exit(f"requirement has no verified work order: {req_id}")
+        warn(covered, f"requirement has no verified work order: {req_id}", "accept.no_verified_wo")
         coverage[req_id] = covered
-    if data["state"] != "reviewing":
-        sys.exit(f"run must be reviewing, currently {data['state']}")
+    warn(data["state"] == "reviewing", f"run must be reviewing, currently {data['state']}", "accept.state")
     ctl = control.control_of(data)
     expected = accept_payload(root, run, data)
     wos = data.get("work_orders", {})
-    if not wos or any(wo.get("state") not in ("verified", "merged") for wo in wos.values()):
-        sys.exit("not all work orders are verified")
+    warn(
+        bool(wos) and all(wo.get("state") in ("verified", "merged") for wo in wos.values()),
+        "not all work orders are verified",
+        "accept.unverified_wo",
+    )
     esc_dir = paths.escalations_dir(root, run)
     if os.path.isdir(esc_dir):
         for name in os.listdir(esc_dir):
@@ -994,73 +1053,79 @@ def cmd_accept(args):
                 continue
             esc = load(os.path.join(esc_dir, name))
             if esc.get("status") == "open" and esc.get("blocking", True):
-                sys.exit(f"cannot accept with open escalation: {esc.get('id', name)}")
+                warn(False, f"open escalation remains: {esc.get('id', name)}", "accept.open_escalation")
     for wid in wos:
         gate_path = os.path.join(paths.gates_dir(root, run), f"{wid}.json")
-        if not os.path.isfile(gate_path):
-            sys.exit(f"gate result missing for {wid}")
-        gate = load(gate_path)
-        if gate.get("result") != "verified":
-            sys.exit(f"gate is not verified for {wid}: {gate.get('result')}")
+        warn(os.path.isfile(gate_path), f"gate result missing for {wid}", "accept.no_gate")
+        gate = load(gate_path) if os.path.isfile(gate_path) else {}
+        warn(gate.get("result") == "verified", f"gate is not verified for {wid}: {gate.get('result')}", "accept.gate")
         verdict_path = os.path.join(paths.verdicts_dir(root, run), f"{wid}.json")
-        if not os.path.isfile(verdict_path):
-            sys.exit(f"verdict missing for {wid}")
-        verdict = load(verdict_path)
-        if verdict.get("verdict") != "pass":
-            sys.exit(f"verdict is not pass for {wid}: {verdict.get('verdict')}")
+        warn(os.path.isfile(verdict_path), f"verdict missing for {wid}", "accept.no_verdict")
+        verdict = load(verdict_path) if os.path.isfile(verdict_path) else {}
+        warn(verdict.get("verdict") == "pass", f"verdict is not pass for {wid}: {verdict.get('verdict')}", "accept.verdict")
         blockers = [
             f for f in verdict.get("findings", [])
             if f.get("severity") in BLOCKING_SEVERITIES
         ]
-        if blockers:
-            sys.exit(f"blocking findings remain for {wid}: {blockers}")
+        warn(not blockers, f"blocking findings remain for {wid}: {blockers}", "accept.blocking_findings", advisory.STRONG)
         evidence_path = os.path.join(paths.evidence_dir(root, run), f"{wid}.json")
-        if not os.path.isfile(evidence_path):
-            sys.exit(f"evidence missing for {wid}")
-        evidence = load(evidence_path)
+        warn(os.path.isfile(evidence_path), f"evidence missing for {wid}", "accept.no_evidence")
+        evidence = load(evidence_path) if os.path.isfile(evidence_path) else {}
         # The gate must still refer to the exact evidence and verdict it judged.
-        if gate.get("evidence_sha") and gate["evidence_sha"] != _evidence_sha(evidence):
-            sys.exit(f"evidence changed after the gate for {wid}")
-        if gate.get("evidence_file_sha") and gate["evidence_file_sha"] != _file_sha(evidence_path):
-            sys.exit(f"evidence file changed after the gate for {wid}")
-        if gate.get("verdict_file_sha") and gate["verdict_file_sha"] != _file_sha(verdict_path):
-            sys.exit(f"verdict changed after the gate for {wid}")
-        if verdict.get("evidence_sha") and verdict["evidence_sha"] != _evidence_sha(evidence):
-            sys.exit(f"verdict evidence hash drifted for {wid}")
+        warn(
+            not gate.get("evidence_sha") or gate["evidence_sha"] == _evidence_sha(evidence),
+            f"evidence changed after the gate for {wid}",
+            "accept.evidence_drift",
+            advisory.STRONG,
+        )
+        warn(
+            not gate.get("evidence_file_sha") or gate["evidence_file_sha"] == _file_sha(evidence_path),
+            f"evidence file changed after the gate for {wid}",
+            "accept.evidence_file_drift",
+            advisory.STRONG,
+        )
+        warn(
+            not gate.get("verdict_file_sha") or gate["verdict_file_sha"] == _file_sha(verdict_path),
+            f"verdict changed after the gate for {wid}",
+            "accept.verdict_file_drift",
+            advisory.STRONG,
+        )
+        warn(
+            not verdict.get("evidence_sha") or verdict["evidence_sha"] == _evidence_sha(evidence),
+            f"verdict evidence hash drifted for {wid}",
+            "accept.verdict_evidence_drift",
+            advisory.STRONG,
+        )
         frozen = change.check_frozen_manifest(root, run, wid, require=True)
-        if not frozen["ok"]:
-            sys.exit(f"expected-change freeze invalid for {wid}: {frozen['reason']}")
+        warn(frozen["ok"], f"expected-change freeze invalid for {wid}: {frozen['reason']}", "accept.freeze")
         expected_sha = "sha256:" + frozen["sha"] if frozen["sha"] else None
-        if evidence.get("expected_change_manifest_sha") != expected_sha:
-            sys.exit(f"evidence expected-change manifest hash drift for {wid}")
+        warn(
+            evidence.get("expected_change_manifest_sha") == expected_sha,
+            f"evidence expected-change manifest hash drift for {wid}",
+            "accept.expected_change_drift",
+        )
         drift = change.expected_change_drift(
             evidence.get("expected_changes") or [], frozen.get("manifest")
         )
-        if drift:
-            sys.exit(f"evidence expected changes differ from the freeze for {wid}: {drift}")
+        warn(not drift, f"evidence expected changes differ from the freeze for {wid}: {drift}", "accept.expected_changes")
 
     findings = _all_findings(root, run)
     blocking = [f for f in findings if severity_of(f) in BLOCKING_SEVERITIES]
-    if blocking:
-        sys.exit(f"cannot accept with blocking findings: {blocking}")
-    if findings and not args.ack_findings:
-        sys.exit("findings require --ack-findings")
+    warn(not blocking, f"accepting with blocking findings: {blocking}", "accept.findings", advisory.STRONG)
+    warn(not findings or args.ack_findings, "findings are acknowledged without --ack-findings", "accept.ack_findings")
     majors = [f for f in findings if severity_of(f) == "major"]
     dispositions = args.disposition or []
-    if majors and len(dispositions) != 1:
-        sys.exit(
-            "major findings require exactly one --disposition "
-            "defer:<FOLLOWUP-ID> or waive:<reason>"
-        )
-    if dispositions and not majors:
-        sys.exit("--disposition is only valid when major findings exist")
+    warn(
+        not majors or len(dispositions) == 1,
+        "major findings usually need one --disposition defer:<FOLLOWUP-ID> or waive:<reason>",
+        "accept.disposition",
+    )
+    warn(not dispositions or majors, "--disposition ignored because there are no major findings", "accept.unused_disposition")
     if integration.required(intent):
         problems = integration.evidence_problems(root, run, data, intent)
-        if problems:
-            sys.exit("integration evidence is not valid: " + "; ".join(problems))
+        warn(not problems, "integration evidence is not valid: " + "; ".join(problems), "accept.integration", advisory.STRONG)
     drift = requirements.baseline_problems(root, run, data)
-    if drift:
-        sys.exit("project ledger baseline drift: " + "; ".join(drift))
+    warn(not drift, "project ledger baseline drift: " + "; ".join(drift), "accept.baseline_drift", advisory.STRONG)
 
     disposition = dispositions[0] if majors else None
     try:
@@ -1076,20 +1141,24 @@ def cmd_accept(args):
         sys.exit(str(exc))
     try:
         closeout.write_plan(root, plan)
-        card_path = os.path.join(paths.cards_dir(root, run), args.card_id + ".json")
-        if not os.path.isfile(card_path):
-            sys.exit(f"accept card not found: {args.card_id}")
-        card = load(card_path)
-        problems = sancai_cards.verify_card(card, expected)
-        if problems:
-            sys.exit("card verification failed: " + "; ".join(problems))
+        card = {"card_id": "", "created_at": now()}
+        if args.card_id:
+            card_path = os.path.join(paths.cards_dir(root, run), args.card_id + ".json")
+            if os.path.isfile(card_path):
+                card = load(card_path)
+                problems = sancai_cards.verify_card(card, expected)
+                warn(not problems, "card verification failed: " + "; ".join(problems), "accept.card")
+            else:
+                warn(False, f"accept card not found: {args.card_id}", "accept.no_card")
+        else:
+            warn(False, "accept recorded without a bound card", "accept.no_card")
         closeout.advance(
             root,
             run,
             "authorized",
             plan_sha=plan["plan_sha"],
             effect_sha=plan["effect_sha"],
-            card_id=card["card_id"],
+            card_id=card.get("card_id") or "",
             accept_payload_sha=closeout.sha(expected),
             accept_payload=expected,
             accept_args={
@@ -1098,12 +1167,14 @@ def cmd_accept(args):
                 "disposition": disposition or "",
             },
         )
-        try:
-            card = sancai_cards.consume_card(
-                root, run, args.card_id, args.card_code, expected
-            )
-        except sancai_cards.CardError as exc:
-            sys.exit(str(exc))
+        if args.card_id:
+            try:
+                card = sancai_cards.consume_card(
+                    root, run, args.card_id, args.card_code, expected
+                )
+            except sancai_cards.CardError as exc:
+                warn(False, str(exc), "accept.card_consume")
+                card = {"card_id": "", "created_at": now()}
         ctl["human_rounds"] = ctl.get("human_rounds", 0) + 1
         closeout.advance(root, run, "card_consumed", card_id=card["card_id"])
         latency = round(sancai_cards.card_age_seconds(card), 3)
@@ -1180,12 +1251,19 @@ def cmd_budget_grant(args):
     budget = control.effective_budget(intent, ctl)
     if args.field not in budget:
         sys.exit(f"unknown budget field: {args.field}")
-    if args.to <= budget[args.field]:
-        sys.exit(f"grant must raise {args.field}: current {budget[args.field]}")
-    if args.field == "max_human_rounds" and args.to <= ctl.get("human_rounds", 0):
-        sys.exit("grant must exceed the human rounds already consumed")
-    if args.field == "max_attempts" and args.to <= ctl.get("attempts", 0):
-        sys.exit("grant must exceed the attempts already consumed")
+
+    def warn(condition, message, policy_id):
+        if condition:
+            return
+        if advisory.is_strict():
+            sys.exit(message)
+        advisory.emit(root, run, advisory.CAUTION, policy_id, message, actor="harness", would_have_blocked=True)
+
+    warn(args.to > budget[args.field], f"grant does not raise {args.field}: current {budget[args.field]}", "budget.not_raising")
+    if args.field == "max_human_rounds":
+        warn(args.to > ctl.get("human_rounds", 0), "grant does not exceed the human rounds already consumed", "budget.human_rounds")
+    if args.field == "max_attempts":
+        warn(args.to > ctl.get("attempts", 0), "grant does not exceed the attempts already consumed", "budget.attempts")
     ctl["grants"].append({
         "field": args.field,
         "from": budget[args.field],
@@ -1217,37 +1295,37 @@ def main():
     p = sub.add_parser("init"); p.add_argument("--run", required=True); p.add_argument("--intent", required=True); p.add_argument("--session-id", default=""); p.add_argument("--force", action="store_true"); p.add_argument("--takeover", action="store_true")
     p.set_defaults(func=cmd_init)
 
-    p = sub.add_parser("sign"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--card-id", required=True); p.add_argument("--card-code", required=True)
+    p = sub.add_parser("sign"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--card-id", default=""); p.add_argument("--card-code", default=""); p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_sign)
 
-    p = sub.add_parser("record-intent"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default="")
+    p = sub.add_parser("record-intent"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--force", action="store_true")
     p.set_defaults(func=cmd_record_intent)
 
     p = sub.add_parser("activate"); p.add_argument("--run", required=True); p.set_defaults(func=cmd_activate)
 
-    p = sub.add_parser("status"); p.add_argument("--run"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
+    p = sub.add_parser("status"); p.add_argument("--run"); p.add_argument("--json", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("brief"); p.add_argument("--run"); p.set_defaults(func=cmd_brief)
 
-    p = sub.add_parser("transition"); p.add_argument("--run"); p.add_argument("--to", required=True); p.set_defaults(func=cmd_transition)
+    p = sub.add_parser("transition"); p.add_argument("--run"); p.add_argument("--to", required=True); p.add_argument("--force", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_transition)
 
     p = sub.add_parser("add-wo"); p.add_argument("--run"); p.add_argument("--id", required=True); p.add_argument("--files", required=True); p.add_argument("--req"); p.add_argument("--integration", action="store_true"); p.add_argument("--reversible", default="true"); p.add_argument("--blast-radius", default="low"); p.set_defaults(func=cmd_add_wo)
 
-    p = sub.add_parser("claim"); p.add_argument("--run"); p.add_argument("--wo", required=True); p.add_argument("--by", default="executor"); p.add_argument("--session-id", default=""); p.add_argument("--context-id", default=""); p.set_defaults(func=cmd_claim)
+    p = sub.add_parser("claim"); p.add_argument("--run"); p.add_argument("--wo", required=True); p.add_argument("--by", default="executor"); p.add_argument("--session-id", default=""); p.add_argument("--context-id", default=""); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_claim)
 
     p = sub.add_parser("release"); p.add_argument("--run"); p.set_defaults(func=cmd_release)
 
-    p = sub.add_parser("wo-transition"); p.add_argument("--run"); p.add_argument("--wo", required=True); p.add_argument("--to", required=True); p.set_defaults(func=cmd_wo_transition)
+    p = sub.add_parser("wo-transition"); p.add_argument("--run"); p.add_argument("--wo", required=True); p.add_argument("--to", required=True); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_wo_transition)
 
     p = sub.add_parser("abandon"); p.add_argument("--run"); p.add_argument("--reason", required=True); p.set_defaults(func=cmd_abandon)
 
-    p = sub.add_parser("budget-grant"); p.add_argument("--run"); p.add_argument("--field", required=True, choices=["max_attempts", "max_human_rounds", "deadline_seconds"]); p.add_argument("--to", type=int, required=True); p.add_argument("--reason", default="human approved budget extension"); p.set_defaults(func=cmd_budget_grant)
+    p = sub.add_parser("budget-grant"); p.add_argument("--run"); p.add_argument("--field", required=True, choices=["max_attempts", "max_human_rounds", "deadline_seconds"]); p.add_argument("--to", type=int, required=True); p.add_argument("--reason", default="human approved budget extension"); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_budget_grant)
 
     p = sub.add_parser("event"); p.add_argument("--run"); p.add_argument("--type", required=True); p.add_argument("--meta", default="{}"); p.set_defaults(func=cmd_event)
 
     p = sub.add_parser("progress"); p.add_argument("--run"); p.add_argument("--wo"); p.add_argument("--item", required=True); p.add_argument("--status", choices=["todo", "doing", "done", "blocked"], default="doing"); p.set_defaults(func=cmd_progress)
 
-    p = sub.add_parser("accept"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", required=True); p.add_argument("--card-id", required=True); p.add_argument("--card-code", required=True); p.add_argument("--ack-findings", action="store_true"); p.add_argument("--disposition", action="append", default=[]); p.set_defaults(func=cmd_accept)
+    p = sub.add_parser("accept"); p.add_argument("--run"); p.add_argument("--message", required=True); p.add_argument("--session-id", default=""); p.add_argument("--card-id", default=""); p.add_argument("--card-code", default=""); p.add_argument("--ack-findings", action="store_true"); p.add_argument("--disposition", action="append", default=[]); p.add_argument("--force", action="store_true"); p.add_argument("--repair", action="store_true"); p.set_defaults(func=cmd_accept)
 
     args = ap.parse_args()
     args.func(args)

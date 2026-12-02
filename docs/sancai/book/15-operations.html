@@ -126,11 +126,11 @@
 
       <p><strong><code>/sancai status</code></strong> 是只读入口。它显示 Run、state、layer、progress、claim、trigger 与 open escalations；<code>sancai_graph.py position</code> 与 <code>next</code> 给出同一语义的结构化视图；<code>sancai_card.py status</code> 给带最近事件的进度卡。看到 <code>next.action=wait</code> 时，继续读它的 <code>reason</code> 与 <code>check</code>，不要凭感觉重试。</p>
 
-      <p><strong><code>/sancai approve &lt;ESC-ID&gt;</code></strong> 处理 H2。卡片必须先渲染，原始操作、目标、diff 哈希与不可逆后果必须展示；人类回复必须包含明确的确认词（<code>confirmed</code> / <code>approve execution</code> / <code>approved</code> / <code>yes</code>），裸 <code>1</code> 或 <code>ok</code> 不算批准。批准后，<code>sancai_decide.py approve</code> 记录决定；需要执行时，再由 <code>sancai_decide.py mint</code> 签发一次性 token。</p>
-      <p>H2 的判断顺序可以固定为四问：这次操作具体是什么（命令、参数、目标）；影响面是什么（diff 哈希、受影响的文件或环境）；为什么不可逆（无法 revert、外部副作用、权限变更）；拒绝或修改的后果是什么。四个问题里任何一个答不上来，正确动作是要求补充信息，而不是先批准再补。批准词必须与操作一起出现，避免“同意”被复用到下一个动作。</p>
+      <p><strong><code>/sancai approve &lt;ESC-ID&gt;</code></strong> 处理 H2。推荐先渲染卡片，展示原始操作、目标、diff 哈希与不可逆后果；default advisory 模式允许 Agent 在对话确认后直接调用 <code>sancai_escalate.py approve</code>，并记录 <code>hook.human_command</code> 提醒。strict 模式仍要求卡片与明确确认词（<code>confirmed</code> / <code>approve execution</code> / <code>approved</code> / <code>yes</code>）。批准后，<code>sancai_decide.py approve</code> 记录决定；需要执行时，再由 <code>sancai_decide.py mint</code> 签发一次性 token。</p>
 
+      <p>H2 的判断顺序仍可固定为四问：这次操作具体是什么（命令、参数、目标）；影响面是什么（diff 哈希、受影响的文件或环境）；为什么不可逆（无法 revert、外部副作用、权限变更）；拒绝或修改的后果是什么。默认模式不阻止先执行，但四个问题答不上来时，提醒会暴露这个决定缺少依据。</p>
 
-      <p><strong><code>/sancai accept</code></strong> 是 H3。前置条件是：Run 在 <code>reviewing</code>；所有 WO 为 <code>verified</code> 或 <code>merged</code>；每个 gate 为 <code>verified</code>；verdict 存在且无 blocker/critical；findings 已确认；major finding 恰好一个 disposition；integration evidence 有效；项目账本 baseline 未漂移；closeout plan 的 <code>effect_sha</code> 与 accept card 一致。带 findings 时必须 <code>--ack-findings</code>；major finding 还必须给出 <code>--disposition defer:&lt;FOLLOWUP-ID&gt;</code> 或 <code>waive:&lt;reason&gt;</code>。</p>
+      <p><strong><code>/sancai accept</code></strong> 是 H3。默认模式下，以下条件缺失会记录 <code>caution</code> / <code>strong</code> 提醒并继续：Run 不在 <code>reviewing</code>；WO 未全部 <code>verified</code> / <code>merged</code>；gate 未 <code>verified</code>；verdict 缺失或有 blocker/critical；findings 未确认；major finding 没有唯一 disposition；integration evidence 失效；项目账本 baseline 漂移；closeout plan 的 <code>effect_sha</code> 与 accept card 不一致。strict 模式才把这些变成拒绝。带 findings 时仍建议 <code>--ack-findings</code>；major finding 建议给出 <code>--disposition defer:&lt;FOLLOWUP-ID&gt;</code> 或 <code>waive:&lt;reason&gt;</code>，否则会留下提醒。</p>
 
       <p><strong><code>/sancai abandon &lt;reason&gt;</code></strong> 是合法终态。它保留 <code>.sancai/runs/&lt;run&gt;/</code> 的审计记录，不删除证据；放弃后 staged 的项目更新留在 run-local，不发布到账本。</p>
       <table>
@@ -253,7 +253,7 @@ python3 scripts/sancai_state.py transition --to reviewing</code></pre>
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 15 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 15 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

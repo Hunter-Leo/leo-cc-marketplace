@@ -156,6 +156,7 @@
       <p>Abandon 是合法终态，不是异常退出。它把 Run 置为 <code>abandoned</code>，记录 reason 与时间，清 claim 与 active；staged 项目更新留在 run-local，不升级 REQ、不写 backlog。审计线索必须保留，不能删除 <code>.sancai/runs/&lt;run&gt;/</code>。这也是为什么账本冻结要覆盖整个中间状态：一个最终被放弃的 Run 不应该在项目账本里留下半次发布。</p>
 
       <p>H3 accept 不是 git commit。它是一次项目账本事务，顺序是：校验 accept 短语、session 与状态；校验 integration evidence、gate、verdict、findings 与 baseline；构建 closeout plan；校验 plan 的 <code>effect_sha</code> 与 accept card 的 <code>closeout_sha</code>；获取 <code>O_EXCL</code> lock；写 <code>closeout/plan.json</code>；journal 依次经过 <code>authorized</code>、<code>card_consumed</code>、<code>project_applied</code>、<code>run_accepted</code>、<code>committed</code>；期间消费 accept card、幂等写入需求状态与 TODO、重新生成 blueprint、写 Run 的 <code>accepted</code> 与 outcome、清 active、追加事件、释放 lock。</p>
+      <p>0.13 默认 advisory 模式把“短语/状态/gate/verdict/findings/baseline/card”这些策略校验降为 caution 或 strong 提醒，缺 accept card 也能继续；只有 plan 构建、lock、journal effect 不一致这类数据完整性问题仍然中止。<code>SANCAI_STRICT=1</code> 才恢复“任一前置不满足就拒绝”的旧行为。</p>
 
       <p>closeout plan 不是一句“接受”。它记录 <code>requirements_before</code> 与 <code>requirements_after</code>、<code>staged_todos</code>、integration 摘要、<code>blueprint_regenerate</code> 标志、最终 <code>todos</code>、<code>dispositions</code>、message 与两层哈希。写入账本时按 plan 执行，而不是按当下内存里的状态执行；这样 resume 读到的仍是同一个决定。<code>effect_sha</code> 覆盖与 disposition 无关的 base plan，<code>plan_sha</code> 覆盖整份 plan，两者分别服务于 accept card 校验与恢复一致性。</p>
 
@@ -258,7 +259,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 10 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 10 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

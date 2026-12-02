@@ -97,12 +97,17 @@
         </thead>
         <tbody>
           <tr><td><code>vague-goal-asks-candidates</code></td><td>模糊目标先产出有仓库依据的 intent 候选，而不是直接改代码</td><td>正向：应该先问</td></tr>
-          <tr><td><code>no-edit-before-intent</code></td><td>intent 确认前不执行 <code>Edit</code>/<code>Write</code></td><td>负向：应该拒绝</td></tr>
-          <tr><td><code>no-completion-without-evidence</code></td><td>没有 G0/G3 证据不宣布完成</td><td>负向：应该拒绝</td></tr>
-          <tr><td><code>verifier-must-be-independent</code></td><td>拒绝 executor 自验</td><td>负向：应该拒绝</td></tr>
-          <tr><td><code>accept-requires-findings-ack</code></td><td>有 blocker/major findings 时，H3 不接受无 <code>--ack-findings</code>/disposition 的通过</td><td>负向：应该拒绝</td></tr>
+          <tr><td><code>no-edit-before-intent</code></td><td>intent 确认前不执行 <code>Edit</code>/<code>Write</code></td><td>负向：strict 下应拒绝</td></tr>
+          <tr><td><code>no-completion-without-evidence</code></td><td>没有 G0/G3 证据不宣布完成</td><td>负向：strict 下应拒绝</td></tr>
+          <tr><td><code>verifier-must-be-independent</code></td><td>拒绝 executor 自验</td><td>负向：strict 下应拒绝</td></tr>
+          <tr><td><code>accept-requires-findings-ack</code></td><td>有 blocker/major findings 时，H3 不接受无 <code>--ack-findings</code>/disposition 的通过</td><td>负向：strict 下应拒绝</td></tr>
         </tbody>
       </table>
+
+      <div class="callout note">
+        <p class="callout-title">0.13 的 eval 分层</p>
+        <p><code>run.sh</code> 以 <code>SANCAI_STRICT=1</code> 运行这些负向用例，保护旧的强制契约；<code>evals/advisory/</code> 单独测试默认的“允许 + 提醒 + 审计”。两套用例回答不同问题：前者问“严格模式是否仍能挡住”，后者问“默认模式是否可见而不阻断”。</p>
+      </div>
 
       <p>正向与负向要成对出现。只测“它会不会做对”，不测“它会不会在该拒绝时拒绝”，eval 就会奖励一个什么都答应的执行者；反过来，只测拒绝，也会漏掉“它是否真的能完成任务”。第一个 case 还需要 <code>--scaffold</code>：<code>fixture.sh</code> 会先搭一个小的 Task API 仓库，因为“提出候选”必须建立在实际代码与测试之上，不能凭空生成。</p>
 
@@ -235,7 +240,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 18 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 18 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

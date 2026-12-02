@@ -27,6 +27,7 @@ import re
 import sys
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as advisory  # type: ignore
 
 os.umask(0o077)
 
@@ -426,6 +427,12 @@ def cmd_list(args):
         )
 
 
+def _advisory(root, message, policy_id, level=advisory.CAUTION):
+    if advisory.is_strict():
+        sys.exit(message)
+    advisory.emit(root, None, level, policy_id, message, actor="harness", would_have_blocked=True)
+
+
 def cmd_promote(args):
     root = find_root()
     requirements, backlog = load_ledger(root)
@@ -433,10 +440,10 @@ def cmd_promote(args):
     if not todo:
         sys.exit(f"backlog item not found: {args.todo}")
     if todo.get("status") not in ("pending", "deferred"):
-        sys.exit(f"backlog item is {todo.get('status')}, not promotable")
+        _advisory(root, f"backlog item is {todo.get('status')}, not normally promotable", "req.promote_status")
     acceptance = _parse_acceptance(args.acceptance)
     if not acceptance:
-        sys.exit("promote requires at least one acceptance criterion")
+        _advisory(root, "promote without acceptance criteria; requirement needs review", "req.promote_no_ac")
     req_id = args.id or _next_id(requirements, "next_req", "REQ")
     if not req_id.startswith("REQ-") or not ID_RE.match(req_id):
         sys.exit(f"invalid requirement id: {req_id!r}")
@@ -451,6 +458,7 @@ def cmd_promote(args):
         "acceptance": acceptance,
         "depends_on": [],
         "notes": todo.get("notes", ""),
+        "needs_review": not bool(acceptance),
         "created_at": now(),
         "updated_at": now(),
         "history": [],
@@ -472,9 +480,9 @@ def cmd_accept(args):
     if not req:
         sys.exit(f"requirement not found: {args.req}")
     if req.get("status") != "proposed":
-        sys.exit(f"requirement is {req.get('status')}, not proposed")
+        _advisory(root, f"requirement is {req.get('status')}, not proposed", "req.accept_status")
     if not req.get("acceptance"):
-        sys.exit(f"requirement has no acceptance criteria: {args.req}")
+        _advisory(root, f"requirement has no acceptance criteria: {args.req}", "req.accept_no_ac")
     req["status"] = "accepted"
     req["updated_at"] = now()
     _history(req, "accepted")
@@ -487,7 +495,8 @@ def _transition_item(args, target, event):
     requirements, backlog = load_ledger(root)
     reason = _reason_text(args)
     if not reason:
-        sys.exit(f"{event} requires a non-empty reason")
+        _advisory(root, f"{event} without a reason", "req.reason_missing")
+        reason = "no reason given"
     if args.id.startswith("TODO-"):
         item = backlog["items"].get(args.id)
         if not item:
@@ -498,7 +507,7 @@ def _transition_item(args, target, event):
         if not item:
             sys.exit(f"requirement not found: {args.id}")
         if _active_run_selects(root, args.id):
-            sys.exit(f"{args.id} is selected by an active signed run; finish that run first")
+            _advisory(root, f"{args.id} is selected by an active signed run; finishing that run is safer", "req.active_run")
         allowed = ("proposed", "accepted")
     else:
         sys.exit(f"unknown item id: {args.id}")
@@ -683,7 +692,7 @@ def main():
     p.add_argument("--id")
     p.add_argument("--title")
     p.add_argument("--priority", choices=PRIORITIES)
-    p.add_argument("--acceptance", required=True)
+    p.add_argument("--acceptance", default=None)
     p.set_defaults(func=cmd_promote)
 
     p = sub.add_parser("accept")
@@ -713,9 +722,10 @@ def main():
     args = ap.parse_args()
     root = find_root()
     if args.cmd in ("promote", "accept", "defer", "reject", "blueprint") and ledger_frozen(root):
-        sys.exit(
-            "project ledger is frozen while a run is executing/integrating/reviewing; "
-            "capture stages TODOs for H3 closeout"
+        _advisory(
+            root,
+            "project ledger is frozen while a run is executing/integrating/reviewing; capture stages TODOs for H3 closeout",
+            "req.frozen_ledger",
         )
     active = active_run(root)
     if args.cmd == "init" and active and active.get("state") not in ("accepted", "abandoned"):

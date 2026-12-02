@@ -12,6 +12,7 @@ import os
 import re
 import sys
 
+import sancai_advisory as advisory  # type: ignore
 import sancai_integration as integration  # type: ignore
 import sancai_paths as paths  # type: ignore
 import sancai_requirements as requirements  # type: ignore
@@ -410,9 +411,14 @@ def _resume_locked(root, run):
     if journal.get("phase") not in JOURNAL_PHASES:
         raise CloseoutError("closeout was not authorized; run accept instead")
     if phase == "authorized":
-        if not card_used(root, run, authorized.get("card_id", "")):
+        card_id = authorized.get("card_id") or ""
+        if not card_id and advisory.is_strict():
+            raise CloseoutError(
+                "closeout was authorized without a card; cannot resume in strict mode"
+            )
+        if card_id and not card_used(root, run, card_id):
             raise CloseoutError("accept card was not consumed; run accept instead")
-        advance(root, run, "card_consumed", card_id=authorized.get("card_id"))
+        advance(root, run, "card_consumed", card_id=card_id)
         phase = "card_consumed"
     if authorized.get("plan_sha") != plan.get("plan_sha"):
         raise CloseoutError("closeout plan changed before resume")
@@ -436,7 +442,7 @@ def _resume_locked(root, run):
             from sancai_cards import card_age_seconds  # type: ignore
 
             card = load_json(
-                os.path.join(paths.cards_dir(root, run), authorized.get("card_id", "") + ".json"),
+                os.path.join(paths.cards_dir(root, run), (authorized.get("card_id") or "") + ".json"),
                 {},
             ) or {}
             latency = round(card_age_seconds(card), 3) if card else 0.0
@@ -445,7 +451,7 @@ def _resume_locked(root, run):
                 "accepted_at": _now(),
                 "message": accept_args.get("message", ""),
                 "accepted_in_session": accept_args.get("session_id", ""),
-                "card_id": authorized.get("card_id", ""),
+                "card_id": authorized.get("card_id") or "",
                 "latency_seconds": latency,
                 "requirements": _coverage(run_data, intent),
                 "captured_todos": captured_todos,

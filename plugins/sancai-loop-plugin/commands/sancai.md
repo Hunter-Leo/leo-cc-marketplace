@@ -8,9 +8,12 @@ argument-hint: "start <goal> | approve <escalation> | accept | status | abandon 
 You are the Sancai entrypoint. Before acting, load
 `${CLAUDE_PLUGIN_ROOT}/skills/sancai-loop/SKILL.md`.
 
-No secret or key setup is required. Human gates use Claude Code's native
-permission prompt plus the run state machine; cards and one-time tokens are
-integrity-checked files, not signed ones.
+No secret or key setup is required. The default harness is advisory: policy
+checks print a short reminder and append an audit event instead of blocking.
+`SANCAI_STRICT=1` restores the old deny/ask/block behavior; use it only when a
+repo explicitly wants enforcement. Human gates use conversation plus the run
+state machine; cards and one-time tokens are optional audit artifacts, not
+signed ones.
 
 ## Route
 
@@ -37,7 +40,7 @@ active run, state=accepted/abandoned→ status
 
 **Do not ask the human to type `run` or `check`.** Those are internal.
 
-When a run is active, render the card first:
+When a run is active, render the card when it helps the human see the decision:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" current --run <run>
@@ -51,18 +54,18 @@ decision is marked `▶ … ◀`, so the human sees both the upstream steps alre
 done and the downstream steps still ahead. Render the card verbatim; do not
 redraw or paraphrase the map.
 
-Every actionable card carries a **card binding**:
+A card may carry a **card binding**:
 
 ```
 Card  CARD-xxxxxxxxxxxx   Code  xxxxxxxx
 ```
 
-The human must echo that pair back. Pass it to the decision command as
-`--card-id <CARD-ID> --card-code <CODE>`. The agent **never invents, guesses,
-or reuses** a card code: it copies the rendered pair verbatim, and the harness
-rejects a missing, wrong, tampered, or already-used card. Cards have a dwell
-tier (`--tier`, default T2 = 3s); after 3s the code is accepted, before that it
-is rejected as "too fresh". Do not retry in a loop to defeat the dwell.
+If you use one, ask the human to echo the pair back and pass it as
+`--card-id <CARD-ID> --card-code <CODE>`. Copy it verbatim; never invent or
+reuse a code. A missing, wrong, stale, or reused card records an advisory and
+continues in default mode; `SANCAI_STRICT=1` restores the hard rejection.
+Cards have a dwell tier (`--tier`, default T2 = 3s); a too-fresh card is
+advisory unless strict.
 
 ---
 
@@ -91,8 +94,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_requirements.py" select \
 ```
 
 `list` shows backlog TODOs; `status --json` shows accepted REQs. If the project
-has no accepted REQ yet, capture a TODO and ask the human to promote and accept
-it before `select`. Use the native-prompt wrapper — the human clicks Allow:
+has no accepted REQ yet, capture a TODO, explain why it should become a REQ,
+get the human's agreement, then promote and accept it. The native-prompt wrapper
+is recommended for the audit trail but is not required:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-promote \
@@ -105,10 +109,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" requirements-reject \
   --id REQ-001 --reason-file why.txt
 ```
 
-The permission prompt shows the target, title, priority, status, acceptance
-count or defer/reject reason, and a `ledger-frozen` warning when the ledger is
-frozen. Direct `sancai_requirements.py promote|accept|defer|reject` stays
-human-only and is denied to the agent.
+The permission prompt (when used) shows the target, title, priority, status,
+acceptance count or defer/reject reason, and a `ledger-frozen` warning. Direct
+`sancai_requirements.py promote|accept|defer|reject` is allowed with an advisory
+when the ledger is frozen; it records the action in `audit/events.jsonl`.
 
 Rules:
 
@@ -364,7 +368,9 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_intent.py" glossary --run <run> --
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_intent.py" adr --run <run> --title "<decision>"
 ```
 
-`record-intent` and `sign` refuse without an alignment record.
+Without an alignment record, `record-intent` and `sign` write an
+`intent.alignment` caution and continue in the default advisory mode; strict
+mode refuses.
 
 **Anti-patterns:** asking ten open questions in one message, presenting options
 that ignore the repository, letting the agent answer its own questions, or
@@ -376,37 +382,33 @@ recording `aligned` with choices that do not cover every signal.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" intent --run <run>
 ```
 
-Card creation needs no secret. The card carries an integrity hash; the human
-gate is the permission prompt that follows.
+Card creation needs no secret. A card is an optional, integrity-hashed
+explanation; the human's explicit reply is the gate.
 
 The card lists each acceptance command and its expected result. Those commands
 are what G0 will execute with a shell; the human is approving the exact commands
 shown, not just a count.
 
-Present the card, then use the interactive question UI (Start / Edit / Cancel).
-This is the default H1 path: the human does not copy card ids or run a command.
+Present the card when useful, then use the interactive question UI
+(Start / Edit / Cancel).
 
-- If the human chooses **Start**, call the native decision entrypoint with the
-  human's exact choice:
+- If the human chooses **Start**, record the exact choice:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" record-intent \
   --run <run> --session-id "${CLAUDE_CODE_SESSION_ID:-}" --message "confirmed"
 ```
 
-  The `PreToolUse` hook turns this into Claude Code's permission prompt; the
-  human clicks Allow, so the approval cannot be recorded by a bare
-  `sancai_state.py record-intent` call.
+  This native path asks the host for Allow when available and creates a cleaner
+  audit record. A direct `sancai_state.py sign/record-intent` after a clear
+  conversational confirmation is also allowed; it records an advisory when no
+  card is used.
 
 - If the human chooses **Edit** or **Cancel**, update the intent or stop; do not
   record an approval.
 
-H1 is a contract gate, not proof of an irreversible action. The native
-`sancai_decide.py record-intent` entrypoint still asks the host for Allow, so a
-human is in the loop even when no card is used. For high-risk runs
-(`T3`/`T4`, or `SANCAI_REQUIRE_TTY_SIGN=1`), use the card + `sancai_decide.py
-sign` path; the PreToolUse hook turns it into the same permission prompt, so the
-human clicks Allow instead of copying a command:
+For high-risk runs (`T3`/`T4`, or `SANCAI_REQUIRE_TTY_SIGN=1`), prefer the card +
+`sancai_decide.py sign` path:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" sign \
@@ -414,7 +416,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" sign \
   --card-id <CARD-ID> --card-code <CODE>
 ```
 
-`sancai_human.py sign` remains the T4/terminal-only path when the repository
+`sancai_human.py sign` remains the T4/terminal-only option when the repository
 requires a real TTY process.
 
 On success, `sign` and `record-intent` write
@@ -488,20 +490,20 @@ failures, and freezes the EC manifest. Inspect `tests`, `coverage`,
 `integrity_violations`, `expected_changes`, and `regressions` in the evidence
 before preparing the verifier.
 
-Before spawning the verifier, prepare a one-time token bound to this Work Order's
-current evidence. This is a human-approved native prompt:
+Optionally prepare a one-time token bound to this Work Order's current evidence.
+It is an audit aid, not a requirement:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" verifier-prepare \
   --run <run> --wo <WO-ID>
 ```
 
-Pass the printed `<token-id>:<token-value>` pair to the verifier; it must use it
-as `--verifier-token` when writing the verdict. The file stores only a hash, so
-reading the token directory does not reveal the value. Without a token, `write`
-fails closed.
+If used, pass the printed `<token-id>:<token-value>` pair to the verifier; it may
+use it as `--verifier-token` when writing the verdict. The file stores only a
+hash, so reading the token directory does not reveal the value. Without a token,
+the verdict records a `verdict.no_token` advisory and continues.
 
-Then spawn **`sancai-verifier`** as a fresh one-shot `Task`/`Agent` with the raw evidence + AC + diff (never the executor's narrative, and never a session that saw earlier work). The verifier writes its verdict through `sancai_verdict.py` with a fresh `--context-id` (different from the executor and its claim) and a `--prompt-hash`; a pass verdict carrying a blocker/critical finding is rejected.
+Then spawn **`sancai-verifier`** as a fresh one-shot `Task`/`Agent` with the raw evidence + AC + diff (never the executor's narrative, and never a session that saw earlier work). The verifier writes its verdict through `sancai_verdict.py` with a fresh `--context-id` (different from the executor and its claim) and a `--prompt-hash`; a pass verdict carrying a blocker/critical finding records a strong advisory (strict mode rejects).
 
 If `intent.science.required` or `evidence.science_required` is true, spawn
 `sancai-science-auditor` as another
@@ -590,13 +592,11 @@ choose the shape that makes the trade-off legible.
 
 2. Show the **raw operation**: exact action, arguments, target, diff hash, why it is irreversible, what cannot be undone.
 3. Require an explicit confirmation word (`confirmed` / `approved` / `yes`) in
-   the human's reply. The agent reads the card id/code from the rendered card
-   and passes them; the human does not type or copy the pair. A bare number
-   (`1`) or `ok` is **not** approval for an irreversible action.
-4. Mark the escalation approved with the rendered card. Call the native
-decision entrypoint; the hook returns `permissionDecision: "ask"`, so Claude
-Code shows its permission prompt. The human clicks Allow; they do **not** copy
-a command:
+   the human's reply. If a card is used, pass its id/code; the human does not
+   type or copy the pair. A bare number (`1`) or `ok` is **not** approval for an
+   irreversible action.
+4. Mark the escalation approved. Prefer the native decision entrypoint; when a
+   card was rendered, include its pair:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" approve \
@@ -605,37 +605,34 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" approve \
   --card-id <CARD-ID> --card-code <CODE>
 ```
 
-If the human rejects, record the reason instead (same card binding and native
-prompt):
+If the human rejects, record the reason instead:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" reject \
   --run <run> --id <ESC-ID> --reason "<verbatim>" \
-  --session-id "${CLAUDE_CODE_SESSION_ID:-}" \
-  --card-id <CARD-ID> --card-code <CODE>
+  --session-id "${CLAUDE_CODE_SESSION_ID:-}"
 ```
 
 A rejection needs a concrete reason; silence or a bare `no` is not enough.
-Never reuse an approval card for another escalation or another round.
+Direct `sancai_escalate.py approve|reject` after the same explicit confirmation
+is allowed and records an advisory when no card is used.
 
-5. Mint a one-time token. This also goes through the native prompt; the human
-sees the exact action and diff before clicking Allow:
+5. Minting a capability token is optional. It is an audit artifact, not a
+   requirement; high-risk repos can still use the native prompt:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" mint \
   --run <run> --action "<action>" --diff-sha "<sha>" --ttl 600
 ```
 
-6. Hand the token to the privileged executor. The agent cannot call
-`sancai_capability.py mint` directly; `sancai_decide.py mint` is the only path, and
-the hook forces the native permission prompt. No secret is required; the plugin
-is not a sandbox.
+6. If a token is minted, hand it to the privileged executor. The plugin is not
+   a sandbox; the audit trail records the action either way.
 
 ---
 
 ## accept (H3)
 
-Render the acceptance card; do not narrate it yourself:
+Render the acceptance card when it helps the human see the outcome:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" accept --run <run>
@@ -648,10 +645,10 @@ evidence → gate/verifier verdicts → what was intentionally left out
 (non-goals). This is the "show the finished work" diagram; there is no fixed
 format, but every node must trace to a file, command, gate result, or verdict.
 
-Preconditions: run is `reviewing`; integration evidence passed (when the policy
-requires it); all Work Orders `verified` or `merged`; every requirement selected
-in the intent has at least one verified Work Order; the planning-time ledger
-baseline is unchanged.
+Preconditions (advisory in default mode, enforced in strict): run is
+`reviewing`; integration evidence passed (when the policy requires it); all Work
+Orders `verified` or `merged`; every requirement selected in the intent has at
+least one verified Work Order; the planning-time ledger baseline is unchanged.
 
 Show only:
 
@@ -666,8 +663,8 @@ Show only:
 Do not show the raw diff unless asked.
 
 Require an explicit acceptance word (`accept` / `accepted` / `confirmed`) in the
-human's reply. The agent passes the rendered card id/code; the human clicks
-Allow in Claude Code's permission prompt. A bare `ok` or `1` is not acceptance.
+human's reply. Prefer the native entrypoint; when a card was rendered, include
+its pair. A bare `ok` or `1` is not acceptance.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" accept \
@@ -676,14 +673,14 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" accept \
 ```
 
 The accept card binds the run state, every Work Order state, gate results, the
-findings hash, and the closeout plan hash. If verdicts contain findings,
-acceptance is refused until the human acknowledges them:
+findings hash, and the closeout plan hash. If verdicts contain findings, review
+them with the human before accepting and pass:
 
 ```bash
   --ack-findings
 ```
 
-Major findings require exactly one disposition in addition:
+Major findings should carry exactly one disposition in addition:
 
 ```bash
   --ack-findings --disposition "defer:<FOLLOWUP-ID>"    # capture a backlog TODO
@@ -705,11 +702,12 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_closeout.py" status --run <run>
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_closeout.py" resume --run <run>
 ```
 
-Blocking (blocker/critical) findings can never be accepted. If the human
-refuses acceptance, do not record an accept: keep the run in `reviewing` and
-record their reason. Verified Work Orders are terminal; rework after H3
-requires abandoning this run and starting a new one. A consumed card is
-single-use — each attempt needs a freshly rendered card.
+Blocking (blocker/critical) findings should stop the acceptance; default mode
+records a strong advisory, strict mode refuses. If the human refuses acceptance,
+do not record an accept: keep the run in `reviewing` and record their reason.
+Verified Work Orders are terminal; rework after H3 requires abandoning this run
+and starting a new one. A consumed card is single-use; strict mode rejects a
+replay, default mode records an advisory.
 
 Merge/deploy is a separate irreversible action; use `/sancai approve` if needed.
 
@@ -741,8 +739,9 @@ Work Orders
 
 ## abandon
 
-Abandoning is a legitimate terminal state. It is a human decision: call the
-native entrypoint and let the hook show the permission prompt.
+Abandoning is a legitimate terminal state. It is a human decision: get an
+explicit reason, then record it. The native entrypoint is recommended for the
+audit trail but not required.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" abandon \

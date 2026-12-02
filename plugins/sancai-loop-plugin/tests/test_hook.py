@@ -49,6 +49,9 @@ class NativeGateTest(unittest.TestCase):
         return self.run_hook(payload, env)
 
     def run_hook(self, payload, env=None):
+        if env is None:
+            env = dict(os.environ)
+            env.setdefault("SANCAI_STRICT", "1")
         proc = subprocess.run(
             [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--pre-tool"],
             input=json.dumps(payload),

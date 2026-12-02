@@ -86,8 +86,11 @@ gate path as any other Work Order.
 
 - Only the harness writes integration evidence; agents submit through
   `sancai_integration.py`.
-- `executing → reviewing` is refused when the policy requires integration.
-- `integrating → reviewing` requires fresh passing evidence.
-- `integrating → executing` and `reviewing → executing` require a failed
-  attempt, so rework has a concrete reason.
+- `executing → reviewing` records `transition.integration_required` when the
+  policy requires integration; strict mode refuses.
+- `integrating → reviewing` should have fresh passing evidence; missing or stale
+  evidence records an advisory in default mode and refuses in strict.
+- `integrating → executing` and `reviewing → executing` should follow a failed
+  attempt, so rework has a concrete reason; a direct return records
+  `transition.return_executing`.
 - G0-R cannot replace H3. The human still accepts the run and its closeout.

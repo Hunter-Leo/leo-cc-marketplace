@@ -19,6 +19,7 @@ import os
 import uuid
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as advisory  # type: ignore
 import sancai_control as control  # type: ignore  # noqa: E402
 from sancai_state import validate_id  # type: ignore  # noqa: E402
 
@@ -131,13 +132,20 @@ def cmd_prepare(args):
     if not wo:
         sys.exit(f"unknown work order: {args.wo}")
     if wo.get("state") != "for_review":
-        sys.exit(
-            f"{args.wo} is {wo.get('state')}; verifier tokens require a for_review work order"
+        message = (
+            f"{args.wo} is {wo.get('state')}; verifier tokens usually require "
+            "a for_review work order"
+        )
+        if advisory.is_strict():
+            sys.exit(message)
+        advisory.emit(
+            root, args.run, advisory.CAUTION, "verdict.token_state", message,
+            actor="harness", would_have_blocked=True,
         )
     intent = load(paths.intent_path(root, args.run, run_data))
     ctl = control.control_of(run_data)
     ok, reason = control.consume_human_round(
-        ctl, control.effective_budget(intent, ctl), "verifier-prepare"
+        ctl, control.effective_budget(intent, ctl), "verifier-prepare", root, args.run
     )
     if not ok:
         sys.exit(reason)
@@ -202,28 +210,69 @@ def cmd_write(args):
     evidence_sha = _evidence_sha(root, args.run, args.wo)
     verifier_token = ""
     if not args.verifier_token and os.environ.get("SANCAI_ALLOW_UNATTESTED_VERDICT") != "1":
-        sys.exit(
-            "verifier token required; prepare one with "
-            "sancai_verdict.py prepare (human-approved via sancai_decide.py)"
+        if advisory.is_strict():
+            sys.exit(
+                "verifier token required; prepare one with "
+                "sancai_verdict.py prepare (human-approved via sancai_decide.py)"
+            )
+        advisory.emit(
+            root, args.run, advisory.CAUTION, "verdict.no_token",
+            "verdict written without a verifier token; independence is a convention",
+            actor="harness", would_have_blocked=True,
+            meta={"wo": args.wo},
         )
 
     executor_context = run_data.get("executor_context_id") or run_data.get("session_id")
     if args.context_id == executor_context:
-        sys.exit("verifier context_id must differ from the executor context")
+        if advisory.is_strict():
+            sys.exit("verifier context_id must differ from the executor context")
+        advisory.emit(
+            root, args.run, advisory.STRONG, "verdict.same_context",
+            "verdict context matches the executor context; independent review is weakened",
+            actor="harness", would_have_blocked=True,
+            meta={"wo": args.wo},
+        )
     claim_context = (run_data.get("claim") or {}).get("context_id")
     if claim_context and args.context_id == claim_context:
-        sys.exit("verifier context_id must differ from the claimed executor context")
+        if advisory.is_strict():
+            sys.exit("verifier context_id must differ from the claimed executor context")
+        advisory.emit(
+            root, args.run, advisory.STRONG, "verdict.same_claim_context",
+            "verdict context matches the claimed executor context; independent review is weakened",
+            actor="harness", would_have_blocked=True,
+            meta={"wo": args.wo},
+        )
 
     findings = [parse_finding(f) for f in args.finding]
     if args.verdict == "pass":
         blockers = [f for f in findings if f.get("severity") in ("blocker", "critical")]
         if blockers:
-            sys.exit("pass verdict cannot contain blocker/critical findings")
+            if advisory.is_strict():
+                sys.exit("pass verdict cannot contain blocker/critical findings")
+            advisory.emit(
+                root, args.run, advisory.STRONG, "verdict.pass_with_blockers",
+                "pass verdict contains blocker/critical findings",
+                actor="harness", would_have_blocked=True,
+                meta={"wo": args.wo},
+            )
 
+    attestation = "none"
     if args.verifier_token:
-        verifier_token = _consume_verifier_token(
-            root, args.run, args.verifier_token, args.wo, evidence_sha
-        )
+        try:
+            verifier_token = _consume_verifier_token(
+                root, args.run, args.verifier_token, args.wo, evidence_sha
+            )
+            attestation = "token"
+        except SystemExit as exc:
+            if advisory.is_strict():
+                raise
+            advisory.emit(
+                root, args.run, advisory.CAUTION, "verdict.invalid_token",
+                f"verifier token rejected: {exc}",
+                actor="harness", would_have_blocked=True,
+                meta={"wo": args.wo},
+            )
+            attestation = "invalid"
 
     verdict = {
         "run": args.run,
@@ -235,6 +284,7 @@ def cmd_write(args):
         "tools": "read_only",
         "saw_executor_reasoning": False,
         "verifier_token": verifier_token,
+        "attestation": attestation,
         "evidence_sha": evidence_sha,
         "findings": findings,
         "findings_hash": sancai_cards.findings_hash(findings),

@@ -158,6 +158,7 @@
       <p>pull 模式有三个入口：<code>sancai_state.py status [--run &lt;run&gt;] [--json]</code> 是规范入口；<code>sancai_graph.py position</code> 保留为人类别名，内部复用同一对象；<code>sancai_graph.py next --json</code> 只取 <code>next</code> 字段，方便脚本判断。三者语义一致，避免出现“status 说 executing、position 说 reviewing”的两套事实。</p>
 
       <p>post-hoc 模式读 <code>events.jsonl</code> 与 <code>timeline</code>。事件是追加式的，记录工具、会话、参数键、命令、路径与 response_sha；<code>graph.json</code> 是从事件派生的读模型，<code>timeline --last 20</code> 只是按顺序取出最近事件。审计者可以用它还原“谁在什么时候、把什么从什么状态改到什么状态”，但不能用时间线反向授权一次动作。</p>
+      <p>0.13 起，默认模式还会向同一个文件追加 <code>event: "advisory"</code> 记录：<code>level</code>（<code>info</code> / <code>caution</code> / <code>strong</code>）、<code>policy_id</code>、<code>tool</code>、<code>path</code>、<code>command</code>、<code>would_have_blocked</code> 与 <code>override</code>。命令和 token 会在写入前做掩码。人类可以用 <code>sancai_view.py show --kind advisory</code> 读成人话视图，机器用 <code>--json</code>；两种通道读的是同一份事件。</p>
 
       <p>这三类模式解决的是不同延迟的问题：push 解决“Agent 下一个回合不知道在哪”，pull 解决“人或脚本需要按需确认”，post-hoc 解决“事后要解释差异”。它们共享 <code>SancaiStatus</code>，所以同一个 <code>state</code> 不会在三个地方有三种说法；它们也共享同一个限制：观察不产生授权。</p>
       <p>审计者不需要读完整对话，就能从事件还原“哪次写入发生在哪条 claim 下、命令是什么、产物的哈希是否变化”。这也是为什么读模型不能反向写事件：如果它可以，复盘就不再是事实，而是第二次叙述。</p>
@@ -171,9 +172,9 @@
 
       <p>卡片的类型对应不同的决策，而不是不同的美观程度：<code>intent</code> 卡在 H1 展示 AC 命令与期望；<code>approve</code> 卡在 H2 展示原始动作、目标与不可逆后果；<code>accept</code> 卡在 H3 展示 WO、gate、findings 与 closeout 计划；<code>blocked</code> 卡解释为什么当前不能继续；<code>status</code> 卡只读。卡片不承担“第二事实源”的职责：卡上的数字来自 <code>SancaiStatus</code> 与门禁结果，消费时 harness 会重新校验绑定，而不是相信卡片自己。</p>
 
-      <p>dwell tier 是防误触，不是安全边界。默认 T2 的 3 秒只让“刚渲染就提交”的误操作被拒绝；更高风险等级可以延长到 10 秒或 60 秒，但它不增加第二个审批人，也不阻止一个已经决定批准的人等待。批准疲劳仍然存在，这是残余风险，不是卡片能解决的问题。</p>
+      <p>dwell tier 是防误触，不是安全边界。默认 T2 的 3 秒只让“刚渲染就提交”的误操作收到提醒；strict 模式才拒绝。更高风险等级可以延长到 10 秒或 60 秒，但它不增加第二个审批人，也不阻止一个已经决定批准的人等待。批准疲劳仍然存在，这是残余风险，不是卡片能解决的问题。</p>
 
-      <p>卡片的失败分支也很具体：缺失、错误、被篡改或已经使用的 code 都会被拒绝；dwell tier 未到时会提示“too fresh”，正确反应是等待，而不是循环重试去绕过它。卡片消费后不会复活，同一轮重试必须重新渲染一张新卡。<code>status</code> 卡在不需要人动作时会直接打印“No action needed from you”，这是观察，不是批准。</p>
+      <p>卡片的失败分支也很具体：缺失、错误、被篡改或已经使用的 code 默认记录 <code>card.*</code> 提醒并继续，strict 模式才拒绝；dwell tier 未到时会提示“too fresh”并记录提醒，正确反应是等待，而不是循环重试去绕过它。卡片消费后不会复活，同一轮重试必须重新渲染一张新卡。<code>status</code> 卡在不需要人动作时会直接打印“No action needed from you”，这是观察，不是批准。</p>
 
       <p><code>.sancai/active</code> 是另一个容易产生错觉的对象。它是一个 JSON 指针：<code>init</code> 写入，<code>transition</code> 更新 <code>state</code>，<code>accept</code> / <code>abandon</code> 在指向本 Run 时清空；<code>status</code> 读到指向终态的指针时标记 <code>active.valid=false</code>，并显示“上次 Run 已结束”。<code>init</code> 遇到已有非终态 active 会拒绝，除非显式 <code>--takeover</code>。这条规则防止两个 Run 同时把自己当成当前 Run，也防止一个已经放弃的 Run 继续出现在每个回合的状态行里。</p>
 
@@ -296,7 +297,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 12 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 12 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

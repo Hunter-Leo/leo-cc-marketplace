@@ -124,7 +124,7 @@ reviewing   -> accepted | executing | abandoned
 accepted    -> (terminal)
 abandoned   -> (terminal)</code></pre>
 
-      <p>表里最容易误读的是 <code>executing -> reviewing</code>。它只在 integration 不需要时（无 <code>integration_policy</code> 或 <code>required=false</code>）允许，这是兼容路径，不是推荐路径；一旦策略要求集成，这条边被拒绝，必须先经过 <code>integrating</code>。<code>integrating</code> 或 <code>reviewing</code> 退回 <code>executing</code> 也不是无条件：必须存在一次失败的 integration attempt，不能因为“想重做”就跳回写代码。也正因如此，H3 拒绝本身不是这条边的触发器；integration 已通过时，H3 拒绝的合法出口是 <code>abandoned</code>。</p>
+      <p>表里最容易误读的是 <code>executing -> reviewing</code>。它只在 integration 不需要时（无 <code>integration_policy</code> 或 <code>required=false</code>）允许，这是兼容路径，不是推荐路径；一旦策略要求集成，这条边默认记录提醒，strict 才拒绝；推荐路径仍是先经过 <code>integrating</code>。<code>integrating</code> 或 <code>reviewing</code> 退回 <code>executing</code> 也不是无条件：必须存在一次失败的 integration attempt，不能因为“想重做”就跳回写代码。也正因如此，H3 拒绝本身不是这条边的触发器；integration 已通过时，H3 拒绝的合法出口是 <code>abandoned</code>。</p>
 
       <p>另一个容易忽略的规则是：<code>transition</code> 不能直接把状态设成 <code>accepted</code> 或 <code>abandoned</code>。它们只能通过 <code>accept</code> / <code>abandon</code> 命令进入；这两个命令各自带一组证据与账本检查。状态名不是标签，进入方式本身携带约束。</p>
 
@@ -143,7 +143,7 @@ abandoned   -> (terminal)</code></pre>
         </tbody>
       </table>
 
-      <p>Work Order 有自己的状态机，比 Run 小，但同样把“谁能设置 verified”写死。<code>verified</code> 只能由 <code>sancai_gate.py --apply</code> 设置，<code>wo-transition --to verified</code> 会被拒绝。</p>
+      <p>Work Order 有自己的状态机，比 Run 小，但同样规定“谁通常设置 verified”。<code>verified</code> 只能由 <code>sancai_gate.py --apply</code> 设置，<code>wo-transition --to verified</code> 默认得到 strong 提醒，strict 才拒绝。</p>
 
       <pre><code>pending           -> in_progress | blocked
 in_progress       -> for_review | blocked
@@ -252,7 +252,7 @@ blocked           -> in_progress</code></pre>
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 04 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 04 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

@@ -32,6 +32,8 @@ docs/
 | [design/test-governance-design.md](sancai/design/test-governance-design.md) | v0.12.0-rc.1 | 结构化测试/覆盖率报告与 expected-change 协议 |
 | [design/loop-control-design.md](sancai/design/loop-control-design.md) | v0.11 | 三参数预算、progress fingerprint、no-progress pause |
 | [design/run-closeout-design.md](sancai/design/run-closeout-design.md) | v0.12.0-rc.1 | G0-R 集成门与 H3 closeout 事务、journal、resume |
+| [design/advisory-harness.md](sancai/design/advisory-harness.md) | Draft | 从强制阻断改为提醒优先、审计留痕、可视化人类输出 |
+| [design/advisory-harness-plan.md](sancai/design/advisory-harness-plan.md) | Draft | Advisory harness 的分阶段实施计划与验收标准 |
 | [research/harness-vibe-coding-research-2026-11.md](sancai/research/harness-vibe-coding-research-2026-11.md) | 2026-11 | Harness / Vibe Coding 前沿研究 |
 | [research/harness-vibe-coding-research-2026-11.html](sancai/research/harness-vibe-coding-research-2026-11.html) | 2026-11 | 上述研究的可视化版本 |
 | [research/hitl-to-aitl-research-2026-11.html](sancai/research/hitl-to-aitl-research-2026-11.html) | 2026-11 | HITL → AITL 范式迁移调研 |

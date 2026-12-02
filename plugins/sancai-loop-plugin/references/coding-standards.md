@@ -52,7 +52,7 @@
 - Error messages are meaningful and actionable: what failed, why, and what to do.
 - Distinguish recoverable errors (return or raise a domain error) from
   programming errors (let them propagate).
-- Security, permission, and gate failures fail closed.
+- Structural integrity failures fail closed; policy deviations are recorded as advisories by default and become denials under `SANCAI_STRICT=1`.
 - Do not use exceptions for normal control flow.
 
 ## Security

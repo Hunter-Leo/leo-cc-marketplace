@@ -116,6 +116,7 @@
       <p>PM 是主会话，不是第七个子代理。它拥有问题框定、H1 上下文综合、intent 草稿与对齐、Work Order 拆分、claim 与派发、G0/G3 编排、Run 级集成、H2/H3 报告。它必须把决定落盘，因为“只存在于 PM 上下文里的决定”在下一轮就不存在了。</p>
 
       <p>PM 不能写业务代码或测试，不能写 evidence、verdict、science audit、integration evidence 或 closeout journal，不能替人签署、批准或接受，不能扩大 <code>owned_files</code> 或绕过门禁，也不能把子代理的建议当成人已经做出的决定。这些禁止不是礼节，而是把“执行”和“判定”从同一个会话里拆出去。</p>
+      <p>0.13 默认模式下，这些“不能”由角色卡、流程和审计事件共同维持；Agent 仍然可以选择偏离，但会留下 <code>caution</code> / <code>strong</code> 记录。<code>SANCAI_STRICT=1</code> 才把这些约束恢复为 hook 拒绝。</p>
       <div class="grid-2">
         <div class="card">
           <p><span class="card-kicker">PM owns</span></p>
@@ -208,10 +209,10 @@
 
       <div class="callout note">
         <p class="callout-title">当前实现的强制程度</p>
-        <p>“fresh verifier / auditor”首先是角色卡与流程约束，不是进程级隔离。代码能做的是：<code>sancai_gate.py</code> 要求 verdict 的 <code>context_id</code> 不等于 executor 或 claim 的 context；<code>SubagentStop</code> 要求 verifier 的 transcript 才写 attestation；hook 按 Run 状态限制可派生的子代理类型。代码没有检查“同一个 verifier 会话是否被复用”，teammate 模式对 verifier/auditor 的禁止也主要靠角色卡与流程。书里不应把新鲜度写成密码学保证。</p>
+        <p>“fresh verifier / auditor”首先是角色卡与流程约束，不是进程级隔离。代码能做的是：<code>sancai_gate.py</code> 要求 verdict 的 <code>context_id</code> 不等于 executor 或 claim 的 context；<code>SubagentStop</code> 记录缺少 verdict/transcript 的 strong 提醒；hook 对不常见的子代理类型给出 info 提醒。代码没有检查“同一个 verifier 会话是否被复用”，0.13 默认模式也不再阻止复用；它只留下审计事件。书里不应把新鲜度写成密码学保证。</p>
       </div>
 
-      <p>科学审计还有一处必须直说的张力：当前 hook 在 <code>executing</code> 只允许派生 executor 与 verifier，<code>reviewing</code> 才允许 science-auditor；但 G3 又要求 science-required 的 WO 先有 <code>pass</code> 审计。实际路径可能需要 PM 或 verifier 直接调用 <code>sancai_science.py record-audit</code>，这会绕开“独立 auditor”的角色设计。设计意图是独立审计；当前实现尚未把这个闭环完全落地。</p>
+      <p>科学审计还有一处必须直说的张力：设计上 <code>executing</code> 主要派生 executor 与 verifier，<code>reviewing</code> 才适合 science-auditor；但 G3 又要求 science-required 的 WO 先有 <code>pass</code> 审计。实际路径可能需要 PM 或 verifier 直接调用 <code>sancai_science.py record-audit</code>，这会绕开“独立 auditor”的角色设计。0.13 默认模式对这种角色偏离只记录提醒，strict 才拒绝；设计意图仍是独立审计，当前实现尚未把这个闭环完全落地。</p>
 
       <h2><span class="h2-num">13.6</span>反例</h2>
 
@@ -248,13 +249,13 @@
 
       <h2><span class="h2-num">13.8</span>本章边界</h2>
 
-      <p>本章只讲组织与 session 策略：谁产生哪类产物、谁的判断不能被复用污染。能力表如何真正拒绝一次调用、hook 在哪个事件上拦截，归第 14 章；science 检测的算法细节，也只讲到“路由到哪个角色”为止。下一章从“角色应该独立”转向“当它不守规则时，什么在阻止它”。</p>
+      <p>本章只讲组织与 session 策略：谁产生哪类产物、谁的判断不能被复用污染。能力表如何分类风险、hook 在哪个事件上记录提醒，归第 14 章；science 检测的算法细节，也只讲到“路由到哪个角色”为止。下一章从“角色应该独立”转向“当它偏离规则时，什么会留下痕迹”。</p>
     </article>
 
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 13 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 13 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

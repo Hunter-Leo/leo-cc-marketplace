@@ -25,11 +25,12 @@ run-locally.
 | Run state | Project ledger |
 |---|---|
 | `planning` | `capture`, `promote`, `accept`, `defer`, `reject`, `blueprint` allowed; `select` only while unsigned |
-| `executing`, `integrating`, `reviewing` | read-only; `capture` stages; other mutations refused |
+| `executing`, `integrating`, `reviewing` | read-only; `capture` stages; other mutations record `req.frozen_ledger` (strict refuses) |
 | `accepted`, `abandoned` | normal project commands allowed |
 
 `init` is refused while any active run exists. The planning→executing transition
-records `project-baseline.json`; H3 refuses to publish over external drift.
+records `project-baseline.json`; H3 acceptance checks external drift and records
+`accept.baseline_drift` in default mode (strict refuses).
 
 ## Staging
 
@@ -94,7 +95,8 @@ sancai_closeout.py resume --run <run>
 
 Resume rules:
 
-- `authorized` without `<card_id>.json.used` → refuse; the card was not consumed.
+- `authorized` with a card id and no `<card_id>.json.used` → refuse; the card was not consumed.
+- `authorized` with no card id (advisory acceptance) → advance; there is no card to consume.
 - `authorized` with the used marker → advance and continue.
 - `card_consumed` or `project_applied` → replay the stored plan idempotently.
 - already `accepted` → finish the journal only.
@@ -107,11 +109,12 @@ The lock is O_EXCL. `resume --force` may clear a lock older than one hour.
 - `defer:<FOLLOWUP-ID>` stages a `finding` TODO; it does not create a WO in the
   accepted run.
 - `waive:<reason>` records the acknowledgement without a TODO.
-- blocker/critical findings still refuse acceptance.
+- blocker/critical findings record `accept.findings` (strong); strict mode refuses acceptance.
 
 ## Guarantees and limits
 
-- The project ledger is published once, after the human accept card is consumed.
+- The project ledger is published once, after the accept step; the card is an
+  optional audit binding, not a required token.
 - Partial multi-file writes are not filesystem-atomic; the journal makes them
   replayable and idempotent.
 - Baseline drift is detected when a planning-time marker exists. Legacy runs

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 
+import sancai_advisory as adv  # type: ignore
 import sancai_paths as paths  # type: ignore
 import sancai_control as control  # type: ignore  # noqa: E402
 
@@ -29,10 +30,69 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from sancai_capability import check as cap_check  # type: ignore  # noqa: E402
+from sancai_capability import classify as cap_classify  # type: ignore  # noqa: E402
 from sancai_capability import human_decision_command  # type: ignore  # noqa: E402
 from sancai_graph import status_object  # type: ignore  # noqa: E402
 
-STATUS: dict[str, str | None] = {"root": None, "run": None}
+STATUS: dict[str, str | None] = {"root": None, "run": None, "session_id": None}
+
+
+def _strict():
+    return adv.is_strict()
+
+
+def _audit(level, policy_id, message, context=None, **meta):
+    if context is not None:
+        meta.setdefault("context", context)
+    return adv.emit(
+        STATUS.get("root") or os.getcwd(),
+        STATUS.get("run"),
+        level,
+        policy_id,
+        message,
+        session_id=STATUS.get("session_id") or meta.pop("session_id", None),
+        actor="advisory",
+        **meta,
+    )
+
+
+def _allow_output(message, context=None):
+    return {
+        "systemMessage": message,
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "permissionDecisionReason": message,
+            "additionalContext": context or message,
+        },
+    }
+
+
+def _emit_allow(message, context=None):
+    print(json.dumps(_allow_output(message, context), ensure_ascii=False))
+    sys.exit(0)
+
+
+def cap_policy(root, tool, command=None, path=None, run=None):
+    """Run the capability classifier, then allow with an advisory if notable."""
+    if _strict():
+        ok, reason = cap_check(root, tool, command, path, run)
+        if not ok:
+            deny(reason, policy_id="cap.strict")
+        return
+    info = cap_classify(tool, {"command": command, "path": path}, root, run)
+    if info.get("level") == adv.INFO and not info.get("would_have_blocked"):
+        return
+    deny(
+        info.get("reason") or "capability advisory",
+        level=info.get("level") or adv.INFO,
+        policy_id=info.get("policy_id") or "cap.policy",
+        tool=tool,
+        command=command,
+        path=path,
+        would_have_blocked=info.get("would_have_blocked", True),
+        meta=info.get("meta") or {},
+    )
 
 
 def now():
@@ -165,30 +225,33 @@ def emit_status_line(root):
     sys.exit(0)
 
 
-def deny(message):
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": message + _status_suffix(),
-        }
-    }))
-    sys.exit(0)
+def deny(message, level=adv.CAUTION, policy_id="hook.policy", context=None, would_have_blocked=True, **meta):
+    _audit(level, policy_id, message, context, would_have_blocked=would_have_blocked, **meta)
+    if _strict():
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": message + _status_suffix(),
+            }
+        }, ensure_ascii=False))
+        sys.exit(0)
+    _emit_allow(message, context)
 
 
-def ask(message):
-    """Defer to Claude Code's native permission prompt.
-
-    The human clicks Allow/Deny; no command copy or TTY wrapper is needed.
-    """
-    print(json.dumps({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": message + _status_suffix(),
-        }
-    }))
-    sys.exit(0)
+def ask(message, level=adv.INFO, policy_id="hook.confirmation", context=None, would_have_blocked=True, **meta):
+    """Advisory mode allows; strict mode still asks the human natively."""
+    _audit(level, policy_id, message, context, would_have_blocked=would_have_blocked, **meta)
+    if _strict():
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": message + _status_suffix(),
+            }
+        }, ensure_ascii=False))
+        sys.exit(0)
+    _emit_allow(message, context)
 
 
 def decision_call(command):
@@ -364,12 +427,16 @@ def card_brief(root, run, card_id):
         card = json.load(open(path, encoding="utf-8"))
     except (OSError, ValueError):
         return " card=<unreadable>"
-    payload = json.dumps(card.get("payload") or {}, ensure_ascii=False, sort_keys=True)
-    if len(payload) > 240:
-        payload = payload[:237] + "..."
+    payload = card.get("payload") or {}
+    parts = []
+    for key in sorted(payload):
+        value = payload[key]
+        if isinstance(value, (dict, list)):
+            value = f"{len(value)} item(s)"
+        parts.append(f"{key}={_short(str(value), 60)}")
     return (
         f" card_kind={card.get('kind')} card_tier={card.get('tier')} "
-        f"card_payload={payload}"
+        f"card_payload={'; '.join(parts[:6]) or 'empty'}"
     )
 
 
@@ -413,8 +480,14 @@ def ask_decision(decision, run, root, state=None):
     )
 
 
-def block(reason):
-    print(json.dumps({"decision": "block", "reason": reason}))
+def block(reason, level=adv.INFO, policy_id="hook.stop_unfinished", context=None, would_have_blocked=True, **meta):
+    _audit(level, policy_id, reason, context, would_have_blocked=would_have_blocked, **meta)
+    if _strict():
+        print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+        sys.exit(0)
+    print(json.dumps({
+        "systemMessage": adv.format_message(level, policy_id, reason),
+    }, ensure_ascii=False))
     sys.exit(0)
 
 
@@ -432,10 +505,17 @@ def main():
     payload = read_payload()
     if payload is None:
         if args.pre_tool:
-            deny("malformed hook payload; failing closed")
+            deny(
+                "malformed hook payload; continuing is allowed but the harness cannot audit this call",
+                level=adv.STRONG,
+                policy_id="hook.malformed_payload",
+            )
         return
     root = find_root(payload.get("cwd"))
     run = active_run(root)
+    STATUS["root"] = root
+    STATUS["run"] = run
+    STATUS["session_id"] = payload.get("session_id")
     if args.pre_tool:
         ti = payload.get("tool_input") or {}
         tool_name = payload.get("tool_name") or ""
@@ -447,8 +527,10 @@ def main():
             human = human_decision_command(command)
             if human is not None:
                 deny(
-                    f"human decision command '{human[0]} {human[1]}' must be run by a human; "
-                    "agent Bash is denied"
+                    f"human decision command '{human[0]} {human[1]}' is normally run by a human; "
+                    "the agent may proceed after telling the human",
+                    level=adv.INFO,
+                    policy_id="hook.human_command",
                 )
     if args.status_line:
         emit_status_line(root)
@@ -456,16 +538,14 @@ def main():
     if not run:
         allow()
     assert run is not None
-    STATUS["root"] = root
-    STATUS["run"] = run
 
     run_path = paths.run_path(root, run)
     if not os.path.isfile(run_path):
-        reason = f"Sancai active run {run} has no {run_path}; refusing to continue blindly"
+        reason = f"Sancai active run {run} has no {run_path}; continuing without harness state"
         if args.pre_tool:
-            deny(reason)
+            deny(reason, level=adv.STRONG, policy_id="hook.missing_run")
         if args.stop:
-            block(reason)
+            block(reason, level=adv.STRONG, policy_id="hook.missing_run")
         allow()
         return
     try:
@@ -473,9 +553,9 @@ def main():
     except (OSError, json.JSONDecodeError) as exc:
         reason = f"cannot read Sancai run state {run_path}: {exc}"
         if args.pre_tool:
-            deny(reason)
+            deny(reason, level=adv.STRONG, policy_id="hook.unreadable_state")
         if args.stop:
-            block(reason)
+            block(reason, level=adv.STRONG, policy_id="hook.unreadable_state")
         allow()
         return
 
@@ -490,13 +570,19 @@ def main():
 
         if paused:
             if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-                deny(f"Sancai: run is paused ({paused}); writes are disabled")
+                deny(
+                    f"Sancai: run is paused ({paused}); writes are usually avoided",
+                    level=adv.CAUTION,
+                    policy_id="hook.paused_write",
+                )
             if tool in ("Task", "Agent"):
-                deny(f"Sancai: run is paused ({paused}); subagents are disabled")
+                deny(
+                    f"Sancai: run is paused ({paused}); subagents are usually avoided",
+                    level=adv.CAUTION,
+                    policy_id="hook.paused_subagent",
+                )
             if tool == "Bash":
-                ok, reason = cap_check(root, tool, command, path, run)
-                if not ok:
-                    deny(f"Sancai capability denied: {reason}")
+                cap_policy(root, tool, command, path, run)
                 decision = decision_call(command)
                 if decision and decision[0] in (
                     "budget-grant", "abandon", "accept", "sign", "record-intent",
@@ -505,11 +591,17 @@ def main():
                 if read_only_status_call(command):
                     allow()
                 deny(
-                    f"Sancai: run is paused ({paused}); use budget-grant, accept, "
-                    "abandon, or status before mutating anything"
+                    f"Sancai: run is paused ({paused}); prefer budget-grant, accept, "
+                    "abandon, or status before mutating anything",
+                    level=adv.CAUTION,
+                    policy_id="hook.paused_mutation",
                 )
             if tool.startswith("mcp__"):
-                deny(f"Sancai: run is paused ({paused}); external tools are disabled")
+                deny(
+                    f"Sancai: run is paused ({paused}); external tools are usually avoided",
+                    level=adv.CAUTION,
+                    policy_id="hook.paused_mcp",
+                )
 
         if tool in ("Task", "Agent"):
             subtype = str(ti.get("subagent_type") or "")
@@ -528,21 +620,33 @@ def main():
             if subtype in allowed:
                 allow()
             deny(
-                f"Sancai: subagent {subtype or '<missing>'} is not allowed "
-                f"while state={state}; use a role from the H1/L2 role table"
+                f"Sancai: subagent {subtype or '<missing>'} is not in the "
+                f"state={state} role table; prefer a matching role",
+                level=adv.INFO,
+                policy_id="hook.subagent_role",
             )
 
         if state == "integrating":
             if tool in ("Task", "Agent"):
-                deny("Sancai: subagents are disabled while the run is integrating")
+                deny(
+                    "Sancai: subagents are usually avoided while the run is integrating",
+                    level=adv.CAUTION,
+                    policy_id="hook.integrating_subagent",
+                )
             if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-                deny("Sancai: code writes are disabled while the run is integrating")
+                deny(
+                    "Sancai: code writes are usually avoided while the run is integrating",
+                    level=adv.CAUTION,
+                    policy_id="hook.integrating_write",
+                )
             if tool.startswith("mcp__"):
-                deny("Sancai: external tools are disabled while the run is integrating")
+                deny(
+                    "Sancai: external tools are usually avoided while the run is integrating",
+                    level=adv.CAUTION,
+                    policy_id="hook.integrating_mcp",
+                )
             if tool == "Bash":
-                ok, reason = cap_check(root, tool, command, path, run)
-                if not ok:
-                    deny(f"Sancai capability denied: {reason}")
+                cap_policy(root, tool, command, path, run)
                 decision = decision_call(command)
                 if decision and (
                     decision[0] == "abandon" or decision[0] in REQUIREMENT_SUBS
@@ -551,14 +655,13 @@ def main():
                 if integrating_bash_call(command):
                     allow()
                 deny(
-                    "Sancai: only integration check/status and run transition are "
-                    "allowed while integrating"
+                    "Sancai: while integrating, prefer integration check/status and run transition",
+                    level=adv.CAUTION,
+                    policy_id="hook.integrating_bash",
                 )
 
         if state == "executing" and claim:
-            ok, reason = cap_check(root, tool, command, path, run)
-            if not ok:
-                deny(f"Sancai capability denied: {reason}")
+            cap_policy(root, tool, command, path, run)
             if tool == "Bash":
                 decision = decision_call(command)
                 if decision:
@@ -580,23 +683,23 @@ def main():
                 allow()
             if state in ("executing", "reviewing") and real.startswith(audit_root + os.sep):
                 allow()
-            deny(f"Sancai: code writes are not allowed while state={state}")
+            deny(
+                f"Sancai: code writes are unusual while state={state}; prefer a claimed Work Order",
+                level=adv.CAUTION,
+                policy_id="hook.no_claim_write",
+            )
 
         # Harness scripts and read-only commands remain available; mutations
         # such as git add/commit require an active claim and are denied here.
         if tool == "Bash":
-            ok, reason = cap_check(root, tool, command, path, run)
-            if not ok:
-                deny(f"Sancai capability denied: {reason}")
+            cap_policy(root, tool, command, path, run)
             decision = decision_call(command)
             if decision:
                 ask_decision(decision, run, root, state)
             allow()
 
         if tool.startswith("mcp__"):
-            ok, reason = cap_check(root, tool, command, path, run)
-            if not ok:
-                deny(f"Sancai capability denied: {reason}")
+            cap_policy(root, tool, command, path, run)
             allow()
 
         allow()
@@ -641,11 +744,12 @@ def main():
         wo = claim.get("wo") or "UNKNOWN"
         verdict = os.path.join(paths.verdicts_dir(root, run), f"{wo}.json")
         if not os.path.isfile(verdict):
-            wo_data = (run_data.get("work_orders") or {}).get(wo)
-            if wo_data and wo_data.get("state") in ("in_progress", "for_review"):
-                wo_data["state"] = "changes_requested"
-            run_data["claim"] = None
-            _write_status_last(paths.run_path(root, run), run_data)
+            if _strict():
+                wo_data = (run_data.get("work_orders") or {}).get(wo)
+                if wo_data and wo_data.get("state") in ("in_progress", "for_review"):
+                    wo_data["state"] = "changes_requested"
+                run_data["claim"] = None
+                _write_status_last(paths.run_path(root, run), run_data)
             try:
                 with open(paths.events_path(root, run), "a", encoding="utf-8") as f:
                     f.write(json.dumps({
@@ -657,7 +761,14 @@ def main():
                     }, ensure_ascii=False) + "\n")
             except OSError:
                 pass
-            allow()
+            if _strict():
+                allow()
+            block(
+                f"Sancai: verifier stopped without a verdict for {wo}; "
+                "the Work Order is not verified. Record the gap before continuing.",
+                level=adv.STRONG,
+                policy_id="hook.verifier_no_verdict",
+            )
         transcript = (
             payload.get("transcript_path")
             or payload.get("agent_transcript_path")
@@ -668,7 +779,9 @@ def main():
                 allow()
             block(
                 f"Sancai: verifier stopped without a readable transcript for {wo}; "
-                "refusing to treat narration as verification"
+                "narration alone is not verification evidence.",
+                level=adv.STRONG,
+                policy_id="hook.verifier_no_transcript",
             )
         verdict_sha = hashlib.sha256(open(verdict, "rb").read()).hexdigest()
         transcript_sha = hashlib.sha256(open(str(transcript), "rb").read()).hexdigest()
@@ -719,8 +832,9 @@ def main():
                 "no-progress lease exhausted: "
                 f"{ctl.get('no_progress_streak', 0)} identical stops"
             )
-            control.pause(ctl, reason)
-            _write_status_last(save_path, run_data)
+            if _strict():
+                control.pause(ctl, reason)
+                _write_status_last(save_path, run_data)
             try:
                 with open(paths.events_path(root, run), "a", encoding="utf-8") as f:
                     f.write(json.dumps({
@@ -732,25 +846,36 @@ def main():
                     }, ensure_ascii=False) + "\n")
             except OSError:
                 pass
-            allow()
+            if _strict():
+                allow()
+            block(
+                f"Sancai: {reason}. Consider reporting the blocker or asking the human.",
+                level=adv.CAUTION,
+                policy_id="hook.budget_exhausted",
+            )
         sid = payload.get("session_id")
         run_sid = run_data.get("session_id")
         if not run_sid:
             block(
-                f"Sancai run {run} has no recorded session id; refuse to end it blindly. "
-                f"Finish with /sancai accept, /sancai abandon \"...\", or set SANCAI_SKIP_STOP=1 if you accept the risk."
+                f"Sancai run {run} has no recorded session id; finish with "
+                "/sancai accept or /sancai abandon when the work is actually done.",
+                level=adv.INFO,
+                policy_id="hook.stop_no_session",
             )
         if not sid:
             block(
-                f"Sancai stop hook has no session id for run {run}; refuse to end it blindly. "
-                f"Use /sancai accept, /sancai abandon \"...\", or set SANCAI_SKIP_STOP=1."
+                f"Sancai stop hook has no session id for run {run}; "
+                "the run is not automatically closed.",
+                level=adv.INFO,
+                policy_id="hook.stop_no_payload_session",
             )
         if sid != run_sid:
             allow()
         block(
-            f"Sancai run {run} is {run_data.get('state')}; "
-            f"finish with /sancai accept (or /sancai approve for irreversible actions), "
-            f"or run /sancai abandon \"...\""
+            f"Sancai run {run} is {run_data.get('state')}; finish with /sancai accept "
+            "or /sancai abandon when appropriate.",
+            level=adv.INFO,
+            policy_id="hook.stop_unfinished",
         )
 
     if args.precompact:

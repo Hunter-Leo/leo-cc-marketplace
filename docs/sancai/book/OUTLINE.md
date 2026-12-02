@@ -1,6 +1,6 @@
 # 《Sancai Loop 设计之书》章节大纲（G0）
 
-- 对应实现：`main` 分支，插件 `0.12.0-rc.3`
+- 对应实现：`main` 分支，插件 `0.13.0-rc.1`
 - 对应目录：`docs/sancai/book/`
 - 章节编号与 `assets/book.js` 的 `BOOK.chapters` 完全一致，不得增删或改号
 - 状态：主编初稿，供结构编辑、资料编辑、视觉编辑与五位作者使用
@@ -185,7 +185,7 @@
 ### 03 · 信任模型：证据、独立性、能力（`03-trust-model.html`）
 
 - **本章问题**：什么样的证据才配叫证据？什么样的独立才够独立？
-- **核心论证**：信任必须按动作类授予，不能按模型身份授予。证据要成立，必须由被委托方之外的 harness 采集，能哈希、能绑定到具体 intent、claim 与 diff，并且在收集后不可改。独立性不是密码学保证，而是上下文与信息隔离：fresh context、read-only、看不到 executor 的叙述。能力表把“允许”变成可执行谓词；表外动作默认拒绝。最后必须诚实列出残余风险：同用户 Agent 仍可能越权、插件不是沙箱、构建命令本身执行仓库代码。
+- **核心论证**：信任必须按动作类授予，不能按模型身份授予。证据要成立，必须由被委托方之外的 harness 采集，能哈希、能绑定到具体 intent、claim 与 diff，并且在收集后不可改。独立性不是密码学保证，而是上下文与信息隔离：fresh context、read-only、看不到 executor 的叙述。能力表把“允许”变成可执行分类；表外动作默认留下 info 提醒，`SANCAI_STRICT=1` 才拒绝。最后必须诚实列出残余风险：同用户 Agent 仍可能越权、插件不是沙箱、构建命令本身执行仓库代码。
 - **主图**：**证据链与绑定物**。intent → claim → evidence → verdict → gate 五个节点，每条边标注绑定物（hash、token、context-id、policy_sha），图的下方用虚线标出“仍未证明的缝”。图必须证明“链条越完整，可争辩的空间越小”，而不是画一个闭环。
 - **关键机制/状态/字段**：证据字段 `exit_code`/`output_sha`/`diff_sha`/`artifacts`；verifier 独立性四条件；capability 判定四条件；fail-closed；残余风险清单。
 - **反例**：同一个会话里让 executor 自查，再让同一个模型“用审慎的语气”写一段 review。失败点在于：上下文相同、信息相同、激励相同，独立性为零。
@@ -218,7 +218,7 @@
 ### 06 · Work Order：最小授权单元（`06-work-order.html`）
 
 - **本章问题**：为什么一个 Work Order 必须是可授权的最小单元，而不是一个任务标题？
-- **核心论证**：WO 是范围的载体。`owned_files` 决定可写边界；`req` 把工作绑定到需求；`kind` 区分实现与集成返工；顺序由串行 claim 与 `owned_files` 不重叠保证，而不是 `depends_on`。串行 claim 保证单写者，避免两个 Agent 同时改同一片代码。`add-wo` 会拒绝越界路径与重叠写域，把冲突前移到授权时刻。Claim 是授权事实，不是礼貌通知：没有 claim 就不能写，claim 被清除后写权限立即消失。MVP 不使用 worktree，这是明确的取舍，不是遗漏。
+- **核心论证**：WO 是范围的载体。`owned_files` 决定可写边界；`req` 把工作绑定到需求；`kind` 区分实现与集成返工；顺序由串行 claim 与 `owned_files` 不重叠保证，而不是 `depends_on`。串行 claim 保证单写者，避免两个 Agent 同时改同一片代码。`add-wo` 会提醒越界路径与重叠写域，默认允许继续，strict 才拒绝。Claim 是授权事实，不是礼貌通知：没有 claim 时写入会留下 caution 提醒，strict 下立即失去写权限。MVP 不使用 worktree，这是明确的取舍，不是遗漏。
 - **主图**：**WO 生命周期 + 写作用域**。上半部分是 `pending → in_progress → for_review → verified / changes_requested / blocked`；下半部分用一块“owned_files 区域”与周围“只读区域”显示写边界。图必须让读者看到“claim 转移的是所有权，不是任务状态标签”。
 - **关键机制/状态/字段**：WO 字段（id、req、kind、owned_files、reversible、blast_radius）；当前没有 `depends_on`、也没有 WO 级 `acceptance`，验收由 `intent.acceptance[]` 承担；claim 与 attempt 消耗；`add-wo` 校验；`WO-INT-*` 的 `req: null` 语义。
 - **反例**：开一个 `owned_files: ["src/**"]` 的巨型 WO，或者让两个 WO 的写域重叠。失败点在于：评审无法定位、回滚无法切片、claim 的互斥失去意义。
@@ -240,7 +240,7 @@
 ### 08 · G0/G3：让证据先于结论（`08-verification.html`）
 
 - **本章问题**：为什么“证据先于结论”需要两道门，而不是一次 review？
-- **核心论证**：G0 是提交前的检查与证据采集门，所有权在 harness；G3 是独立判断门，所有权在一个全新的 verifier。两道门回答不同问题：G0 问“该采的证据齐了吗、测试真的跑了吗”，G3 问“这些证据真的满足 AC 吗、有没有被削弱”。verifier 只拿到 evidence、AC、diff 与标准，不读 executor 的报告；它用 token 写入 verdict，gate 再把 evidence 与 verdict 合成状态。缺证据不是“待补”，而是 fail closed。Gate 是状态写入口，不是第三个评审意见。
+- **核心论证**：G0 是提交前的检查与证据采集门，所有权在 harness；G3 是独立判断门，所有权在一个全新的 verifier。两道门回答不同问题：G0 问“该采的证据齐了吗、测试真的跑了吗”，G3 问“这些证据真的满足 AC 吗、有没有被削弱”。verifier 只拿到 evidence、AC、diff 与标准，不读 executor 的报告；它用 verdict 记录判断，可选地附 token 作为审计凭据，gate 再把 evidence 与 verdict 合成状态。缺证据不是“待补”，而是 `G0` 的 fail closed；默认 advisory 模式只把门禁之外的角色与流程偏离降为提醒。Gate 是状态写入口，不是第三个评审意见。
 - **主图**：**两门流水线 + 绑定关系**。G0 与 G3 之间画 evidence 的哈希与 frozen manifest；G3 侧画 fresh context、verifier token、attestation；末尾画 gate 的三种结果与三条失败分支。图必须证明“判定权与执行权分离”发生在哪一步。
 - **关键机制/状态/字段**：G0 检查清单；evidence schema；G3 检查项（AC 映射、exit code、negative invariant、hash、test weakening、`owned_files`）；verdict schema/token/attestation；gate 优先级。
 - **反例**：verifier 复用 executor 的会话，或读 executor 的总结再写 verdict。失败点在于：它看到的是被解释过的事实，而不是事实本身。
@@ -273,7 +273,7 @@
 ### 11 · Loop Control：三个参数（`11-loop-control.html`）
 
 - **本章问题**：一个会自我修复的循环，靠什么停下来？
-- **核心论证**：任何自动循环都需要硬边界，否则“再试一次”会变成无限重试。三个字段覆盖全部自动循环：`max_attempts` 限制整个 Run 的 claim→G3 次数，`max_human_rounds` 限制需要人拍板的轮次，`deadline_seconds` 给墙钟上限。per-WO 不单独分配预算，避免“每个 WO 都很努力”把总预算吃光。无进展检测用状态指纹，而不是重复次数；相同指纹累积到阈值就暂停。预算耗尽不是异常，而是 `paused` 状态：写操作被拒绝，但 `budget-grant`、`abandon`、`accept` 与只读 `status`/`card`/`timeline` 仍然可用；没有 `report` 动作。恢复只追加 grant，不改已签 intent。
+- **核心论证**：任何自动循环都需要硬边界，否则“再试一次”会变成无限重试。三个字段覆盖全部自动循环：`max_attempts` 限制整个 Run 的 claim→G3 次数，`max_human_rounds` 限制需要人拍板的轮次，`deadline_seconds` 给墙钟上限。per-WO 不单独分配预算，避免“每个 WO 都很努力”把总预算吃光。无进展检测用状态指纹，而不是重复次数；相同指纹累积到阈值就暂停。预算耗尽不是异常，而是 `paused` 状态：默认模式写入仍可继续但记录 caution，strict 下写操作被拒绝；`budget-grant`、`abandon`、`accept` 与只读 `status`/`card`/`timeline` 在两种模式下都可用；没有 `report` 动作。恢复只追加 grant，不改已签 intent。
 - **主图**：**四层嵌套循环 + 三个预算闸门**。Run、WO attempt、human、subagent/stop lease 四层，各自标出消耗哪个预算、耗尽后落到哪个状态。图必须证明“暂停是一个受控状态，不是崩溃”。
 - **关键机制/状态/字段**：三字段与默认值；派生规则（per-WO cap、no-progress cap）；fingerprint 组成；paused 判定；`budget-grant`。
 - **反例**：新增第四个预算字段却不接入 gate；或者预算耗尽后让 Agent 自己执行 `budget-grant`。失败点在于：前者是装饰性配置，后者把刹车交给被约束者。
@@ -306,7 +306,7 @@
 ### 14 · 安全边界：Hooks 与能力表（`14-security.html`）
 
 - **本章问题**：当 Agent 不遵守规则时，什么在真正阻止它？
-- **核心论证**：架构大于提示。规则写在 `CLAUDE.md` 里只是建议；写在 hook 与 capability table 里才是执行。每一次工具调用先经过 hook，再经过 capability 判定：表外工具默认拒绝，`Write`/`Edit` 必须落在 active claim 的 `owned_files`，`Bash` 必须通过 argv 级允许策略（`shlex` 解析，不是简单前缀匹配）。不可逆动作即使被表允许，仍需要一次性人类能力令牌，令牌绑定动作、diff、nonce 与过期时间。最后必须写明边界：插件不是沙箱；同一用户下的 Agent 仍可能绕过未包装的行为；构建与测试命令本身执行仓库代码；hook 异常是已知的 fail-open 风险。
+- **核心论证**：架构大于提示。规则写在 `CLAUDE.md` 里只是建议；写在 hook 与 capability table 里，默认是可见的提醒，`SANCAI_STRICT=1` 才是执行。每一次工具调用先经过 hook，再经过 capability 分类：表外工具默认 info，`Write`/`Edit` 越界默认 caution，`Bash` 元字符按风险给 caution/strong，不可逆动作给 strong 并可附可选 token。strict 模式下才恢复“表外工具拒绝、`Write` 必须落在 active claim 的 `owned_files`、`Bash` 必须通过 argv 级允许策略、不可逆动作必须一次性令牌”。最后必须写明边界：插件不是沙箱；同一用户下的 Agent 仍可能绕过未包装的行为；构建与测试命令本身执行仓库代码；hook 异常在默认模式下是可见缺口，在 strict 模式下是已知的 fail-open 风险。
 - **主图**：**一次工具调用的判定路径**。从请求进入 hook，到 capability 判定，到 deny/ask/allow，再到不可逆动作的 token 与人类提示；图底部画一条“沙箱边界”，标出哪些风险在插件之外。图必须证明“允许是一个谓词，不是一个身份”。
 - **关键机制/状态/字段**：capability 判定四条件；`allowed_commands`；token 绑定与单次使用；hook 五类事件；fail-closed；已知绕过与残余风险。
 - **反例**：只写一条“不要修改测试”的提示词；或者把 `bash -c` 加进允许策略。失败点在于：前者没有执行点，后者把整个命令语言重新打开。
@@ -468,7 +468,7 @@
 
 以下条目在正文中不得凭印象写。资料编辑应在 `SOURCE-NOTES.md` 中给出当前代码/文档证据；未确认前，作者必须标注“需资料编辑确认”。
 
-1. **版本一致性**：`docs/sancai/book/index.html` 与 `assets/book.js` 写的是 `v0.12.0-rc.3`；需确认 `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 是否一致。
+1. **版本一致性**：`docs/sancai/book/index.html` 与 `assets/book.js` 写的是 `v0.13.0-rc.1`；需确认 `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 是否一致。
 2. **人类判断的类型数**：设计文档使用“四类判断/四触发器”的措辞，而当前 `references/` 与命令层出现的是三类 escalation 类型（`irreversible`、`out_of_scope`、`spec_ambiguous`）。书里必须区分“四类人类判断”与“三类 escalation trigger”，不得混写。
 3. **`reviewing → executing` 是否存在**：`references/integration-gate.md` 提到该转移需要失败尝试，但 README 的 run 状态机图未画出。作者在确认前不得画这条边。
 4. **状态行格式与 schema 名**：设计文档写 `AITL {run} | ...` 与 `aitl.status.v1`，产品已更名 Sancai。需确认当前脚本实际输出的前缀与 `schema_version` 字符串。

@@ -48,8 +48,8 @@
         <span class="figure-label">图 5.1 · H1 流水线</span>
         <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 5.1 · H1 流水线，窄屏可横向滑动">
           <svg viewBox="0 0 920 500" style="min-width:680px" role="img" aria-labelledby="fig5-1-title fig5-1-desc">
-            <title id="fig5-1-title">签署是一串可检查前置条件的结果；任一条件失败就停在 fail closed，不进入 executing</title>
-            <desc id="fig5-1-desc">assess 检测歧义信号，agent 基于仓库提出候选，人通过 AskUserQuestion 逐条选择，resolutions 记录选择或延期，随后生成 intent 卡。人选择 Start 后，record-intent 或 sign 绑定快照，再检查工作区干净、创建 run 分支，最后 transition 到 executing。歧义未解、风险未知或工作区脏都会进入 fail closed。</desc>
+            <title id="fig5-1-title">签署是一串可检查前置条件的结果；结构错误会停住，策略偏离默认只提醒</title>
+            <desc id="fig5-1-desc">assess 检测歧义信号，agent 基于仓库提出候选，人通过 AskUserQuestion 逐条选择，resolutions 记录选择或延期，随后生成 intent 卡。人选择 Start 后，record-intent 或 sign 绑定快照，再检查工作区干净、创建 run 分支，最后 transition 到 executing。歧义未解、风险未知或工作区脏在默认模式下记录提醒；strict 模式下才停在 fail closed。</desc>
             <defs>
               <marker id="fig5-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
@@ -210,7 +210,7 @@
 
       <h3>签署：卡片、快照与分支</h3>
 
-      <p>intent 卡始终列出 Start、Edit、Cancel 三个选项。Start 不是卡片级禁用；真正拒绝未对齐 intent 的是 <code>record-intent</code> / <code>sign</code> 里的 <code>require_alignment</code> 检查——alignment 既非 <code>aligned</code> 也未显式 <code>deferred</code> 时，命令直接失败，而不是把按钮置灰。Edit 回到 <code>assess</code>，不记录批准；Cancel 放弃 run。默认路径是 <code>record-intent</code>；高风险 run 走 <code>sign</code>，需要卡片 id 与确认码。</p>
+      <p>intent 卡始终列出 Start、Edit、Cancel 三个选项。Start 不是卡片级禁用；<code>record-intent</code> / <code>sign</code> 会检查 <code>require_alignment</code>——alignment 既非 <code>aligned</code> 也未显式 <code>deferred</code> 时，默认模式记录 <code>intent.alignment</code> caution 并继续，strict 模式才直接失败。Edit 回到 <code>assess</code>，不记录批准；Cancel 放弃 run。默认路径是 <code>record-intent</code>；高风险 run 可走 <code>sign</code>，卡片 id 与确认码在 strict 下必需，默认模式可选。</p>
 
       <p>如果项目账本里已有 REQ，intent 还要在签署前选中本次覆盖的需求。<code>requirements[]</code> 不是自由文本：每个 REQ 必须已在账本中存在、状态为 <code>accepted</code>、至少有一条 acceptance，<code>revision</code> 是大于等于 1 的整数。intent 快照会记住 revision；H3 接受时再检查每个被选中的 REQ 是否都有对应的 verified WO，没覆盖就不能收口。选 REQ 发生在 <code>planning</code>，发布与升级发生在第 10 章的 closeout，二者不能混。</p>
 
@@ -222,7 +222,7 @@
 
       <p>同一份快照会写成 <code>L3-intent/intent.html</code>。HTML 除字段表外，还展示意图叙事（<code>problem</code>、<code>context</code>、<code>approach</code>、<code>constraints</code>、<code>assumptions</code>、<code>risks</code>、<code>definition_of_done</code>）、每次对齐的信号与人的选择、<code>CONTEXT.md</code> 术语表，以及 run 的 ADR。字段缺失会显式标出，而不是让一个 goal 冒充完整意图；旧 run 可用 <code>sancai_state.py brief --run &lt;run&gt;</code> 重新生成。</p>
 
-      <p>签署完成不等于可以开始写代码。<code>record-intent</code> 或 <code>sign</code> 只把快照绑定到 run；随后还要检查 tracked tree 干净、创建 <code>sancai/&lt;run&gt;</code> 分支、把状态迁移到 <code>executing</code>。任何一步失败，流程停在 <code>planning</code>，而不是带着脏工作区进入执行。这个顺序也解释了为什么 intent 快照要排除 <code>approval</code> 字段：签名针对的是合同内容，不是审批记录本身。</p>
+      <p>签署完成不等于可以开始写代码。<code>record-intent</code> 或 <code>sign</code> 只把快照绑定到 run；随后还要检查 tracked tree 干净、创建 <code>sancai/&lt;run&gt;</code> 分支、把状态迁移到 <code>executing</code>。默认模式会把这些检查写成提醒，允许流程继续；strict 模式在任一步失败时停在 <code>planning</code>，而不是带着脏工作区进入执行。这个顺序也解释了为什么 intent 快照要排除 <code>approval</code> 字段：签名针对的是合同内容，不是审批记录本身。</p>
 
       <p>Intent 也不是签一次就永远有效。范围、风险或预算变化时，需要新 intent 或显式 revision；旧快照与新合同不能混用。revision 进入 G0-R 的 evidence 绑定，revision 变了，旧的 integration evidence 就不能复用；requirements 的 revision 也一样，H3 收口时检查的是人签署时看到的那一版需求。</p>
 
@@ -287,7 +287,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 05 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 05 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

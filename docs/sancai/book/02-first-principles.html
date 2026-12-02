@@ -41,7 +41,7 @@
 
       <p>第一，执行者不能拥有审批权。它可以调用工具、写它被允许写的文件，但不能决定自己是否合格。第二，权威必须显式、有界、可撤回，不能靠一句“你可以修改这个仓库”授予。第三，信任要按动作类授予：读文件和删生产数据不是同一种信任，哪怕由同一个模型发起。第四，验证必须独立于执行；同一个上下文里的自查，增加的是叙述层数，不是判断。</p>
 
-      <p>第五，不可逆动作是硬边界，它高于任何信任等级。第六，人的注意力是稀缺资源，优化目标应是“每个 人类分钟 的决定质量”，而不是“人类参与次数”。第七，模糊时 fail closed：未知动作、未知风险、缺证据、缺批准，默认停下。第八，状态必须可观察、可重放；事件是真相，图只是读模型。第九，架构大于提示：边界由脚本、钩子和权限强制，不由系统提示词强制。</p>
+      <p>第五，不可逆动作是最高风险边界，它高于任何信任等级。第六，人的注意力是稀缺资源，优化目标应是“每个 人类分钟 的决定质量”，而不是“人类参与次数”。第七，模糊时先留下可见的提醒：未知动作、未知风险、缺证据、缺批准，默认继续并记录；strict 才 fail closed。第八，状态必须可观察、可重放；事件是真相，图只是读模型。第九，架构大于提示：边界由脚本、钩子和权限记录、提醒并在 strict 下强制，不由系统提示词承担。</p>
 
       <p>这九条不是口号。每一条都要落到一个可执行的机制，否则它就只是写在文档里的愿望。把机制继续压缩，会发现它们反复指向同样的六种产物：人要签的意图、控制面要派的工作单、动作要的许可证、执行要留下的证据、独立判断要写的判定、人要做出的决定。再往下压，就只剩三个平面：人保留权威，控制面持有状态与证据，执行面只负责在边界内行动。</p>
 
@@ -56,7 +56,7 @@
         <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 2.1 · 原则收敛为契约，契约落在平面，窄屏可横向滑动">
           <svg viewBox="0 0 920 560" style="min-width:680px" role="img" aria-labelledby="fig2-1-title fig2-1-desc">
             <title id="fig2-1-title">四条代表性原则各自收敛到一个契约，其余五条共享同一组契约；被否决的候选不进入内核</title>
-            <desc id="fig2-1-desc">左列把原则与它对应的机制写在一起：不可信 worker 对应 executor 无审批权，验证独立对应 fresh verifier，不可逆对应人类一次性 token，模糊 fail closed 对应缺证据即停。每个机制右侧是它产生的契约与产物：Intent/Decision、Verdict、Capability、Evidence/Gate；最右列标出承载它的平面。底部是被否决的候选：多 Agent 并行、信任账本、图数据库。</desc>
+            <desc id="fig2-1-desc">左列把原则与它对应的机制写在一起：不可信 worker 对应 executor 无审批权，验证独立对应 fresh verifier，不可逆对应 strong 提醒与可选 token，模糊对应“先记录再判断”；strict 才 fail closed。每个机制右侧是它产生的契约与产物：Intent/Decision、Verdict、Capability、Evidence/Gate；最右列标出承载它的平面。底部是被否决的候选：多 Agent 并行、信任账本、图数据库。</desc>
             <defs>
               <marker id="fig2-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
@@ -101,7 +101,7 @@
             <text x="800" y="288" class="svg-soft" style="font-size:12px">L3 → L2</text>
 
             <rect x="40" y="345" width="450" height="70" rx="12" class="svg-box"/>
-            <text x="58" y="373" class="svg-ink" style="font-size:14px;font-weight:650">P7 模糊时 fail closed → 缺证据即停</text>
+            <text x="58" y="373" class="svg-ink" style="font-size:14px;font-weight:650">P7 模糊时先记录 → strict 才停</text>
             <text x="58" y="395" class="svg-soft" style="font-size:12px">未知动作、未知风险、缺批准都不放行</text>
 
             <line x1="490" y1="380" x2="535" y2="380" class="svg-line" stroke-width="2" marker-end="url(#fig2-1-m-ink)"/>
@@ -134,9 +134,9 @@
           <tr><td>P2</td><td>权威显式、有界、可撤回</td><td>Intent 合同 + capability token + TTL</td><td>权限靠提示词，撤回无记录</td></tr>
           <tr><td>P3</td><td>信任按动作类授予</td><td>能力表按工具/命令判定</td><td>“模型可信”被误当成“什么都能做”</td></tr>
           <tr><td>P4</td><td>验证独立于执行</td><td>fresh verifier + read-only + 禁读叙述</td><td>自查自审，独立性为零</td></tr>
-          <tr><td>P5</td><td>不可逆是硬边界</td><td>人类 token，独立于信任等级</td><td>高信任等级顺手执行不可逆动作</td></tr>
+          <tr><td>P5</td><td>不可逆是硬边界</td><td>人类 token；无 token 时 strong 提醒（strict 拒绝）</td><td>高信任等级顺手执行不可逆动作</td></tr>
           <tr><td>P6</td><td>人的注意力稀缺</td><td>只在意图、升级、验收三处找人</td><td>逐审批退化为橡皮图章</td></tr>
-          <tr><td>P7</td><td>模糊时 fail closed</td><td>未知动作默认要 token；缺证据不能 verified</td><td>未知被当成允许，缺口被静默吞掉</td></tr>
+          <tr><td>P7</td><td>模糊时先可见</td><td>未知动作记录提醒；strict 才 fail closed；缺证据不能 verified</td><td>未知被静默吞掉，或默认放行后无人回看</td></tr>
           <tr><td>P8</td><td>状态可观察、可重放</td><td>append-only events + 派生 graph</td><td>复盘只剩最终 diff，无法追责</td></tr>
           <tr><td>P9</td><td>架构大于提示</td><td>hooks / gate / capability 脚本</td><td>提示词约束表达，行为不受约束</td></tr>
         </tbody>
@@ -169,10 +169,10 @@
 I2  没有 capability，不执行动作。
 I3  没有 harness evidence，不判定 verified。
 I4  没有独立 verdict，不通过 gate。
-I5  没有人的 decision，不执行不可逆动作。
+I5  没有人的 decision，不可逆动作至少留下 strong 提醒（strict 拒绝）。
 I6  没有 findings disposition，不接受 outcome。
 I7  没有新 intent，不扩大 scope / 权限 / 数据访问。
-I8  每个 deny / block / escalate 都产生事件和人类可读卡片。
+I8  每个提醒、拒绝或升级都产生事件和人类可读上下文。
 I9  graph 是读模型；它解释状态，不授权状态。</code></pre>
 
       <p>决策阶梯把“谁来定”写成六级：L0 由确定性工具判定，L1 是计划内可逆改动，L2 是跨切面的可逆改动，L3 是人类批准加一次性 token，L4 是不可逆且高影响，L5 是权威扩张，必须新 intent。阶梯的硬规则是：信任等级可以调整 L1–L3 的自动化程度，但永远不能把 L4 降到 L3，也不能把 L5 降成 L3。</p>
@@ -203,7 +203,7 @@ I9  graph 是读模型；它解释状态，不授权状态。</code></pre>
       <div class="grid-2">
         <div class="card">
           <span class="card-kicker">在内核</span>
-          <p>Intent 与签署、Work Order 与 <code>owned_files</code>、fail-closed capability、harness evidence、独立 verifier 与 gate、三类 escalation、append-only events、给人看的卡片。</p>
+          <p>Intent 与签署、Work Order 与 <code>owned_files</code>、advisory-first capability（strict 才 fail closed）、harness evidence、独立 verifier 与 gate、三类 escalation、append-only events、给人看的卡片。</p>
         </div>
         <div class="card">
           <span class="card-kicker">不在内核</span>
@@ -255,7 +255,7 @@ I9  graph 是读模型；它解释状态，不授权状态。</code></pre>
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 02 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 02 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

@@ -129,12 +129,12 @@
           <line x1="702" y1="402" x2="690" y2="418" class="svg-danger" stroke-width="2.5"/>
           <rect x="715" y="382" width="150" height="56" rx="10" class="svg-box-danger"/>
           <text x="790" y="405" text-anchor="middle" class="svg-ink" font-size="12">越界写入</text>
-          <text x="790" y="423" text-anchor="middle" class="svg-soft" style="font-size:12px">capability deny</text>
+          <text x="790" y="423" text-anchor="middle" class="svg-soft" style="font-size:12px">capability 提醒（strict 拒绝）</text>
 
           <text x="715" y="330" class="svg-ink" font-size="12">重叠写域</text>
-          <text x="715" y="350" class="svg-soft" style="font-size:12px">add-wo 在请求时拒绝</text>
+          <text x="715" y="350" class="svg-soft" style="font-size:12px">add-wo 记录提醒</text>
 
-          <text x="30" y="530" class="svg-soft" style="font-size:12px">实线 = 正常迁移　虚线 = 失败回流　嵌套框 = 授权范围；最内层不是“建议”，而是 capability 的实际判定单位。</text>
+          <text x="30" y="530" class="svg-soft" style="font-size:12px">实线 = 正常迁移　虚线 = 失败回流　嵌套框 = 授权范围；最内层不是“建议”，而是 capability 的实际风险判定单位。</text>
         </svg>
 </div>
         <figcaption><strong>读法：</strong>上半部分的关键不是五个状态，而是 <code>verified</code> 只能由 gate 写入、claim 与状态标签互不等价；下半部分的关键不是“有边界”，而是边界缩到精确文件，且没有 claim 时连合法文件也写不进去。</figcaption>
@@ -166,7 +166,7 @@
 
       <h3>claim 是授权事实，不是状态标签</h3>
       <p><code>run.json.claim</code> 是 run 级单一字段。<code>sancai_state.py claim</code> 只允许在 <code>executing</code> 状态、且当前没有其他 claim 时执行；目标 WO 必须处于 <code>pending</code>、<code>changes_requested</code> 或 <code>blocked</code>。claim 写入 <code>{wo, by, session_id, context_id, ts}</code>，消费一个 attempt，并归档该 WO 上一轮的 Expected Change 冻结。</p>
-      <p>关键在最后一句：claim 不修改 <code>wo.state</code>。一个 WO 可以仍是 <code>pending</code> 而已经被 claim；反过来，claim 被 <code>release</code> 后，WO 可能还停在 <code>in_progress</code>，但写入已经被拒绝。capability 检查的是 claim，不是状态名。所以“claim 转移的是所有权，不是任务状态标签”。</p>
+      <p>关键在最后一句：claim 不修改 <code>wo.state</code>。一个 WO 可以仍是 <code>pending</code> 而已经被 claim；反过来，claim 被 <code>release</code> 后，WO 可能还停在 <code>in_progress</code>，但写入会收到 caution 提醒（strict 拒绝）。capability 检查的是 claim，不是状态名。所以“claim 转移的是所有权，不是任务状态标签”。</p>
       <p>清空 claim 的路径不止一条：gate 写入 <code>verified</code> 或 <code>changes_requested</code>、手动把 WO 置为 <code>merged</code> 或 <code>blocked</code>、显式 <code>release</code>、以及 run 被 <code>abandon</code>。每一条都意味着下一次写入必须重新授权，而不是沿用上一轮的上下文。</p>
 
       <h3>一个精确路径只能属于一个普通 WO</h3>
@@ -175,19 +175,20 @@
 
       <h3>claim 消耗的是 run 级 attempt</h3>
       <p>每次 claim 都会调用 <code>control.consume_attempt</code>，消耗的是整个 run 的尝试预算，而不是某个 WO 的独立配额。这样设计是为了防止“每个 WO 都很努力”把总预算吃光：无论失败发生在哪个切片，重试总数都由同一个 <code>max_attempts</code> 约束。</p>
-      <p>预算耗尽时，run 进入 <code>paused</code>：写入被拒绝，需要人类通过 <code>budget-grant</code> 追加授权。claim 本身不会自动续期，也不会因为换了一个 WO 就重置计数。预算与暂停的完整规则归<a href="11-loop-control.html">第 11 章</a>，这里只需记住：claim 不是免费的，它是预算里的一个动作。</p>
+      <p>预算耗尽时，默认模式记录 <code>caution</code> 并继续；strict 模式才把 run 置为 <code>paused</code>、拒绝写入，等待人类通过 <code>budget-grant</code> 追加授权。claim 本身不会自动续期，也不会因为换了一个 WO 就重置计数。预算与暂停的完整规则归<a href="11-loop-control.html">第 11 章</a>，这里只需记住：claim 不是免费的，它是预算里的一个动作。</p>
 
-      <h3><code>add-wo</code> 在授权时刻拒绝什么</h3>
+      <h3><code>add-wo</code> 在授权时提醒什么</h3>
+      <p>默认 advisory 模式下，以下情况写入 <code>caution</code> / <code>strong</code> 审计事件并继续；<code>SANCAI_STRICT=1</code> 才拒绝：</p>
       <ul>
-        <li><strong>路径出界</strong>：绝对路径、包含 <code>..</code> 的路径、指向 <code>.sancai</code> 的路径、逃出仓库的路径都被拒绝。</li>
-        <li><strong>写域重叠</strong>：普通 WO 之间只要有同名精确路径，<code>add-wo</code> 就报 <code>owned_files overlap with ...; split or serialize</code>。这是没有 worktree 时的替代方案：不能靠分支隔离，就只能靠请求时拒绝。</li>
-        <li><strong>需求悬空</strong>：intent 选择了 <code>requirements</code> 时，普通 WO 必须带 <code>--req</code>，且该 REQ 必须在选中集合中；没有选择任何 REQ 时，反而不能带 <code>--req</code>。</li>
-        <li><strong>集成 WO 的前置条件</strong>：<code>WO-INT-*</code> 只能在 <code>executing</code>、且存在一次失败的 integration attempt 后添加；它的 <code>req</code> 固定为 <code>null</code>，<code>kind</code> 为 <code>integration</code>，不计入 REQ 覆盖，但走同样的 claim、executor、G0、G3 路径。</li>
+        <li><strong>路径出界</strong>：绝对路径、包含 <code>..</code> 的路径、指向 <code>.sancai</code> 的路径、逃出仓库的路径是 strong 提醒。</li>
+        <li><strong>写域重叠</strong>：普通 WO 之间只要有同名精确路径，就会记录 <code>owned_files overlap with ...; split or serialize</code>。这是没有 worktree 时最重要的提醒之一：不能靠分支隔离，就只能靠分片与串行。</li>
+        <li><strong>需求悬空</strong>：intent 选择了 <code>requirements</code> 时，普通 WO 应带 <code>--req</code>，且该 REQ 应在选中集合中；没有选择任何 REQ 时，反而不应带 <code>--req</code>。</li>
+        <li><strong>集成 WO 的前置条件</strong>：<code>WO-INT-*</code> 最好只在 <code>executing</code>、且存在一次失败的 integration attempt 后添加；它的 <code>req</code> 固定为 <code>null</code>，<code>kind</code> 为 <code>integration</code>，不计入 REQ 覆盖，但走同样的 claim、executor、G0、G3 路径。</li>
       </ul>
       <p>有一个容易忽略的细节：重叠检查只针对普通 WO。<code>WO-INT-*</code> 可以覆盖普通 WO 的写域，因为它本来就是为了修“组合起来坏了”的问题。这也说明“写域不重叠”不是全局不变量，而是普通工作切片之间的不变量。</p>
 
-      <h3>状态机的两条硬规则</h3>
-      <p>第一，<code>verified</code> 不能由 <code>wo-transition</code> 直接设置。<code>cmd_wo_transition</code> 对 <code>--to verified</code> 直接退出；只有 <code>sancai_gate.py --apply</code> 能写这个状态。第二，<code>in_progress</code> 与 <code>for_review</code> 都要求当前 claim 属于该 WO；claim 被清空后，这两个状态不能再被手动推进。</p>
+      <h3>状态机的两条提醒</h3>
+      <p>第一，<code>verified</code> 正常应由 <code>sancai_gate.py --apply</code> 写入；直接 <code>wo-transition --to verified</code> 会记录 strong 提醒，strict 才退出。第二，<code>in_progress</code> 与 <code>for_review</code> 建议要求当前 claim 属于该 WO；claim 被清空后手动推进会记录 caution 提醒，strict 才退出。</p>
       <p>这两条把状态与授权绑在一起：没有 gate 的判定，不能声称验证通过；没有 claim，不能声称正在执行。状态不是标签，它是被证据或授权写入的结果。把它们当成可以手工编辑的字段，等于绕过整条证据链。</p>
 
       <h3>没有 worktree 是取舍，不是遗漏</h3>
@@ -199,9 +200,9 @@
         <p>常见反例写法：<code>owned_files: ["src/**"]</code>，把它当作“巨型 WO”。按当前实现，这个反例并不成立：<code>validate_owned_files</code> 只做路径规范化，不做 glob 展开；<code>sancai_capability.py</code> 的 <code>_in_owned</code> 用规范化后的精确字符串比较。因此 <code>src/**</code> 不是“整个 src”，而是一个几乎不会存在的文件名。它不会造成宽授权，只会让 executor 连一个正常文件都写不进去。</p>
       </div>
       <p>真正的反例有三个。第一，把一个 WO 写成四十个精确文件的清单，理由是“顺便一起改”。<code>add-wo</code> 会接受，因为没有重叠，也没有文件数量上限。失败点在 G3：verifier 无法把四十个文件的 diff 映射到少数 AC，<code>affected_cases</code> 与回滚边界同时失去意义。</p>
-      <p>第二，把两个本应独立的 WO 合并成一个，来绕过重叠拒绝。claim 的互斥仍然成立，但评审和回滚的切片没了。更糟的是，合并后的 WO 往往会把两条不相关的 AC 绑在一起，G3 只能给一个整体 verdict；一条通过、一条失败时，没有合法状态可以表达。</p>
+      <p>第二，把两个本应独立的 WO 合并成一个，来绕过重叠提醒。claim 的互斥仍然成立，但评审和回滚的切片没了。更糟的是，合并后的 WO 往往会把两条不相关的 AC 绑在一起，G3 只能给一个整体 verdict；一条通过、一条失败时，没有合法状态可以表达。</p>
       <p>第三，把验收条件写在 WO 标题里。比如标题是“限流器在突发流量下不丢请求”，但 WO 本身没有 <code>acceptance</code> 字段，这句话也不会进入 intent 的 <code>acceptance[]</code>。G0 没有命令可跑，G3 没有 AC 可映射；标题读起来像合同，实际只是一句描述。正确的做法是让 WO 通过 <code>req</code> 指向 intent 中已有的 REQ，由 REQ 携带可执行的验收条件。</p>
-      <p>这三个反例暴露了同一件事：<code>add-wo</code> 能拒绝“写域重叠”，但不能判断“这个 WO 是否内聚”。后者是 PM 的设计责任。机制只能把冲突前移，不能替人做分解。</p>
+      <p>这三个反例暴露了同一件事：<code>add-wo</code> 能提醒“写域重叠”（strict 拒绝），但不能判断“这个 WO 是否内聚”。后者是 PM 的设计责任。机制只能把冲突前移，不能替人做分解。</p>
 
       <h2><span class="h2-num">6.6</span>代码坐标</h2>
       <table>
@@ -228,7 +229,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 06 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 06 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

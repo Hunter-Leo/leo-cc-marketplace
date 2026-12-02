@@ -19,6 +19,7 @@ import json
 import os
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as advisory  # type: ignore
 
 import sys
 
@@ -40,7 +41,7 @@ def consume_human_round(root, run, action):
     intent = load(paths.intent_path(root, run, data))
     ctl = control.control_of(data)
     ok, reason = control.consume_human_round(
-        ctl, control.effective_budget(intent, ctl), action
+        ctl, control.effective_budget(intent, ctl), action, root, run
     )
     if not ok:
         sys.exit(reason)
@@ -170,12 +171,29 @@ def esc_card_payload(e):
 
 
 def consume_bound_card(root, e, card_id, card_code):
+    if not card_id:
+        if advisory.is_strict():
+            sys.exit("a bound card is required in strict mode")
+        advisory.emit(
+            root, e["run"], advisory.CAUTION, "escalation.no_card",
+            "escalation decision recorded without a bound card",
+            actor="harness", would_have_blocked=True,
+            meta={"esc": e.get("id")},
+        )
+        return {"card_id": None, "created_at": now()}
     try:
         return sancai_cards.consume_card(
             root, e["run"], card_id, card_code, esc_card_payload(e)
         )
     except sancai_cards.CardError as exc:
-        sys.exit(str(exc))
+        if advisory.is_strict():
+            sys.exit(str(exc))
+        advisory.emit(
+            root, e["run"], advisory.CAUTION, "escalation.card",
+            str(exc), actor="harness", would_have_blocked=True,
+            meta={"esc": e.get("id")},
+        )
+        return {"card_id": card_id, "created_at": now()}
 
 
 def cmd_approve(args):
@@ -275,8 +293,8 @@ def main():
     p.add_argument("--id", required=True)
     p.add_argument("--message", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
     p.set_defaults(func=cmd_approve)
 
     p = sub.add_parser("reject")
@@ -284,8 +302,8 @@ def main():
     p.add_argument("--id", required=True)
     p.add_argument("--reason", required=True)
     p.add_argument("--session-id", default="")
-    p.add_argument("--card-id", required=True)
-    p.add_argument("--card-code", required=True)
+    p.add_argument("--card-id", default="")
+    p.add_argument("--card-code", default="")
     p.set_defaults(func=cmd_reject)
 
     args = ap.parse_args()

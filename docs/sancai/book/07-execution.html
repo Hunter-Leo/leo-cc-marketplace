@@ -29,11 +29,11 @@
 
       <h2><span class="h2-num">7.2</span>设计推导：三道墙，而不是一句“小心”</h2>
       <p>执行阶段是动作最密集的地方：读文件、改代码、跑命令、重跑测试。控制点越多，越容易被绕过；所以这里只保留三道结构性护栏，每一道对应一类无法靠自觉消除的失败。</p>
-      <p><strong>第一道是写域。</strong>没有 claim 不能写，有 claim 也只能写 <code>owned_files</code> 中的精确路径。它对应“范围蔓延”：Agent 会把未授权的改动描述成“必要的配套修改”，而写域让这种描述无法变成实际写入。</p>
-      <p><strong>第二道是工具。</strong>能力表（capability table）列出可用工具与动作，表外默认拒绝；Bash 还要经过 argv 级策略，不可逆动作需要一次性 token。它对应“执行器顺手做了别的事”：装依赖、强推、部署、改权限。</p>
-      <p><strong>第三道是证据所有权。</strong>executor 可以读 <code>evidence/</code> 与 <code>verdicts/</code>，但不能写；它可以跑测试，但不能写判定。它对应“自证”：如果执行器能写证据，那么“测试通过”就只是它自己的叙述。</p>
+      <p><strong>第一道是写域。</strong>没有 claim 时写作会得到 <code>caution</code> 提醒，有 claim 但路径不在 <code>owned_files</code> 中会得到 <code>caution</code>（strict 才拒绝）。它对应“范围蔓延”：Agent 会把未授权的改动描述成“必要的配套修改”，提醒与审计让这种描述至少留下可见证据。</p>
+      <p><strong>第二道是工具。</strong>能力表（capability table）列出推荐工具与动作；表外动作默认执行并记录 <code>info</code>，Bash 还要经过 argv 级风险分类，不可逆动作记录 <code>strong</code>。它对应“执行器顺手做了别的事”：装依赖、强推、部署、改权限。</p>
+      <p><strong>第三道是证据所有权。</strong>executor 应当只读 <code>evidence/</code> 与 <code>verdicts/</code>，不写判定；默认模式下直接写 harness 状态会得到 <code>strong</code> 提醒，strict 才拒绝。它对应“自证”：如果执行器能写证据，那么“测试通过”就只是它自己的叙述。</p>
       <p>三道墙之外，循环本身还需要一个分类步骤。因为“测试失败”不是一条指令，而是一个信号；不分类，最便宜的处理方式永远是改期望。分类把“失败”拆成代码错、oracle 错、行为有意改变、语料改变、未知五种，其中只有一种允许改期望，而且必须走 Expected Change。</p>
-      <p>三道墙也不对称。写域与证据所有权由 hook 与路径策略直接拒绝；工具墙是 best-effort，Bash 仍可执行仓库代码；证据墙最强，因为它把“做事”和“判定”分给了不同角色。理解这种不对称，比记住三条口号更重要：前两道墙降低常见越界，第三道墙降低自证。</p>
+      <p>三道墙也不对称。写域与证据所有权由 hook 分类并记录提醒，strict 模式下才拒绝；工具墙是 best-effort，Bash 仍可执行仓库代码；证据墙最强，因为它把“做事”和“判定”分给了不同角色。默认模式下，这些墙是审计与提醒，不是物理隔离；理解这种不对称，比记住三条口号更重要。</p>
 
       <h2><span class="h2-num">7.3</span>主图：执行环与三面墙</h2>
       <figure class="figure">
@@ -97,18 +97,18 @@
           <text x="775" y="76" text-anchor="middle" class="svg-ink" font-size="13">写域墙 · owned_files</text>
           <text x="775" y="98" text-anchor="middle" class="svg-ink" style="font-size:12px">能写：claim 对应的精确路径</text>
           <text x="775" y="117" text-anchor="middle" class="svg-ink" style="font-size:12px">不能写：其他路径、.sancai/**</text>
-          <text x="775" y="136" text-anchor="middle" class="svg-ink" style="font-size:12px">无 claim → 一律拒绝</text>
+          <text x="775" y="136" text-anchor="middle" class="svg-ink" style="font-size:12px">无 claim → 提醒（strict 拒绝）</text>
 
           <rect x="660" y="176" width="230" height="96" rx="10" class="svg-box-teal"/>
           <text x="775" y="200" text-anchor="middle" class="svg-ink" font-size="13">工具墙 · capability</text>
           <text x="775" y="222" text-anchor="middle" class="svg-ink" style="font-size:12px">能跑：表内命令与测试</text>
-          <text x="775" y="241" text-anchor="middle" class="svg-ink" style="font-size:12px">不能跑：表外工具、shell 组合</text>
+          <text x="775" y="241" text-anchor="middle" class="svg-ink" style="font-size:12px">提醒：表外工具、shell 组合（strict 拒绝）</text>
           <text x="775" y="260" text-anchor="middle" class="svg-ink" style="font-size:12px">不可逆动作 → 一次性 token</text>
 
           <rect x="660" y="300" width="230" height="96" rx="10" class="svg-box-teal"/>
           <text x="775" y="324" text-anchor="middle" class="svg-ink" font-size="13">证据墙 · harness-owned</text>
           <text x="775" y="346" text-anchor="middle" class="svg-ink" style="font-size:12px">能读：evidence / verdict</text>
-          <text x="775" y="365" text-anchor="middle" class="svg-ink" style="font-size:12px">不能写：证据与判定</text>
+          <text x="775" y="365" text-anchor="middle" class="svg-ink" style="font-size:12px">提醒：证据与判定（strict 拒绝）</text>
           <text x="775" y="384" text-anchor="middle" class="svg-ink" style="font-size:12px">完成由 G0/G3 决定，不由报告决定</text>
 
           <line x1="640" y1="52" x2="640" y2="410" class="svg-line svg-dash" stroke-width="1.5"/>
@@ -202,7 +202,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 07 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 07 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

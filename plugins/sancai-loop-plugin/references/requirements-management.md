@@ -78,7 +78,8 @@ shell quoting problems and keep parentheses and punctuation intact.
 The project ledger is authored during H1. From `executing` until the run is
 accepted or abandoned, the ledger is frozen:
 
-- `promote`, `accept`, `defer`, `reject`, and `blueprint` are refused.
+- `promote`, `accept`, `defer`, `reject`, and `blueprint` record a
+  `req.frozen_ledger` caution; strict mode refuses.
 - `capture` does not write the project backlog; it appends to the run-local
   staging file (`L2-harness/project-updates.json`).
 - `select` only works while `planning` and the intent is unsigned.
@@ -107,8 +108,9 @@ See `closeout.md`.
 - An intent **with** `requirements` forces every `add-wo --req` to name one of
   them. A WO without `--req` is refused; a REQ not in the snapshot is refused.
 
-H3 acceptance walks the snapshot: every selected REQ must have at least one
-`verified` or `merged` WO bound to it, otherwise acceptance is refused with
+H3 acceptance walks the snapshot: every selected REQ should have at least one
+`verified` or `merged` WO bound to it. Default mode records
+`accept.no_verified_wo` and continues; strict mode refuses with
 `requirement has no verified work order: REQ-…`.
 
 ## Capture points

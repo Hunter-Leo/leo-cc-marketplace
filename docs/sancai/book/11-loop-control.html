@@ -54,7 +54,7 @@
         <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 11.1 · 四层循环与三个预算闸门，窄屏可横向滑动">
           <svg viewBox="0 0 920 470" style="min-width:680px" role="img" aria-labelledby="fig11-1-title fig11-1-desc">
             <title id="fig11-1-title">Run 级 attempt、human 与 deadline 三个预算截断四层循环，耗尽后进入受控 paused</title>
-            <desc id="fig11-1-desc">外层是 Run 循环，内层是 claim、executor、G0、verifier、G3 组成的 attempt 循环；changes_requested 回到 claim，每次 claim 消耗一个 run 级 attempt。human 循环消耗 max_human_rounds，stop lease 由相同指纹累积触发。底部三个字段是唯一预算来源；任一耗尽进入 paused，拒绝写入但允许 stop、accept、abandon，恢复只通过 budget-grant 追加 grants。</desc>
+            <desc id="fig11-1-desc">外层是 Run 循环，内层是 claim、executor、G0、verifier、G3 组成的 attempt 循环；changes_requested 回到 claim，每次 claim 消耗一个 run 级 attempt。human 循环消耗 max_human_rounds，stop lease 由相同指纹累积触发。底部三个字段是唯一预算来源；任一耗尽进入 paused，提醒暂停（strict 拒绝）但允许 stop、accept、abandon，恢复只通过 budget-grant 追加 grants。</desc>
             <defs>
               <marker id="fig11-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
@@ -117,7 +117,7 @@
             <text x="430" y="400" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">max_human_rounds 6</text>
             <rect x="570" y="380" width="300" height="30" rx="8" class="svg-box"/>
             <text x="720" y="400" text-anchor="middle" class="svg-mono svg-ink" style="font-size:12px">deadline_seconds 172800</text>
-            <text x="40" y="436" class="svg-ink" style="font-size:12px">任一耗尽 → paused：拒绝写入；允许 stop / accept / abandon；恢复只走 budget-grant，追加 grants，不改已签 intent。</text>
+            <text x="40" y="436" class="svg-ink" style="font-size:12px">任一耗尽 → 默认记录 caution 提醒并继续；strict 进入 paused。恢复走 budget-grant，追加 grants，不改已签 intent。</text>
           </svg>
         </div>
         <figcaption><strong>读法：</strong>内层回路每转一圈，消耗的是外层同一个 attempt 池；没有“这个 WO 自己的预算”。底部三个字段是唯一的闸门，paused 是它们共同的结果，不是某一次异常的副产品。</figcaption>
@@ -133,13 +133,13 @@
 
       <p>human round 的消费点是需要人拍板的动作：<code>sign</code>、<code>record-intent</code>、<code>verifier-prepare</code> 与 H2 的 <code>approve</code>/<code>reject</code> 会先消耗一轮。这里有一个当前实现的已知缺口：<code>accept</code> 直接执行 <code>human_rounds += 1</code>，没有先走预算检查，因此可能在超过上限之后才暂停。它不改变“人类轮次是有限资源”的设计，但意味着计数不是在所有入口都严格前置。</p>
 
-      <p>无进展检测独立于 attempt 计数。Stop hook 与 integration check 都会计算 progress fingerprint；如果与上一次相同，<code>no_progress_streak</code> 加一，否则重置为 0 并更新 <code>last_progress_at</code>。streak 达到 <code>no_progress_cap(max_attempts)</code> 时，harness 把 Run 置为 <code>paused</code> 并允许 Stop。指纹由 <code>sancai_control.py</code> 计算，包含 Run 状态、每个 WO 的状态与所属 REQ、evidence 与 verdict 的语义哈希、gate 结果、<code>git diff HEAD --binary</code> 的哈希、未关闭升级、需求快照与 revision、集成证据摘要、staged 更新、closeout plan 摘要与最后一次人类决定；计算前会剥掉 <code>collected_at</code>、<code>written_at</code>、<code>created_at</code>、<code>updated_at</code>、<code>started_at</code>、<code>finished_at</code>、<code>timestamp</code>、<code>duration_ms</code> 这些易变字段。</p>
+      <p>无进展检测独立于 attempt 计数。Stop hook 与 integration check 都会计算 progress fingerprint；如果与上一次相同，<code>no_progress_streak</code> 加一，否则重置为 0 并更新 <code>last_progress_at</code>。streak 达到 <code>no_progress_cap(max_attempts)</code> 时，默认模式只记录提醒并允许 Stop；strict 模式才把 Run 置为 <code>paused</code>。指纹由 <code>sancai_control.py</code> 计算，包含 Run 状态、每个 WO 的状态与所属 REQ、evidence 与 verdict 的语义哈希、gate 结果、<code>git diff HEAD --binary</code> 的哈希、未关闭升级、需求快照与 revision、集成证据摘要、staged 更新、closeout plan 摘要与最后一次人类决定；计算前会剥掉 <code>collected_at</code>、<code>written_at</code>、<code>created_at</code>、<code>updated_at</code>、<code>started_at</code>、<code>finished_at</code>、<code>timestamp</code>、<code>duration_ms</code> 这些易变字段。</p>
 
-      <p><code>paused</code> 不是崩溃，也不是 <code>blocked</code>。<code>blocked</code> 来自门禁的协议或证据问题，例如证据缺失、verifier 独立性不成立、集成前置不满足；它并不等同于“有人升级了问题”。<code>paused</code> 来自预算或无进展，恢复路径是授权。暂停时，Write、Edit、MultiEdit、NotebookEdit 被拒绝，Task/Agent 被拒绝，<code>mcp__*</code> 被拒绝；Bash 只允许人类决策命令走 <code>ask</code>（<code>sign</code>、<code>record-intent</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code>）与只读的 status、card、timeline；Stop 被允许，因为停下来正是暂停要保护的动作。</p>
+      <p><code>paused</code> 不是崩溃，也不是 <code>blocked</code>。<code>blocked</code> 来自门禁的协议或证据问题，例如证据缺失、verifier 独立性不成立、集成前置不满足；它并不等同于“有人升级了问题”。<code>paused</code> 来自预算或无进展，恢复路径是授权。默认模式下，预算耗尽先记录 <code>caution</code> 与 <code>would_have_blocked</code>，由 Agent 决定是否停下或申请 grant；strict 模式才把 Run 置为 <code>paused</code>，暂停时 Write、Edit、MultiEdit、NotebookEdit、Task/Agent 与 <code>mcp__*</code> 被拒绝，只有人类决策命令与只读状态可走。</p>
 
-      <p>Stop lease 是同一套预算在宿主事件上的应用。Agent 尝试结束一个未终态 Run 时，Stop hook 计算当前指纹：如果与上次相同，streak 累加；达到上限就暂停并放行 Stop，避免“结束不了又做不了事”的死锁。如果指纹变了，说明还有进展，Stop 被阻止，Run 继续。没有 session id 时 Stop 也会被阻止，因为无法判断是哪个会话在结束 Run。</p>
+      <p>Stop lease 是同一套预算在宿主事件上的应用。Agent 尝试结束一个未终态 Run 时，默认模式只记录 <code>hook.stop_unfinished</code> 提醒，不修改状态；strict 模式才计算指纹、累加 streak，达到上限就暂停并放行 Stop，否则阻止结束。没有 session id 时默认只提醒，strict 模式会阻止，因为无法判断是哪个会话在结束 Run。</p>
 
-      <p>恢复只走 <code>budget-grant</code>。它只能上调字段，把 grant 追加到 <code>control.grants</code>，清除 paused 与无进展状态，不修改已签 intent；有效预算取基础值与所有 grant 的最大值。grant 是人类决策命令，Agent 的 Bash 不能直接调用；唯一路径是通过 <code>sancai_decide.py</code>，由 hook 转成宿主的人类 permission prompt。暂停期间 <code>accept</code> 与 <code>abandon</code> 仍然可用，因为结束一个 Run 不应该被“预算用完”卡住。</p>
+      <p>恢复只走 <code>budget-grant</code>。它只能上调字段，把 grant 追加到 <code>control.grants</code>，清除 paused 与无进展状态，不修改已签 intent；有效预算取基础值与所有 grant 的最大值。默认模式下 Agent 可以调用，并记录 <code>hook.human_command</code> 提醒；strict 模式下必须通过 <code>sancai_decide.py</code>，由 hook 转成宿主的 permission prompt。</p>
 
       <p><code>grants</code> 是恢复的审计记录，不只是数值。每次 grant 记录字段、目标值与原因；有效预算取基础值与所有 grant 的最大值，所以 grant 只能放宽、不能收紧，也不能通过 grant 改写已签 intent 的原始数字。要收紧预算，正确做法是 abandon 后重新签一份 intent，而不是在运行中把上限调低。</p>
 
@@ -147,8 +147,8 @@
         <span class="figure-label">图 11.2 · 暂停判定与恢复入口</span>
         <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 11.2 · 暂停判定与恢复入口，窄屏可横向滑动">
           <svg viewBox="0 0 920 300" style="min-width:680px" role="img" aria-labelledby="fig11-2-title fig11-2-desc">
-            <title id="fig11-2-title">写操作先经过 paused 判定；暂停时只有结束类动作与人类 grant 能通过</title>
-            <desc id="fig11-2-desc">写请求先检查 control.status 是否为 paused。不是则继续检查 attempt、deadline 与 no-progress，通过则允许，耗尽则暂停。是 paused 则拒绝写入，但 status、card、timeline 等只读动作与 stop、accept、abandon 仍允许；budget-grant 由人类通过 native prompt 追加，清除暂停状态。</desc>
+            <title id="fig11-2-title">默认模式 paused 只提醒；strict 模式才提醒暂停（strict 拒绝），直到人类 grant</title>
+            <desc id="fig11-2-desc">默认模式写请求先记录 paused 提醒并继续；strict 模式才在 control.status 为 paused 时提醒暂停（strict 拒绝），只允许 status、card、timeline 等只读动作与 stop、accept、abandon。budget-grant 默认由 Agent 记录提醒后执行，strict 下由人类通过 native prompt 追加，清除暂停状态。</desc>
             <defs>
               <marker id="fig11-2-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
@@ -170,7 +170,7 @@
             <text x="350" y="72" text-anchor="middle" class="svg-small">== paused?</text>
 
             <rect x="520" y="26" width="180" height="64" rx="12" class="svg-box-danger"/>
-            <text x="610" y="52" text-anchor="middle" class="svg-label">拒绝写入</text>
+            <text x="610" y="52" text-anchor="middle" class="svg-label">提醒暂停（strict 拒绝）</text>
             <text x="610" y="72" text-anchor="middle" class="svg-small">paused</text>
 
             <rect x="520" y="150" width="350" height="120" rx="12" class="svg-box-teal"/>
@@ -217,7 +217,7 @@
 
       <p>第一个反例是新增第四个预算字段，比如 <code>max_verifier_rounds</code>，写进 schema、写进文档，却没有接入任何 gate 或 hook。它看起来让控制更精细，实际只是让 intent 多了一个没人执行的承诺。字段是否有效，不取决于它是否被校验为整数，而取决于是否存在一个代码路径在超限时拒绝动作。Sancai 只有三个字段，正是因为这三个都有明确的消费点；再加一个，必须先回答“哪个函数在什么时候读它、超限后哪个状态变化”。</p>
 
-      <p>第二个反例是预算耗尽后让 Agent 自己执行 <code>budget-grant</code>。这在能力层就被拒绝：<code>budget-grant</code> 属于人类决策子命令，Agent 的 Bash 不能直接调用；唯一路径是由 hook 转成宿主的人类 permission prompt。即使绕过命令层，设计上也不成立：刹车不能交给被刹车约束的人。恢复必须留下人类授权的记录，<code>grants</code> 就是这条记录。</p>
+      <p>第二个反例是预算耗尽后让 Agent 自己执行 <code>budget-grant</code>。strict 模式在能力层拒绝：<code>budget-grant</code> 属于人类决策子命令，Agent 的 Bash 不能直接调用；唯一路径是由 hook 转成宿主的人类 permission prompt。默认 advisory 模式允许执行，但会记录 <code>hook.human_command</code> 与 grant 本身，因此“刹车交给被刹车者”的风险从阻断变成了可审计的偏离。要恢复旧边界，设 <code>SANCAI_STRICT=1</code>。</p>
 
       <p>第三个反例是把 paused 当成 blocked，反复让 Agent 解释为什么需要更多预算。解释不产生 grant；暂停状态不会因为 Agent 说了什么而改变。人类要么追加预算，要么接受或放弃。把恢复变成一场说服，等于把刹车重新交回给被约束者。</p>
 
@@ -253,7 +253,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 11 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 11 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

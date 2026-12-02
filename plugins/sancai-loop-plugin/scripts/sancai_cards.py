@@ -16,6 +16,7 @@ import math
 import os
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as _advisory  # type: ignore
 
 import re
 import uuid
@@ -258,26 +259,42 @@ def card_age_seconds(card, now_dt=None):
 
 def consume_card(root, run, card_id, card_code=None, expected_payload=None):
     card = load_card(root, run, card_id)
+    strict = _advisory.is_strict()
+
+    def note(policy_id, reason):
+        _advisory.emit(
+            root, run, _advisory.CAUTION, policy_id, reason,
+            actor="harness", would_have_blocked=True,
+        )
 
     problems = verify_card(card, expected_payload)
     if problems:
-        raise CardError("card verification failed: " + "; ".join(problems))
+        if strict:
+            raise CardError("card verification failed: " + "; ".join(problems))
+        note("card.verify", "card verification issues: " + "; ".join(problems))
 
     if card_code is not None and card_code != card.get("card_code"):
-        raise CardError("card_code mismatch: reply does not match this card")
+        if strict:
+            raise CardError("card_code mismatch: reply does not match this card")
+        note("card.code", "card_code mismatch; the reply is not bound to this card")
 
     if card.get("used_at"):
-        raise CardError(f"card already used at {card['used_at']}")
+        if strict:
+            raise CardError(f"card already used at {card['used_at']}")
+        note("card.reused", f"card was already used at {card['used_at']}")
 
     tier = card.get("tier", "T2")
     dwell = DWELL_SECONDS.get(tier, 0)
     age = card_age_seconds(card)
     if age < dwell:
         remaining = dwell - age
-        raise CardError(
+        message = (
             f"card is too fresh: tier {tier} requires {dwell}s dwell, "
             f"{math.ceil(remaining)}s remaining"
         )
+        if strict:
+            raise CardError(message)
+        note("card.dwell", message)
 
     marker = card_path(root, run, card_id) + ".used"
     try:

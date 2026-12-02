@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import sancai_paths as paths  # type: ignore
+import sancai_advisory as advisory  # type: ignore
 
 DEFAULT_BUDGET = {
     "max_attempts": 10,
@@ -138,14 +139,24 @@ def consume_attempt(control, budget, wo):
     return True, ""
 
 
-def consume_human_round(control, budget, action):
+def consume_human_round(control, budget, action, root=None, run=None):
     if control.get("status") == "paused":
         return True, ""
     if control.get("human_rounds", 0) >= budget["max_human_rounds"]:
-        return False, (
+        message = (
             f"human-round budget exhausted: {control.get('human_rounds', 0)}"
-            f"/{budget['max_human_rounds']}; only accept/abandon/budget grant is allowed"
+            f"/{budget['max_human_rounds']}; consider accept/abandon/budget grant"
         )
+        if advisory.is_strict():
+            return False, message
+        if root:
+            advisory.emit(
+                root, run, advisory.CAUTION, "control.human_round_budget",
+                message, actor="harness", would_have_blocked=True,
+                meta={"action": action},
+            )
+        control["human_rounds"] = control.get("human_rounds", 0) + 1
+        return True, message
     control["human_rounds"] = control.get("human_rounds", 0) + 1
     return True, ""
 

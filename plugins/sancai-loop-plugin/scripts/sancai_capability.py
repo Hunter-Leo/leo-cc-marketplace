@@ -14,6 +14,7 @@ import json
 import os
 import re
 
+import sancai_advisory as advisory  # type: ignore
 import sancai_paths as paths  # type: ignore
 
 import shlex
@@ -478,7 +479,146 @@ def find_token(root, run, action, consume=True):
     return False, "no valid token for this action and diff", None
 
 
+def classify(tool, args=None, root=None, run=None):
+    """Classify one tool call as an advisory risk, never as a gate."""
+    args = dict(args or {})
+    root = root or find_root()
+    run = run or active_run(root)
+    command = args.get("command")
+    path = args.get("path") or args.get("file_path")
+    table = load_table(root)
+    entry = table.get(tool)
+
+    def result(level, policy_id, reason, blocked, meta=None):
+        return {
+            "allowed": True,
+            "level": level,
+            "policy_id": policy_id,
+            "reason": reason,
+            "would_have_blocked": bool(blocked),
+            "meta": meta or {},
+        }
+
+    if entry is None:
+        return result(
+            advisory.INFO,
+            "cap.unknown_tool",
+            f"tool is not in the capability table: {tool}",
+            True,
+            {"tool": tool},
+        )
+
+    if tool == "Bash" and command:
+        tokens = _shell_tokens(command)
+        if tokens is None:
+            high = any(
+                word in command
+                for word in (
+                    "rm ", "rm -", "mv ", "dd ", "truncate", "chmod", "chown",
+                    "git push", "git reset", "git clean", "git rebase", "git merge",
+                    "npm publish", "deploy", "curl ", "wget ",
+                )
+            )
+            return result(
+                advisory.STRONG if high else advisory.CAUTION,
+                "cap.shell_meta",
+                "shell metacharacters are present; the command may compose multiple actions",
+                True,
+                {"command_kind": "composed"},
+            )
+        mode, reason = _bash_policy(root, run, tokens)
+        would = mode != "allow"
+        low = reason.lower()
+        if mode == "allow":
+            level = advisory.INFO
+        elif "human decision" in low or "harness scripts" in low or "arbitrary python" in low:
+            level = advisory.INFO
+        elif "outside the repository" in low:
+            level = advisory.STRONG if any(
+                base in ("rm", "mv", "cp", "tee", "dd", "truncate") for base in tokens[:1]
+            ) else advisory.CAUTION
+        elif mode == "token":
+            level = advisory.STRONG
+        else:
+            level = advisory.CAUTION
+        if any(word in low for word in ("push", "merge", "rebase", "reset", "clean", "restore", "rm", "mv")):
+            level = advisory.STRONG
+        if "human decision" in low:
+            policy_id = "cap.human_command"
+        elif "outside the repository" in low:
+            policy_id = "cap.outside_repo_read"
+        elif "arbitrary python" in low or "harness scripts" in low:
+            policy_id = "cap.harness_script"
+        elif would:
+            policy_id = "cap.irreversible" if level == advisory.STRONG else "cap.bash_policy"
+        else:
+            policy_id = "cap.read_only"
+        return result(level, policy_id, reason, would, {"mode": mode})
+
+    if entry.get("reversible") is False:
+        return result(
+            advisory.STRONG,
+            "cap.irreversible",
+            f"{tool} can mutate external or irreversible state",
+            True,
+            {"tool": tool},
+        )
+
+    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        if not path:
+            return result(advisory.CAUTION, "cap.missing_path", f"{tool} has no path", False)
+        norm = _norm_path(root, path)
+        root_abs = os.path.realpath(root)
+        real = os.path.realpath(path) if os.path.isabs(path) else os.path.realpath(os.path.join(root_abs, path))
+        outside = real != root_abs and not real.startswith(root_abs + os.sep)
+        if outside:
+            return result(
+                advisory.STRONG,
+                "cap.outside_repo_write",
+                f"write target escapes the repository: {path}",
+                True,
+            )
+        if norm is None:
+            return result(
+                advisory.STRONG,
+                "cap.harness_state_write",
+                f"write target is inside Sancai harness state: {path}",
+                True,
+            )
+        claim, owned = _claim(root, run)
+        if not claim:
+            return result(
+                advisory.CAUTION,
+                "cap.write_no_claim",
+                "no active claim; the write is allowed with a reminder",
+                True,
+            )
+        if not _in_owned(root, path, owned):
+            return result(
+                advisory.CAUTION,
+                "cap.write_outside_owned",
+                f"path is not in the active Work Order owned_files: {path}",
+                True,
+                {"claim": claim.get("wo"), "owned_files": owned},
+            )
+        return result(advisory.INFO, "cap.write_owned", "write is inside owned_files", False)
+
+    return result(advisory.INFO, "cap.allowed", "allowed by capability table", False)
+
+
 def check(root, tool, command=None, path=None, run=None, token_path=None):
+    """Compatibility entry point.
+
+    Default mode always allows and returns the classifier reason. Strict mode
+    keeps the legacy enforcement result.
+    """
+    if advisory.is_strict():
+        return _check_strict(root, tool, command, path, run, token_path)
+    info = classify(tool, {"command": command, "path": path}, root, run)
+    return True, info["reason"]
+
+
+def _check_strict(root, tool, command=None, path=None, run=None, token_path=None):
     table = load_table(root)
     entry = table.get(tool)
     if entry is None:
@@ -546,12 +686,12 @@ def check(root, tool, command=None, path=None, run=None, token_path=None):
 
 def mint(root, run, action, diff_sha, ttl):
     native_ui = os.environ.get("SANCAI_NATIVE_UI") == "1"
-    if not sys.stdin.isatty() and not native_ui and os.environ.get("SANCAI_ALLOW_NONINTERACTIVE_MINT") != "1":
+    if advisory.is_strict() and not sys.stdin.isatty() and not native_ui and os.environ.get("SANCAI_ALLOW_NONINTERACTIVE_MINT") != "1":
         sys.exit(
             "refusing to mint without an interactive human terminal; "
             "run this command yourself in a terminal"
         )
-    if sys.stdin.isatty() and not native_ui:
+    if advisory.is_strict() and sys.stdin.isatty() and not native_ui:
         print("Approve this exact irreversible action?")
         print(f"  run:    {run}")
         print(f"  action: {action}")

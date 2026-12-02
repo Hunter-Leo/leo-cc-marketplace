@@ -89,9 +89,10 @@ capture TODO ──► human promote ──► REQ (proposed) ──► human ac
 - From `executing` until H3, the project ledger is frozen; captures stage in
   `L2-harness/project-updates.json`.
 - An intent without `requirements` is legacy: Work Orders need no `--req`.
-- H3 refuses acceptance until every selected REQ has a verified Work Order and
-  the closeout transaction publishes staged TODOs and marks those REQs
-  `verified`. A crash mid-closeout resumes with `sancai_closeout.py resume`.
+- H3 records an advisory when a selected REQ lacks a verified Work Order; the
+  closeout transaction publishes staged TODOs and marks those REQs `verified`.
+  Strict mode refuses acceptance in that case. A crash mid-closeout resumes with
+  `sancai_closeout.py resume`.
 - H3 `--disposition defer:<FOLLOWUP-ID>` stages a backlog TODO; it does not create
   a Work Order in the accepted run.
 
@@ -131,11 +132,12 @@ context, draft 2-3 grounded candidates with consequences, and ask one at a time
 through the native question UI (Other = the human writes their own). Record the
 choices with `record --resolutions` (every signal must be covered), then ask
 `Start / Edit / Cancel` in the interactive UI and record the explicit choice with
-`sancai_decide.py record-intent`. High-risk runs use the card +
-`sancai_decide.py sign`; the hook turns both into the host permission prompt, so
-the human clicks Allow. `sancai_human.py` is only the T4/terminal fallback.
-H2/H3 use the card + `sancai_decide.py approve|reject|accept`; no command
-copying.
+`sancai_decide.py record-intent` or `sancai_state.py sign`. Both paths record
+the human's confirmation; a rendered card and the host permission prompt are
+recommended for high-risk work but are not required. `sancai_human.py` remains
+the T4/terminal option. H2/H3 follow the same rule: show the decision material,
+get an explicit reply, then record it with `sancai_decide.py` or the direct
+command.
 
 Signing prints the complete intent map (goal, narrative, non-goals, acceptance,
 scope, requirements, alignment choices, glossary/ADRs, Work Orders, budget,
@@ -151,7 +153,8 @@ Stop and ask the human only on: irreversible / out_of_scope / spec_ambiguous.
 
 ## Human touchpoints
 
-Before every human decision, render the card; never narrate it yourself:
+Render the card when it helps the human see the decision; it is not required for
+every command:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" current --run <run>
@@ -161,7 +164,7 @@ It opens with an ASCII flow map of the three layers, marks the current decision
 with `▶ … ◀`, then shows the stage, current layer (L3/L2/L1), progress, trigger,
 what happened, why the human is needed, impact, and numbered options. The flow
 map comes from `graph.json`; do not reconstruct it from memory. Output the card
-verbatim and parse the reply using the grammar in `/sancai`.
+verbatim and parse any reply using the grammar in `/sancai`.
 
 The card is the deterministic position report, not the whole explanation. Before
 each human question, add your own ASCII diagram of the decision material, sized
@@ -186,17 +189,17 @@ Human replies are explicit:
 - H3 reject: record a concrete `--reason`; do not infer rejection from silence.
 - H3 accept: `accepted` / `confirmed` / `yes`; a bare `ok` or `1` is not acceptance.
 
-## Card binding contract (Phase 1)
+## Card binding (optional)
 
-Every actionable card is persisted by `sancai_card.py` and ends with:
+When a card is rendered, it is persisted by `sancai_card.py` and may end with:
 
 ```
 Card  CARD-xxxxxxxxxxxx   Code  xxxxxxxx
 Reply example: <verb> CARD-xxxxxxxxxxxx xxxxxxxx
 ```
 
-The card is the human's decision object; the decision command must prove it saw
-that exact card:
+Passing the pair is the strongest way to prove the decision saw that exact
+card:
 
 ```text
 sign    --card-id <CARD-ID> --card-code <CODE>
@@ -208,18 +211,21 @@ accept  --card-id <CARD-ID> --card-code <CODE> --session-id <id>
 
 Binding rules:
 
-- The agent copies the pair from the rendered card verbatim. **It never invents,
-  guesses, derives, or reuses a card code.** A hallucinated code fails.
-- A card is single-use. A consumed card cannot be replayed; render a new card.
+- Copy the pair from the rendered card verbatim. Never invent or guess a code;
+  a wrong code records a caution advisory and continues in default mode.
+- A consumed card is single-use. Reusing it records an advisory; strict mode
+  rejects it.
 - The card payload is integrity-hashed (`sancai_cards.py`); editing `goal`,
   `evidence`, `wos`, gate results, or findings invalidates it. Cards are not
-  signed — the human gate is the native permission prompt. The decision command
-  also checks the live state still matches the card payload.
+  signed.
+- Omit `--card-id/--card-code` when the human confirmed conversationally; the
+  decision is recorded with an `*.no_card` advisory. `SANCAI_STRICT=1` restores
+  the hard requirement.
 - Cards have a dwell tier: `T0`/`T1` immediate, `T2` (default) 3s, `T3` 10s,
-  `T4` 60s. "too fresh" means wait; do not retry in a tight loop to bypass it.
-- Accept cards hash the verdict findings. Findings require `--ack-findings`;
-  major findings also require exactly one `defer:<FOLLOWUP-ID>` or `waive:<reason>`;
-  blocker/critical findings can never be accepted.
+  `T4` 60s. A too-fresh card is advisory; wait if you want a clean record.
+- Accept cards hash the verdict findings. Findings should be acknowledged;
+  major findings should carry one `defer:<FOLLOWUP-ID>` or `waive:<reason>`.
+  Blockers produce a strong advisory and strict mode refuses.
 - Verify a card at any time with
   `sancai_card.py verify --run <run> --card-id <CARD-ID> --json`.
 
@@ -231,7 +237,7 @@ sancai_requirements.py project REQ/TODO ledger, selection, blueprint
 sancai_check_ac.py   G0: run AC/tests/coverage, freeze ECs, write evidence
 sancai_change.py     validate/freeze/classify expected changes (harness CLI)
 sancai_tests.py      run test/coverage commands, parse structured reports
-sancai_capability.py tool capability table, fail-closed check, capability tokens
+sancai_capability.py tool capability table, risk classification, advisory audit, optional tokens
 sancai_gate.py       combine G0 + G3, write gate verdict
 sancai_verdict.py    verifier writes a structured verdict via Bash
 sancai_escalate.py   structured escalation, dedupe, queue, approval record
@@ -256,17 +262,29 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_state.py" progress \
 ```text
 1. Authority belongs to the layer, not the role.
 2. Completion is decided by harness-collected evidence, not by narration.
-3. Irreversible actions only leave through a human-approved capability.
-4. Unlisted tools are denied (fail closed).
+3. Irreversible actions should leave through a human-confirmed capability; the
+   harness records a strong advisory when they do not.
+4. Unlisted tools and unusual shell forms are allowed with an advisory; the
+   default harness never fails closed.
 5. The plugin is not a sandbox; pair it with OS-level isolation.
 6. No eval, no autonomy.
 7. The graph is a read model; it explains state, it never authorizes.
-8. H1/H3 are contract gates, not cryptographic proof of a human; high-risk repos set `SANCAI_REQUIRE_TTY_SIGN=1` and use the native-prompt sign/mint path (T4 may use `sancai_human.py`).
-9. Human decisions consume a rendered card: no card id + code, no decision. The model never invents a code.
-10. `sancai_decide.py` is the only agent-allowed decision path; the hook forces `permissionDecision: "ask"`. Direct `sign/approve/reject/accept/write`, `sancai_requirements.py promote/accept/defer/reject`, and `sancai_human.py` are agent-denied. No secret is involved: the human gate is the native permission prompt plus the state machine.
+8. H1/H3 are contract checkpoints, not cryptographic proof of a human. The
+   default flow records the human's conversational confirmation; high-risk
+   repos can set SANCAI_REQUIRE_TTY_SIGN=1 or SANCAI_STRICT=1.
+9. Cards are optional explanations. When a card is used, its id/code should be
+   copied verbatim; a missing or stale card produces an advisory, not a block.
+10. sancai_decide.py is a convenience path for native prompts. Direct
+    sign/approve/reject/accept and requirements promote/accept defer to the
+    agent's judgment and are recorded as advisories. No secret is involved.
 11. The status line and timeline are generated by scripts; the model never invents progress.
 12. A raw capture never mutates an intent. Only `select` writes `requirements[]`, only in planning, and only with human-accepted REQs.
 ```
+
+Advisory mode is the default. Every policy outcome is appended to
+`.sancai/runs/<run>/audit/events.jsonl` with `policy_id`, `level`
+(`info|caution|strong`), and `would_have_blocked`. `SANCAI_STRICT=1` restores the
+old deny/ask/block behavior for audits and high-risk repos.
 
 ## Three escalation triggers
 
@@ -362,8 +380,9 @@ Sancai is the target mode; classic mode is the fallback for teams not ready to s
 
 ```text
 - Single repo, single writer, serial. No multi-repo / A2A yet.
-- The default Bash allowlist is conservative. Extend .sancai/capability-table.json
-  per project; unlisted commands are denied (fail closed).
+- The default Bash policy is conservative. Extend .sancai/capability-table.json
+  per project; unlisted commands run with an `info` advisory. `SANCAI_STRICT=1`
+  restores fail-closed denial.
 - Acceptance checks run in the repo root. Isolated per-Work-Order worktrees
   are a Phase 2 item.
 - The Stop guard only applies when run.json has a recorded session id;

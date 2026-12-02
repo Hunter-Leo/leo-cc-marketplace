@@ -138,6 +138,31 @@ class IntegrationGateTest(IntegrationMixin, Phase1CardTest):
         self.assertIn("integration_policy.command", proc.stderr)
 
 
+    def test_accept_without_card_records_advisory(self):
+        saved = self.env.pop("SANCAI_STRICT", None)
+        try:
+            self.prepare_gated_run()
+            self.integration("check", "--run", self.run_id, check=True)
+            self.run_script("sancai_state.py", "transition", "--to", "reviewing",
+                            check=True)
+            proc = self.run_script(
+                "sancai_state.py", "accept", "--message", "confirmed",
+                "--session-id", "s-accept",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(self.run_data()["state"], "accepted")
+            events_path = (self.root / ".sancai" / "runs" / self.run_id
+                           / "audit" / "events.jsonl")
+            events = [json.loads(line) for line in events_path.read_text().splitlines()]
+            self.assertTrue(
+                any(e.get("policy_id") == "accept.no_card" for e in events),
+                events,
+            )
+        finally:
+            if saved is not None:
+                self.env["SANCAI_STRICT"] = saved
+
+
 class CloseoutTest(IntegrationMixin, Phase1CardTest):
     def ledger(self, *args, check=True):
         return self.run_script("sancai_requirements.py", *args, check=check)

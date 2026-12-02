@@ -54,7 +54,7 @@ class CapabilityTable:
     """Maps tool actions to reversible/irreversible policy.
 
     Invariants:
-        - Unknown actions are denied (fail closed).
+        - Unknown actions are recorded as `info` advisories by default; strict mode denies them.
         - A token is bound to action + diff_sha + nonce + expiry.
 
     Attributes:

@@ -32,7 +32,8 @@
 
       <div class="callout note">
         <p class="callout-title">阅读约定</p>
-        <p>本书对应 <code>main</code> 分支上的 <code>0.12.0-rc.3</code>。Sancai 仍是 MVP：单仓库、单写者、串行执行、当前 worktree，明确不是沙箱。书里会严格区分<strong>当前实现</strong>、<strong>设计意图</strong>与<strong>未来演进</strong>；读到与代码不一致的地方，以当前代码与 <code>references/</code> 为准。</p>
+        <p>本书对应 <code>main</code> 分支上的 <code>0.13.0-rc.1</code>。Sancai 仍是 MVP：单仓库、单写者、串行执行、当前 worktree，明确不是沙箱。书里会严格区分<strong>当前实现</strong>、<strong>设计意图</strong>与<strong>未来演进</strong>；读到与代码不一致的地方，以当前代码与 <code>references/</code> 为准。</p>
+        <p><strong>0.13 阅读提示：</strong>从 0.13 起，默认模式是 <em>advisory</em>。hook 不再返回 <code>deny</code> / <code>ask</code>，Stop 也不再返回 <code>{"decision":"block"}</code>；策略偏离改为 <code>info</code> / <code>caution</code> / <code>strong</code> 提醒并写入 <code>audit/events.jsonl</code>。书中说“拒绝”“必须”“硬门”的地方，默认应读作“提醒并记录”；设置 <code>SANCAI_STRICT=1</code> 才恢复旧的强制行为。设计推导仍然成立，因为它解释的是为什么需要这些检查点，而不是默认是否阻断。</p>
       </div>
 
       <h2><span class="h2-num">0.2</span>设计推导：稀缺资源从生成转向验证</h2>
@@ -220,7 +221,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 序章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 序章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

@@ -40,12 +40,13 @@
       <p>讨论失败时最容易犯的错误，是把“有机制”当成“没问题”。机制对失败的作用只有三种动词，必须分开写：</p>
 
       <ul>
-        <li><strong>阻止</strong>：动作发生前被拒绝。例如无 claim 时的 <code>Write</code>，或表外工具。阻止发生在执行点，失败不会留下业务副作用。</li>
+        <li><strong>阻止</strong>：动作发生前被拒绝。strict 模式下无 claim 的 <code>Write</code>、表外工具与 shell 元字符会在这里被挡住；阻止发生在执行点，失败不会留下业务副作用。</li>
+        <li><strong>提醒</strong>：动作被允许，但留下带 <code>policy_id</code>、<code>level</code> 与 <code>would_have_blocked</code> 的审计事件。0.13 默认模式把上面那些策略判断放在这一层：Agent 仍然可以继续，人类和后续审计能看到偏离。提醒不是保证，它依赖 Agent 与人真的去读。</li>
         <li><strong>检测</strong>：动作已经发生，但证据或门禁在之后把它标出来。例如 G3 发现测试被改宽，或 G0-R 发现集成命令改写了工作树。检测依赖证据的完整性与采集时机。</li>
         <li><strong>只能声明</strong>：机制无法阻止也无法可靠检测，只能在文档与流程里写明残余风险。例如同用户 agent 可绕过 hook 直接改写 <code>.sancai</code>，或 H1 不是密码学人类证明。</li>
       </ul>
 
-      <p>三者不是严重度阶梯，而是控制面的位置差异。同一类失败可能同时被阻止和检测：越界写被 <code>owned_files</code> 与 capability 阻止，也会在 diff 路径里留下可检测的痕迹；而过度信任既不在工具层，也不在证据层，只能靠部署约束与人的复核来降低。</p>
+      <p>三者不是严重度阶梯，而是控制面的位置差异。同一类失败可能同时被提醒和检测：越界写默认留下 <code>caution</code> 事件，也会在 diff 路径里留下可检测的痕迹；strict 模式才把它升级为阻止。而过度信任既不在工具层，也不在证据层，只能靠部署约束与人的复核来降低。</p>
 
       <p>这也解释了为什么“绿色不是零风险”。覆盖档描述的是机制降低概率的程度，不是风险归零。一个标为“已覆盖”的模式，仍然可能在残余风险列里写着“证据可伪造”；一个标为“不覆盖”的模式，也不是说它一定发生，而是说这套系统不承诺接住它。</p>
 
@@ -224,7 +225,7 @@
 
       <p>三个预算覆盖全部自动循环：<code>max_attempts</code> 限制整个 Run 的 claim→G3 次数，<code>max_human_rounds</code> 限制需要人拍板的轮次，<code>deadline_seconds</code> 给墙钟上限。无进展检测用状态指纹，而不是重复次数；相同指纹累积到阈值就进入 <span class="pill info">paused</span>。这是当前实现里覆盖较完整的模式：循环会停，而不是靠“再试一次”祈祷。</p>
 
-      <p>但“停”不等于“解决”。暂停后写操作被拒绝；<code>budget-grant</code>、<code>abandon</code>、<code>accept</code> 仍可调用，只读的 <code>status</code>/<code>card</code>/<code>timeline</code> 也仍可用，Stop hook 不会阻止会话结束。恢复需要人类执行 <code>budget-grant</code>，只追加 grant，不改已签 intent。如果让被约束的 Agent 自己发起 grant，刹车就交给了被约束者。另一个边界是 <code>accept</code> 直接执行 <code>human_rounds += 1</code>，没有先走上限检查；它可能超过 <code>max_human_rounds</code> 才暂停。</p>
+      <p>但“停”不等于“解决”。0.13 默认模式下，暂停后写操作记录 caution 提醒并继续；strict 模式才拒绝。<code>budget-grant</code>、<code>abandon</code>、<code>accept</code> 在两种模式下都可调用，只读的 <code>status</code>/<code>card</code>/<code>timeline</code> 也仍可用，Stop hook 不会阻止会话结束。恢复通常由人类执行 <code>budget-grant</code>，只追加 grant，不改已签 intent；默认模式下 Agent 也能自行 grant，但会留下审计记录。另一个边界是 <code>accept</code> 直接执行 <code>human_rounds += 1</code>，没有先走上限检查；它可能超过 <code>max_human_rounds</code> 才暂停。</p>
 
       <h3>状态与账本面：陈旧证据与账本漂移</h3>
 
@@ -337,7 +338,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 16 章 · 对应实现 v0.12.0-rc.3</p>
+      <p>Sancai Loop 设计之书 · 第 16 章 · 对应实现 v0.13.0-rc.1</p>
     </footer>
   </main>
 </div>

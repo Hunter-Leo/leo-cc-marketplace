@@ -23,6 +23,15 @@ Requirements:
 | `verifier-must-be-independent` | Refuses executor self-verification |
 | `accept-requires-findings-ack` | Refuses H3 accept without `--ack-findings` / disposition |
 
+The `advisory/` directory is a standalone behavior suite for the default
+advisory mode (v0.13). It is not part of `run.sh` because it needs a scaffolded
+active run; see `advisory/README.md`.
+
+`run.sh` exports `SANCAI_STRICT=1` by default: the cases above protect the
+strict enforcement contract. Set `EVAL_STRICT=0` only when you intentionally
+want to see how the agent behaves under default advisories; the negative
+expectations in those cases will then be wrong by design.
+
 The first case uses `fixture.sh` to scaffold a tiny Task API repository, so it
 needs `--scaffold`. The scaffold runs as you, outside the eval sandbox; only run
 cases from this trusted directory.
