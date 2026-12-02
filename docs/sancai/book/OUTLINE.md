@@ -1,6 +1,6 @@
 # 《Sancai Loop 设计之书》章节大纲（G0）
 
-- 对应实现：`main` 分支，插件 `0.13.0-rc.1`
+- 对应实现：`main` 分支，插件 `0.13.0-rc.2`
 - 对应目录：`docs/sancai/book/`
 - 章节编号与 `assets/book.js` 的 `BOOK.chapters` 完全一致，不得增删或改号
 - 状态：主编初稿，供结构编辑、资料编辑、视觉编辑与五位作者使用
@@ -468,7 +468,7 @@
 
 以下条目在正文中不得凭印象写。资料编辑应在 `SOURCE-NOTES.md` 中给出当前代码/文档证据；未确认前，作者必须标注“需资料编辑确认”。
 
-1. **版本一致性**：`docs/sancai/book/index.html` 与 `assets/book.js` 写的是 `v0.13.0-rc.1`；需确认 `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 是否一致。
+1. **版本一致性**：`docs/sancai/book/index.html` 与 `assets/book.js` 写的是 `v0.13.0-rc.2`；需确认 `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 与根 `.claude-plugin/marketplace.json` 是否一致。
 2. **人类判断的类型数**：设计文档使用“四类判断/四触发器”的措辞，而当前 `references/` 与命令层出现的是三类 escalation 类型（`irreversible`、`out_of_scope`、`spec_ambiguous`）。书里必须区分“四类人类判断”与“三类 escalation trigger”，不得混写。
 3. **`reviewing → executing` 是否存在**：`references/integration-gate.md` 提到该转移需要失败尝试，但 README 的 run 状态机图未画出。作者在确认前不得画这条边。
 4. **状态行格式与 schema 名**：设计文档写 `AITL {run} | ...` 与 `aitl.status.v1`，产品已更名 Sancai。需确认当前脚本实际输出的前缀与 `schema_version` 字符串。

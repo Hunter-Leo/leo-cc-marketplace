@@ -6,6 +6,23 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0-rc.2] - 2026-12-02
+
+### Fixed
+
+- Advisory audit redaction now masks URL userinfo, values under secret-named
+  metadata keys (`token`, `secret`, `password`, `api_key`, `authorization`),
+  and native prompt text. A `mint --action` URL can no longer leak a token
+  into stdout or `.sancai/runs/<run>/audit/events.jsonl`.
+- A missing `L3-intent/intent.json` records `state.missing_intent` and
+  continues instead of raising a traceback; strict mode still exits cleanly.
+  `accept` loads the intent once, so the advisory is recorded once.
+- `accept --force` now overrides accept policy advisories in strict mode and
+  records `override=true`. The inert `--repair` flags and their changelog
+  claim are removed.
+- Verifier and budget advisories create the audit directory before writing,
+  so events from a fresh run are no longer lost.
+
 ## [0.13.0-rc.1] - 2026-12-02
 
 ### Changed

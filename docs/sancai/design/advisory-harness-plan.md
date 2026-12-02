@@ -1,9 +1,9 @@
 # Sancai Advisory Harness 实施计划
 
-> 对应设计：[`advisory-harness.md`](advisory-harness.md)  
-> 状态：Implemented（0.13.0-rc.1）  
-> 目标版本：`0.13.0-rc.1`  
-> 原则：每个阶段独立可验证、可回滚；先让新行为有测试，再改旧路径。  
+> 对应设计：[`advisory-harness.md`](advisory-harness.md)
+> 状态：Implemented（0.13.0-rc.2）
+> 目标版本：`0.13.0-rc.2`
+> 原则：每个阶段独立可验证、可回滚；先让新行为有测试，再改旧路径。
 > 总体验证：`pytest`、`compileall`、`claude plugin validate`、`git diff --check`。
 
 ---
@@ -440,9 +440,9 @@ python3 -m compileall -q plugins/sancai-loop-plugin/scripts
 
 ### 5.3 版本
 
-- [ ] `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` → `0.13.0-rc.1`
-- [ ] `.claude-plugin/marketplace.json` 的 sancai 条目 → `0.13.0-rc.1`
-- [ ] `plugins/sancai-loop-plugin/CHANGELOG.md` 新增 `[0.13.0-rc.1] - 2026-12-02`
+- [ ] `plugins/sancai-loop-plugin/.claude-plugin/plugin.json` → `0.13.0-rc.2`
+- [ ] `.claude-plugin/marketplace.json` 的 sancai 条目 → `0.13.0-rc.2`
+- [ ] `plugins/sancai-loop-plugin/CHANGELOG.md` 新增 `[0.13.0-rc.2] - 2026-12-02`
 - [ ] `docs/sancai/book/` 所有 `0.12.0-rc.3` 脚注更新；历史 review 文档保持原样。
 - [ ] 顶层 marketplace 版本按目录内容决定是否从 `1.5.0` 升级。
 

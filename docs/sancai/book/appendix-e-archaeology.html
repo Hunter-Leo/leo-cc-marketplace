@@ -39,7 +39,7 @@
         </tbody>
       </table>
 
-      <p>裁决规则只有一条：<strong>current code wins</strong>。文档与代码冲突时，以 <code>plugins/sancai-loop-plugin/scripts/</code> 的读取点、<code>references/</code> 的当前说明与本书 <code>SOURCE-NOTES.md</code> 的 <code>[code-verified]</code> 条目为准。文档里的“Implemented 0.10.0-rc.8”不能证明它在 <code>0.13.0-rc.1</code> 仍然逐字成立。</p>
+      <p>裁决规则只有一条：<strong>current code wins</strong>。文档与代码冲突时，以 <code>plugins/sancai-loop-plugin/scripts/</code> 的读取点、<code>references/</code> 的当前说明与本书 <code>SOURCE-NOTES.md</code> 的 <code>[code-verified]</code> 条目为准。文档里的“Implemented 0.10.0-rc.8”不能证明它在 <code>0.13.0-rc.2</code> 仍然逐字成立。</p>
 
       <div class="callout warning">
         <p class="callout-title">最常见的考古错误</p>
@@ -49,11 +49,11 @@
       <h2><span class="h2-num">E.2</span>文档地层</h2>
 
       <figure class="figure">
-        <span class="figure-label">图 E.1 · 从 v0.4 到 0.13.0-rc.1 的文档地层</span>
-        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 E.1 · 从 v0.4 到 0.13.0-rc.1 的文档地层，窄屏可横向滑动">
+        <span class="figure-label">图 E.1 · 从 v0.4 到 0.13.0-rc.2 的文档地层</span>
+        <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;" tabindex="0" role="group" aria-label="图 E.1 · 从 v0.4 到 0.13.0-rc.2 的文档地层，窄屏可横向滑动">
           <svg viewBox="0 0 920 380" style="min-width:680px" role="img" aria-labelledby="figE-1-title figE-1-desc">
             <title id="figE-1-title">设计文档按时间形成五层，越靠近右侧越接近当前实现</title>
-            <desc id="figE-1-desc">2026-11-19 的 loop-design v0.4 是历史架构，含 G0–G4；11-24 的可观测性设计是意图层；11-25 提交的第一性原理（文档未标日期）与 v0.11 可靠性草案是原则与边界层；11-25 至 11-27 的需求、预算与测试治理文档已实现但版本头过期；11-28 的 run-closeout 与当前 0.13.0-rc.1 最接近当前行为。</desc>
+            <desc id="figE-1-desc">2026-11-19 的 loop-design v0.4 是历史架构，含 G0–G4；11-24 的可观测性设计是意图层；11-25 提交的第一性原理（文档未标日期）与 v0.11 可靠性草案是原则与边界层；11-25 至 11-27 的需求、预算与测试治理文档已实现但版本头过期；11-28 的 run-closeout 与当前 0.13.0-rc.2 最接近当前行为。</desc>
             <defs>
               <marker id="figE-1-m-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 z" style="fill:var(--ink-soft)"/>
@@ -97,7 +97,7 @@
             <circle cx="820" cy="190" r="8" class="svg-accent"/>
             <line x1="820" y1="190" x2="820" y2="130" class="svg-accent" stroke-width="2"/>
             <text x="820" y="96" text-anchor="middle" class="svg-small">11-28 closeout</text>
-            <text x="820" y="114" text-anchor="middle" class="svg-small">当前实现 0.13.0-rc.1</text>
+            <text x="820" y="114" text-anchor="middle" class="svg-small">当前实现 0.13.0-rc.2</text>
 
             <rect x="55" y="330" width="810" height="36" rx="8" class="svg-box"/>
             <text x="460" y="353" text-anchor="middle" class="svg-small">越靠右越接近当前代码；靠左的文档可以解释“为什么”，不能解释“现在是什么”。</text>
@@ -117,7 +117,7 @@
           <tr><td><code>loop-design.md</code></td><td>Draft v0.4 · 部分已被取代</td><td>L3/L2/L1、H1/H2/H3、能力表、卡片与“不做 trust ledger / worktree / 多 agent”的边界</td><td>G0–G4 不是当前门禁；G1 已并入 G0，G2 未作为独立门落地，G4 是 H3 人类接口而非 L2 gate</td></tr>
           <tr><td><code>first-principles-design.md</code></td><td>设计意图 · 原则参考</td><td>六契约、三平面、九不变量；对多 agent、信任账本、图数据库的延期判断</td><td>“四个升级触发器”是设计措辞；当前 escalation 只有三类</td></tr>
           <tr><td><code>observability-design.md</code></td><td>v0.1 · 设计意图</td><td>状态视图、<code>next</code>、时间线与卡片的问题定义</td><td>具体字段以 <code>sancai_graph.py</code> 的 <code>sancai.status.v1</code> 为准，不按文档示例逐字实现</td></tr>
-          <tr><td><code>requirements-management.md</code></td><td>Implemented 0.10.0-rc.8 · 头版本过期</td><td>项目账本、run 快照、冻结与 H3 发布点</td><td>头版本早于当前 <code>0.13.0-rc.1</code>；内容需与 <code>sancai_requirements.py</code> 交叉核对</td></tr>
+          <tr><td><code>requirements-management.md</code></td><td>Implemented 0.10.0-rc.8 · 头版本过期</td><td>项目账本、run 快照、冻结与 H3 发布点</td><td>头版本早于当前 <code>0.13.0-rc.2</code>；内容需与 <code>sancai_requirements.py</code> 交叉核对</td></tr>
           <tr><td><code>loop-control-design.md</code></td><td>Implemented 0.10.0-rc.8 · 头版本过期</td><td>三个预算字段、暂停与 grant 的设计</td><td>不证明 <code>accept</code> 的 human-round 计数已受上限约束</td></tr>
           <tr><td><code>test-governance-design.md</code></td><td>Implemented 0.11.0-rc.1 · 头版本过期</td><td>覆盖率、EC、冻结与 oracle 分类</td><td>80% 是示例门槛，不是代码默认；以 <code>minimum_core_percent</code> 为准</td></tr>
           <tr><td><code>v0.11-reliability-design.md</code></td><td>Draft v0.11 · 仅历史参考 / 部分未落地</td><td>等待、派发、授权、验收四类边界的问题清单</td><td>写作时当前实现是 <code>0.10.0-rc.8</code>；不能把草案字段当成已实现</td></tr>
@@ -164,7 +164,7 @@
           <tr><td><code>accept</code> 的 human-round 上限</td><td><code>cmd_accept</code> 直接 <code>human_rounds += 1</code>，未先做预算检查</td><td>不写“accept 严格受 max_human_rounds 约束”；标为已知缺口</td></tr>
           <tr><td>Gate 是否复验 token</td><td>gate 复验 token 的 <code>used_at</code> 与 run/wo/evidence 绑定；payload hash 在 <code>verdict.py write</code> 时校验</td><td>不写“gate 验证 token 真实性”</td></tr>
           <tr><td>Teammate 模式对 verifier / auditor 的禁止</td><td>角色卡与 SKILL 明确禁止；hook 只按 <code>Task</code> / <code>Agent</code> 的 <code>subagent_type</code> 检查，未做运行验证</td><td>写“文档禁止 + 代码按类型检查”，不写“已完全强制”</td></tr>
-          <tr><td>旧文档版本头</td><td><code>loop-control</code>、<code>requirements</code>、<code>test-governance</code> 分别写 0.10.0-rc.8 / 0.11.0-rc.1；当前是 0.13.0-rc.1</td><td>引用时注明“头版本过期”；以内容与代码核对结果为准</td></tr>
+          <tr><td>旧文档版本头</td><td><code>loop-control</code>、<code>requirements</code>、<code>test-governance</code> 分别写 0.10.0-rc.8 / 0.11.0-rc.1；当前是 0.13.0-rc.2</td><td>引用时注明“头版本过期”；以内容与代码核对结果为准</td></tr>
         </tbody>
       </table>
 
@@ -173,7 +173,7 @@
       <h2><span class="h2-num">E.6</span>推荐阅读顺序</h2>
 
       <ol>
-        <li>先读 <code>run-closeout-design.md</code>：它最接近当前 <code>0.13.0-rc.1</code>，先建立 G0-R 与 H3 的当前图景。</li>
+        <li>先读 <code>run-closeout-design.md</code>：它最接近当前 <code>0.13.0-rc.2</code>，先建立 G0-R 与 H3 的当前图景。</li>
         <li>再读 <code>test-governance-design.md</code> 与 <code>requirements-management.md</code>：补上 EC、覆盖率、账本与冻结。</li>
         <li>读 <code>loop-control-design.md</code>：理解三个预算与暂停，但记住 <code>accept</code> 的计数缺口。</li>
         <li>读 <code>observability-design.md</code>：把状态视图、next 与 timeline 当作设计意图，字段以代码为准。</li>
@@ -194,14 +194,14 @@
 
       <div class="callout note">
         <p class="callout-title">事实口径</p>
-        <p>本附录的“当前实现”以 <code>plugins/sancai-loop-plugin</code> 的 <code>0.13.0-rc.1</code> 为准；文档状态头与代码不一致时，以代码与 <code>references/</code> 为准。任何无法从当前脚本确认的主张，都应标注“需资料编辑确认”，不写成既成事实。</p>
+        <p>本附录的“当前实现”以 <code>plugins/sancai-loop-plugin</code> 的 <code>0.13.0-rc.2</code> 为准；文档状态头与代码不一致时，以代码与 <code>references/</code> 为准。任何无法从当前脚本确认的主张，都应标注“需资料编辑确认”，不写成既成事实。</p>
       </div>
     </article>
 
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 附录 E · 对应实现 v0.13.0-rc.1</p>
+      <p>Sancai Loop 设计之书 · 附录 E · 对应实现 v0.13.0-rc.2</p>
     </footer>
   </main>
 </div>

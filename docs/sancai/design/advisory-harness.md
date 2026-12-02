@@ -1,9 +1,9 @@
 # Sancai Advisory Harness 设计
 
-> 状态：Implemented（0.13.0-rc.1）  
-> 日期：2026-12-02  
-> 目标版本：`0.13.0-rc.1`  
-> 影响面：`sancai_hook.py`、`sancai_capability.py`、`sancai_state.py`、`sancai_requirements.py`、`sancai_verdict.py`、`sancai_escalate.py`、`sancai_cards.py`、`sancai_decide.py`、`sancai_card.py`、`sancai_brief.py`、`sancai_graph.py`  
+> 状态：Implemented（0.13.0-rc.2）
+> 日期：2026-12-02
+> 目标版本：`0.13.0-rc.2`
+> 影响面：`sancai_hook.py`、`sancai_capability.py`、`sancai_state.py`、`sancai_requirements.py`、`sancai_verdict.py`、`sancai_escalate.py`、`sancai_cards.py`、`sancai_decide.py`、`sancai_card.py`、`sancai_brief.py`、`sancai_graph.py`
 > 一句话：把 Sancai 从“默认阻断的警察”改成“默认放行、分级提醒、全程留痕的副驾驶”。
 
 ---
@@ -29,13 +29,13 @@
 
 用户对当前版本的直接反馈：
 
-> “我感觉这个版本的 sancai 还是有问题，太多过不去的坎了，需要人手动执行的太多了。很多地方很容易因为 hook 卡住。我希望 harness 给 Agent 的作用是提醒优先，而不是卡住人或卡住 Agent。”  
+> “我感觉这个版本的 sancai 还是有问题，太多过不去的坎了，需要人手动执行的太多了。很多地方很容易因为 hook 卡住。我希望 harness 给 Agent 的作用是提醒优先，而不是卡住人或卡住 Agent。”
 > —— m00575
 
-> “都不要做成硬阻断，都是以提醒为主，交由 Agent 自我根据实际情况判断。”  
+> “都不要做成硬阻断，都是以提醒为主，交由 Agent 自我根据实际情况判断。”
 > —— m00643
 
-> “还有就是与人交互的时候不要直接打印 json，以图文可视化输出上下文信息供人确认。”  
+> “还有就是与人交互的时候不要直接打印 json，以图文可视化输出上下文信息供人确认。”
 > —— m00647
 
 这三句话决定了本设计的方向：**减少阻断、减少人工步骤、提高人类可读性**。
@@ -694,7 +694,7 @@ def classify(tool, args, root, run=None) -> dict:
 - `plugins/sancai-loop-plugin/commands/sancai.md`：五个子命令的说明去掉“必须 card/token”；增加“默认提醒、可 --force”。
 - `plugins/sancai-loop-plugin/README.md`：更新行为描述、strict mode、可视化输出。
 - `plugins/sancai-loop-plugin/references/capability-table.md`：从 allow/deny 表改为风险分级表。
-- `plugins/sancai-loop-plugin/CHANGELOG.md`：新增 `0.13.0-rc.1`。
+- `plugins/sancai-loop-plugin/CHANGELOG.md`：新增 `0.13.0-rc.2`。
 - `docs/sancai/book/`：版本脚注统一更新；相关章节补一段“advisory harness”。
 
 ---
@@ -740,7 +740,7 @@ Sancai 的价值从“机制上防止绕过”转为：
 
 ### 10.3 版本
 
-- 目标版本：`0.13.0-rc.1`。
+- 目标版本：`0.13.0-rc.2`。
 - 同步更新：
   - `plugins/sancai-loop-plugin/.claude-plugin/plugin.json`
   - `.claude-plugin/marketplace.json` 的 sancai 条目
@@ -810,14 +810,14 @@ Sancai 的价值从“机制上防止绕过”转为：
 2. Card / card code / dwell / human round / verifier token 默认不再是硬门。
 3. 策略偏离全部放行 + 审计；数据错误用可视化错误 + `--force` / `--repair`。
 4. 人类默认看终端/HTML，`--json` 只给机器。
-5. 目标版本 `0.13.0-rc.1`。
+5. 目标版本 `0.13.0-rc.2`。
 
 ### 开放
 
 1. `sancai_view.py` 第一版覆盖多少 kind：建议先覆盖 `status`、`advisory`、`error`、`requirements`，`intent`/`card` 继续委托现有渲染器。
 2. HTML brief 是否在 `accept` 后自动生成：建议生成但不自动打开，只打印路径。
 3. `SANCAI_STRICT=1` 是否影响新命令的默认输出：建议只影响策略判断，不影响人类视图。
-4. 版本号是否用 `0.13.0-rc.1` 还是 `0.12.0-rc.4`：建议 `0.13.0-rc.1`，因为默认行为是 breaking change。
+4. 版本号是否用 `0.13.0-rc.2` 还是 `0.12.0-rc.4`：建议 `0.13.0-rc.2`，因为默认行为是 breaking change。
 
 ---
 

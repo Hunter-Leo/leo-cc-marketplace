@@ -5,7 +5,7 @@
   var BOOK = {
     title: "Sancai Loop 设计之书",
     subtitle: "Agent-in-the-Loop 的工程控制论",
-    version: "v0.13.0-rc.1",
+    version: "v0.13.0-rc.2",
     chapters: [
       { id: "00", part: "序", title: "为什么写这本书", file: "00-preface.html" },
       { id: "01", part: "I · 问题的形状", title: "Agent 工程的控制危机", file: "01-control-crisis.html" },
