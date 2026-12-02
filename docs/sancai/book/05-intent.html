@@ -218,6 +218,10 @@
 
       <p><code>sign</code> 绑定的不是文件名，而是快照：它排除 <code>approval</code> 字段后计算 intent 哈希，并把 run id、确认短语、session、nonce 与卡片一起写入。签署之后，命令要求确认 tracked tree 干净，再创建 <code>sancai/&lt;run&gt;</code> 分支，最后才 <code>transition --to executing</code>。顺序很重要：先有快照，再把快照放到一个可隔离的分支上，而不是在脏工作区里开始执行。</p>
 
+      <p>签署命令还会把整份合同渲染出来：终端树按 GOAL、NON-GOALS、ACCEPTANCE、SCOPE、REQUIREMENTS、WORK ORDERS、GUARDRAILS、SIGNATURE、NEXT 分段打印。签署后不需要再翻 <code>intent.json</code> 才能知道答应了什么。</p>
+
+      <p>同一份快照会写成 <code>L3-intent/intent.html</code>。HTML 除字段表外，还展示意图叙事（<code>problem</code>、<code>context</code>、<code>approach</code>、<code>constraints</code>、<code>assumptions</code>、<code>risks</code>、<code>definition_of_done</code>）、每次对齐的信号与人的选择、<code>CONTEXT.md</code> 术语表，以及 run 的 ADR。字段缺失会显式标出，而不是让一个 goal 冒充完整意图；旧 run 可用 <code>sancai_state.py brief --run &lt;run&gt;</code> 重新生成。</p>
+
       <p>签署完成不等于可以开始写代码。<code>record-intent</code> 或 <code>sign</code> 只把快照绑定到 run；随后还要检查 tracked tree 干净、创建 <code>sancai/&lt;run&gt;</code> 分支、把状态迁移到 <code>executing</code>。任何一步失败，流程停在 <code>planning</code>，而不是带着脏工作区进入执行。这个顺序也解释了为什么 intent 快照要排除 <code>approval</code> 字段：签名针对的是合同内容，不是审批记录本身。</p>
 
       <p>Intent 也不是签一次就永远有效。范围、风险或预算变化时，需要新 intent 或显式 revision；旧快照与新合同不能混用。revision 进入 G0-R 的 evidence 绑定，revision 变了，旧的 integration evidence 就不能复用；requirements 的 revision 也一样，H3 收口时检查的是人签署时看到的那一版需求。</p>
@@ -283,7 +287,7 @@
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 第 05 章 · 对应实现 v0.12.0-rc.1</p>
+      <p>Sancai Loop 设计之书 · 第 05 章 · 对应实现 v0.12.0-rc.2</p>
     </footer>
   </main>
 </div>

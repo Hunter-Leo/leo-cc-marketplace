@@ -127,7 +127,7 @@
           <tr><th>脚本</th><th>主要子命令</th><th>用途</th><th>典型执行者</th><th>写入</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>sancai_state.py</code></td><td><code>init</code>、<code>transition</code>、<code>add-wo</code>、<code>claim</code>、<code>release</code>、<code>wo-transition</code>、<code>status</code>、<code>progress</code>、<code>event</code></td><td>run 与 WO 状态、claim、进度</td><td>PM / harness</td><td><code>run.json</code>、<code>progress.md</code>、events</td></tr>
+          <tr><td><code>sancai_state.py</code></td><td><code>init</code>、<code>transition</code>、<code>add-wo</code>、<code>claim</code>、<code>release</code>、<code>wo-transition</code>、<code>status</code>、<code>progress</code>、<code>event</code>、<code>brief</code></td><td>run 与 WO 状态、claim、进度、intent 简报</td><td>PM / harness</td><td><code>run.json</code>、<code>progress.md</code>、events、<code>L3-intent/intent.html</code></td></tr>
           <tr><td><code>sancai_state.py</code></td><td><code>sign</code>、<code>record-intent</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code></td><td>人类决策落地</td><td>人类，经宿主提示或 TTY</td><td>签署快照、状态、budget grants</td></tr>
           <tr><td><code>sancai_intent.py</code></td><td><code>assess</code>、<code>questions</code>、<code>record</code>、<code>glossary</code>、<code>adr</code></td><td>H1 歧义评估与 alignment 记录</td><td>PM</td><td>intent、research 记录、CONTEXT.md / ADR</td></tr>
           <tr><td><code>sancai_decide.py</code></td><td><code>record-intent</code>、<code>sign</code>、<code>approve</code>、<code>reject</code>、<code>accept</code>、<code>abandon</code>、<code>budget-grant</code>、<code>verifier-prepare</code>、<code>mint</code></td><td>唯一 agent 可用的人类决策入口；hook 将其变成宿主 permission prompt</td><td>agent 发起，人类确认</td><td>与对应状态命令相同</td></tr>
@@ -276,7 +276,7 @@ python3 scripts/sancai_decide.py accept --run &lt;run&gt; --message accept --ses
     <nav class="chapter-nav" id="chapter-nav"></nav>
 
     <footer class="book-footer">
-      <p>Sancai Loop 设计之书 · 附录 C · 对应实现 v0.12.0-rc.1</p>
+      <p>Sancai Loop 设计之书 · 附录 C · 对应实现 v0.12.0-rc.2</p>
     </footer>
   </main>
 </div>
