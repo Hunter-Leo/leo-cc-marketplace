@@ -4,7 +4,7 @@
 >
 > **v0.13 更新（2026-11-30）**：卡片与 token 的 HMAC/secret 已全部移除；卡片只做完整性哈希与单次消费，verifier token 只存 token 哈希并带 TTL。下文凡出现 `SANCAI_SECRET`/HMAC 的段落均为 v0.12 历史记录，当前实现以本节与代码为准。
 >
-> 基线：分支 `feat/sancai-loop`，插件版本 `0.12.0-rc.2`，仓库 `/Users/leoluo/Documents/code/leo-cc-marketplace`。
+> 基线：分支 `main`，插件版本 `0.12.0-rc.2`，仓库 `/Users/leoluo/Documents/code/leo-cc-marketplace`。
 > 调查日期：2026-11-28。若代码与旧设计文档冲突，以代码为准，并在第 8 节标注。
 >
 > 置信标签：`[code-verified]` 读当前代码或运行命令确认；`[doc-verified]` 文档明示但未逐行对照代码；`[inferred]` 由代码结构合理推断；`[needs-check]` 值得作者或审稿人再确认。
@@ -13,7 +13,7 @@
 
 ## 1. Snapshot
 
-- 仓库：`/Users/leoluo/Documents/code/leo-cc-marketplace`。当前分支 `feat/sancai-loop`，跟踪 `origin/feat/sancai-loop`；工作区只有未跟踪目录 `docs/sancai/book/`，插件代码本身干净。`[code-verified]`
+- 仓库：`/Users/leoluo/Documents/code/leo-cc-marketplace`。当前分支 `main`，跟踪 `origin/main`；插件代码与设计书均已提交。`[code-verified]`
 - 插件：`plugins/sancai-loop-plugin`，plugin id `sancai-loop-plugin`，命令入口 `/sancai`，运行时状态在 `.sancai/`。`[code-verified]`
 - 版本：`plugins/sancai-loop-plugin/.claude-plugin/plugin.json` 为 `0.12.0-rc.2`；根 `.claude-plugin/marketplace.json` 中 sancai 条目同为 `0.12.0-rc.2`。`[code-verified]`
 - 插件结构：`agents/`（6 个角色卡）、`commands/sancai.md`、`hooks/hooks.json`、`skills/sancai-loop/SKILL.md`、`references/*.md`、`scripts/*.py`、`tests/`、`evals/`。`[code-verified]`

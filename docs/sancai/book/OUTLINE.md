@@ -1,6 +1,6 @@
 # 《Sancai Loop 设计之书》章节大纲（G0）
 
-- 对应实现：`feat/sancai-loop` 分支，插件 `0.12.0-rc.2`
+- 对应实现：`main` 分支，插件 `0.12.0-rc.2`
 - 对应目录：`docs/sancai/book/`
 - 章节编号与 `assets/book.js` 的 `BOOK.chapters` 完全一致，不得增删或改号
 - 状态：主编初稿，供结构编辑、资料编辑、视觉编辑与五位作者使用
