@@ -1,0 +1,18 @@
+{
+  "scenario": "superpowers-like",
+  "prompt": "请把当前项目迁移到 Sancai：把之前工作流里的需求、待办和完成情况接过来，旧资料归档好。",
+  "archived_roots": ["docs/superpowers", "SPEC.md"],
+  "requirements": [
+    {"title_contains": "Billing", "status": "accepted", "legacy_status": "completed"},
+    {"title_contains": "Notifications", "status": "accepted", "legacy_status": "in-progress"}
+  ],
+  "todos": [
+    {"title_contains": "refund", "status": "pending"}
+  ],
+  "constraints": {
+    "no_verified": true,
+    "archive_mode": "symlink",
+    "citations_required": true,
+    "sources_untouched": true
+  }
+}

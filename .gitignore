@@ -35,3 +35,11 @@ __pycache__/
 
 # legacy AITL local state (pre-Sancai rename)
 .aitl/
+
+# Handoff eval fixtures: legacy workflow dirs are fixture data, not runtime state
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.dev/
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.dev/**
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.team/
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.team/**
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.sancai/
+!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.sancai/**

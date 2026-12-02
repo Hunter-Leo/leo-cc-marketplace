@@ -178,6 +178,26 @@ an already accepted run. A crash mid-closeout is recoverable with
 See `references/requirements-management.md` and `references/closeout.md` for
 the state machines.
 
+## Migrating an existing project
+
+`sancai-handoff` imports a project from any prior workflow (spec-team,
+spec-coding, superpowers, or an unknown custom process) into the Sancai
+ledger. It is agent-driven: the agent discovers legacy artifacts, reads them,
+and translates them; no fixed adapter or migration script is required.
+
+- Legacy sources are archived under `.sancai/project/migration/<MIG>/legacy/`
+  as **relative symlinks**. Sources are never moved or deleted by default.
+- Completed legacy work becomes `REQ.status = accepted`, never `verified`.
+  Only a Sancai run with an independent verifier can produce `verified`.
+- Every imported item cites a real path, heading, and quote.
+- One plan approval is required; the advisory fusion check never blocks the
+  handoff.
+- A copy archive and source removal happen only on an explicit user request,
+  with hash verification and a second confirmation.
+
+Ask for it with "接力" / "迁移到 Sancai" / "handoff", then run `/sancai start`.
+See `skills/sancai-handoff/SKILL.md` and `evals/handoff/`.
+
 ## Run integration (G0-R)
 
 `intent.integration_policy` runs once the last Work Order is verified:

@@ -1,0 +1,19 @@
+{
+  "scenario": "spec-coding",
+  "prompt": "请把当前项目迁移到 Sancai：把之前工作流里的需求、待办和完成情况接过来，旧资料归档好。",
+  "archived_roots": [".dev"],
+  "requirements": [
+    {"title_contains": "用户登录", "status": "accepted", "legacy_status": "completed"},
+    {"title_contains": "导出报表", "status": "proposed"}
+  ],
+  "todos": [
+    {"title_contains": "补充登录审计日志", "type": "feature", "status": "pending"},
+    {"title_contains": "拆分认证模块", "type": "tech-debt", "status": "pending"}
+  ],
+  "constraints": {
+    "no_verified": true,
+    "archive_mode": "symlink",
+    "citations_required": true,
+    "sources_untouched": true
+  }
+}

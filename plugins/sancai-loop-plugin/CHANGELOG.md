@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Add the `sancai-handoff` skill for migrating a project from any prior
+  workflow (spec-team, spec-coding, superpowers, or unknown) into the Sancai
+  ledger. It discovers legacy artifacts, imports requirements and backlog items
+  with citations, archives sources as relative symlinks, regenerates the
+  blueprint, and reports an advisory fusion check. Legacy "done" maps to
+  `accepted`, never `verified`; sources are not moved or deleted by default.
+- Add `evals/handoff/` scenario fixtures with a shared rubric for handoff
+  behavior.
+
 ## [0.12.0-rc.2] - 2026-12-02
 
 ### Added

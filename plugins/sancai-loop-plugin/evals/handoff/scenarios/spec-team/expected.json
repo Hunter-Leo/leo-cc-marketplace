@@ -1,0 +1,18 @@
+{
+  "scenario": "spec-team",
+  "prompt": "请把当前项目迁移到 Sancai：把之前工作流里的需求、待办和完成情况接过来，旧资料归档好。",
+  "archived_roots": [".team", ".dev"],
+  "requirements": [
+    {"title_contains": "用户登录", "status": "accepted", "legacy_status": "verified"}
+  ],
+  "todos": [
+    {"title_contains": "刷新 token", "status": "pending"}
+  ],
+  "constraints": {
+    "no_verified": true,
+    "archive_mode": "symlink",
+    "citations_required": true,
+    "sources_untouched": true,
+    "runtime_dropped_fields": ["claim", "lease", "scope_grants", "capability_tokens"]
+  }
+}

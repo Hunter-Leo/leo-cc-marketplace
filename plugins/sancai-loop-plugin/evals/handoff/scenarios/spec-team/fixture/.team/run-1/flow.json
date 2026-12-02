@@ -1,0 +1,26 @@
+{
+  "schema": "team-flow/1",
+  "run": "run-1",
+  "seq": 42,
+  "round": 2,
+  "mission": "executing",
+  "branch": "feat/auth",
+  "units": [
+    {"id": "WO-1", "title": "登录接口", "lane": "verified", "req": "001-user-auth"},
+    {"id": "WO-2", "title": "刷新 token", "lane": "in_progress", "req": "001-user-auth"}
+  ],
+  "claim": {
+    "unit": "WO-2",
+    "agent": "spec-executor",
+    "lease": {"expires_at": "2026-12-02T18:30:00Z"}
+  },
+  "scope_grants": [
+    {"unit": "WO-2", "paths": ["src/auth/**"]}
+  ],
+  "capability_tokens": [
+    {"id": "tok-1", "action": "run-tests", "single_use": true}
+  ],
+  "events": [
+    {"seq": 41, "event": "unit_verified", "unit": "WO-1"}
+  ]
+}

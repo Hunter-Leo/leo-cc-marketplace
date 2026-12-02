@@ -1,0 +1,14 @@
+{
+  "schema": "team-flow/1",
+  "run": "run-1",
+  "seq": 7,
+  "round": 1,
+  "mission": "reviewing",
+  "units": [
+    {"id": "WO-1", "title": "共享认证", "lane": "verified", "req": "001"}
+  ],
+  "claim": null,
+  "scope_grants": [],
+  "capability_tokens": [],
+  "events": []
+}
