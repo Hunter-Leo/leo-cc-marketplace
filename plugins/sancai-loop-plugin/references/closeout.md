@@ -8,9 +8,9 @@ run-locally.
 ## Files
 
 ```text
-.sancai/project/requirements.json          source of truth
-.sancai/project/backlog.json               source of truth
-.sancai/project/blueprint.md               generated view
+.sancai/project/requirements.json          source of truth (committed)
+.sancai/project/backlog.json               source of truth (committed)
+.sancai/project/blueprint.md               generated view (committed)
 
 .sancai/runs/<run>/L2-harness/
   project-baseline.json                    ledger hashes captured planning→executing

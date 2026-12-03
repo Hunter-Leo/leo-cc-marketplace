@@ -21,8 +21,10 @@ Thumbs.db
 .omc/
 .cache/
 
-# AITL local run state and audit artifacts
-.sancai/
+# Sancai per-run state and audit artifacts (tokens, evidence, scratch).
+# The project ledger under .sancai/project/ is development content and stays
+# tracked; only run-local state is ignored.
+.sancai/runs/
 
 # Evaluation raw output
 evals/results/

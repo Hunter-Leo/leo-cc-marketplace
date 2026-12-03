@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The project ledger under `.sancai/project/` (`requirements.json`,
+  `backlog.json`, `blueprint.md`) is development content and is now tracked and
+  committed at H3. Only run-local state under `.sancai/runs/` stays gitignored.
+  Planning-time ledger edits are committed before the run branch is created.
+
 ## [0.13.0-rc.2] - 2026-12-02
 
 ### Fixed

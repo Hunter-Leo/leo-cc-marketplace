@@ -164,6 +164,10 @@ Requirements live in a project ledger, not in a single run:
 .sancai/project/blueprint.md        generated view
 ```
 
+This ledger is development content and is version-controlled: commit
+`.sancai/project/` at H3. Only run-local state under `.sancai/runs/` is
+gitignored.
+
 A run's `intent.json` snapshots the accepted requirements it covers
 (`requirements[]` + `revision`). Work Orders bind one with `add-wo --req`.
 The agent may capture, list, and select during H1; promote/accept/defer/reject
@@ -399,8 +403,9 @@ L1 Code     isolated executor: plan → act → verify → repair
         └── graph.json
 ```
 
-Local state is created with `0700` directories and `0600` files. `.sancai/` is
-gitignored; never commit evidence, cards, tokens, or scratch.
+Local state is created with `0700` directories and `0600` files. `.sancai/runs/`
+is gitignored; never commit evidence, cards, tokens, or scratch. The project
+ledger `.sancai/project/` is development content and is committed at H3.
 
 ## Invariants
 

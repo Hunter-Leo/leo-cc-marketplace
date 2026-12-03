@@ -15,6 +15,9 @@ accepted requirements that run covers — not the project's requirement list.
 The JSON files are the source of truth. The Markdown blueprint is derived by
 `sancai_requirements.py blueprint`.
 
+This directory is development content, not run state: it belongs in version
+control and is committed at H3 closeout. Only `.sancai/runs/` is gitignored.
+
 ### TODO (raw capture)
 
 A TODO records something someone noticed. It has no contract yet.

@@ -7,14 +7,17 @@
 ## Runtime vs durable
 
 ```text
+.sancai/project/           project ledger (requirements, backlog, blueprint); committed
 .sancai/runs/<run>/        runtime and audit artifacts; never committed
 docs/specs/<run-id>/       durable, distilled documents; committed
 docs/adr/                  architecture decisions; committed
 CHANGELOG.md               release history; committed
 ```
 
-`.sancai/` is the raw event and evidence record. `docs/` is the curated record.
-Do not commit both; promote only what survives the run.
+`.sancai/runs/` is the raw event and evidence record. `docs/` is the curated
+record. Do not commit both; promote only what survives the run. The project
+ledger under `.sancai/project/` is the exception: it is the source of truth for
+what the project intends to build, so it is committed as development content.
 
 ## Five document types
 
@@ -118,7 +121,8 @@ Use Keep a Changelog. Each release lists:
 
 1. One fact, one place. Link instead of duplicating.
 2. Update the document in the same Work Order as the code.
-3. Do not commit `.sancai/` runtime artifacts.
+3. Do not commit `.sancai/runs/` runtime artifacts. Do commit `.sancai/project/`
+   (the development ledger) at H3.
 4. Do not create a document for a decision that fits in one paragraph; put it in
    `design.md` or `issues.md`.
 5. Do not use documents as a gate for XS/S runs; use them where they reduce risk.

@@ -319,6 +319,9 @@ Everything else (style, naming, normal test failures, reversible refactors) is t
 └── audit/{events.jsonl,graph.json}
 ```
 
+`project/` is the committed development ledger. `runs/` is per-run state and is
+gitignored; never commit evidence, cards, tokens, or scratch.
+
 ## Subagents (MVP)
 
 ```text

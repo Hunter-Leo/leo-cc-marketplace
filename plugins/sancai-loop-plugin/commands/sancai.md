@@ -444,8 +444,9 @@ git switch -c "sancai/<run>"
 
 If it prints anything, stop: commit or stash the existing tracked work on its
 own branch, or ask the human how to proceed. Never carry unrelated changes into
-the run branch. The intent and alignment artifacts stay in `.sancai/`
-(gitignored) and are not committed.
+the run branch. The intent and alignment artifacts stay in `.sancai/runs/`
+(gitignored) and are not committed. The project ledger `.sancai/project/` is
+development content: it is committed at H3, not ignored.
 
 Then run the loop without asking the human to type commands:
 
@@ -701,6 +702,10 @@ the process dies mid-closeout, do not re-run accept; resume the journal:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_closeout.py" status --run <run>
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_closeout.py" resume --run <run>
 ```
+
+After closeout, the human commits the published ledger — `requirements.json`,
+`backlog.json`, and the regenerated `blueprint.md` under `.sancai/project/` —
+as development content. Keep `.sancai/runs/` out of that commit.
 
 Blocking (blocker/critical) findings should stop the acceptance; default mode
 records a strong advisory, strict mode refuses. If the human refuses acceptance,
