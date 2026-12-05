@@ -13,7 +13,6 @@ import os
 import sancai_paths as paths  # type: ignore
 from sancai_state import validate_id  # type: ignore  # noqa: E402
 
-import re
 import subprocess
 import sys
 
@@ -28,12 +27,6 @@ DEFAULT_CHECK_TIMEOUT = 1800
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-
-def normalize_output(out):
-    """Remove run-to-run noise so evidence remains stable across G0 reruns."""
-    out = re.sub(r"Ran \d+ tests in [0-9.]+s", "Ran N tests in <time>s", out)
-    out = re.sub(r"in [0-9.]+ seconds", "in <time> seconds", out)
-    return out
 
 
 def find_root():
@@ -85,7 +78,7 @@ def run_check(check, workdir, timeout=DEFAULT_CHECK_TIMEOUT):
         stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         out = stdout + stderr
-    stable_out = normalize_output(out)
+    stable_out = tests.normalize_output(out)
 
     if kind == "invariant" or "matches == 0" in expect:
         matches = len([line for line in out.splitlines() if line.strip()])

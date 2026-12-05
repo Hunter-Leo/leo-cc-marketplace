@@ -4,8 +4,10 @@ Run:
   python3 -m unittest discover -s plugins/sancai-loop-plugin/tests -v
 """
 import json
+import hashlib
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,6 +83,28 @@ class SancaiCoreTest(unittest.TestCase):
         self.run_script("sancai_state.py", "claim", "--wo", "WO-001", check=True)
         self.run_script("sancai_state.py", "wo-transition", "--wo", "WO-001",
                         "--to", "in_progress", check=True)
+
+    def prepare_verifiable_evidence(self):
+        self.start_execution()
+        (pathlib.Path(self.tmp) / "a.txt").write_text("changed\n")
+        self.run_script(
+            "sancai_check_ac.py", "--run", "001-test", "--wo", "WO-001",
+            check=True,
+        )
+        self.run_script(
+            "sancai_state.py", "wo-transition", "--wo", "WO-001",
+            "--to", "for_review", check=True,
+        )
+        self.env.pop("SANCAI_ALLOW_UNATTESTED_VERDICT", None)
+        token = self.run_script(
+            "sancai_verdict.py", "prepare",
+            "--run", "001-test", "--wo", "WO-001", check=True,
+        ).stdout.strip()
+        self.run_script(
+            "sancai_verdict.py", "write", "--run", "001-test", "--wo", "WO-001",
+            "--verdict", "pass", "--session-id", "v", "--context-id", "ctx-v",
+            "--prompt-hash", "h", "--verifier-token", token, check=True,
+        )
 
     def test_full_lifecycle(self):
         self.start_execution()
@@ -798,6 +822,146 @@ class SancaiCoreTest(unittest.TestCase):
             any("attestation" in reason for reason in gate["reasons"]),
             gate["reasons"],
         )
+
+    def test_verifier_stop_prefers_agent_transcript(self):
+        self.start_execution()
+        verdict = pathlib.Path(
+            self.tmp, ".sancai/runs/001-test/L2-harness/verdicts/WO-001.json"
+        )
+        verdict.parent.mkdir(parents=True, exist_ok=True)
+        verdict.write_text(json.dumps({"evidence_sha": "sha256:evidence"}))
+        agent = pathlib.Path(self.tmp, "agent-transcript.jsonl")
+        agent.write_text('{"type":"agent"}\n')
+        session = pathlib.Path(self.tmp, "session-transcript.jsonl")
+        session.write_text('{"type":"session"}\n')
+        payload = json.dumps({
+            "cwd": self.tmp,
+            "session_id": "s1",
+            "agent_id": "agent-v",
+            "agent_type": "sancai-verifier",
+            "agent_transcript_path": str(agent),
+            "transcript_path": str(session),
+        })
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--subagent-stop"],
+            cwd=self.tmp, input=payload, capture_output=True, text=True,
+            env=self.env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        attest = json.loads(pathlib.Path(
+            self.tmp, ".sancai/runs/001-test/L2-harness/verifier/WO-001.attest.json"
+        ).read_text())
+        self.assertEqual(attest["transcript_kind"], "agent")
+        self.assertEqual(attest["transcript"], str(agent))
+        self.assertEqual(
+            attest["transcript_sha"],
+            hashlib.sha256(agent.read_bytes()).hexdigest(),
+        )
+
+    def test_gate_tolerates_session_transcript_growth(self):
+        self.prepare_verifiable_evidence()
+        transcript_dir = tempfile.mkdtemp(prefix="sancai-transcript-")
+        self.addCleanup(shutil.rmtree, transcript_dir, ignore_errors=True)
+        transcript = pathlib.Path(transcript_dir, "session-transcript.jsonl")
+        transcript.write_text('{"type":"assistant"}\n')
+        payload = json.dumps({
+            "cwd": self.tmp,
+            "session_id": "s1",
+            "agent_id": "agent-v",
+            "agent_type": "sancai-verifier",
+            "transcript_path": str(transcript),
+        })
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--subagent-stop"],
+            cwd=self.tmp, input=payload, capture_output=True, text=True,
+            env=self.env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        attest = json.loads(pathlib.Path(
+            self.tmp, ".sancai/runs/001-test/L2-harness/verifier/WO-001.attest.json"
+        ).read_text())
+        self.assertEqual(attest["transcript_kind"], "session")
+        transcript.write_text(transcript.read_text() + '{"type":"user"}\n')
+        proc = self.run_script(
+            "sancai_gate.py", "--run", "001-test", "--wo", "WO-001", "--apply",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_gate_rejects_agent_transcript_tamper(self):
+        self.prepare_verifiable_evidence()
+        transcript_dir = tempfile.mkdtemp(prefix="sancai-transcript-")
+        self.addCleanup(shutil.rmtree, transcript_dir, ignore_errors=True)
+        transcript = pathlib.Path(transcript_dir, "agent-transcript.jsonl")
+        transcript.write_text('{"type":"assistant"}\n')
+        payload = json.dumps({
+            "cwd": self.tmp,
+            "session_id": "s1",
+            "agent_id": "agent-v",
+            "agent_type": "sancai-verifier",
+            "agent_transcript_path": str(transcript),
+        })
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--subagent-stop"],
+            cwd=self.tmp, input=payload, capture_output=True, text=True,
+            env=self.env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        transcript.write_text(transcript.read_text() + '{"type":"tampered"}\n')
+        proc = self.run_script(
+            "sancai_gate.py", "--run", "001-test", "--wo", "WO-001", "--apply",
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        gate = json.loads(pathlib.Path(
+            self.tmp, ".sancai/runs/001-test/L2-harness/gates/WO-001.json"
+        ).read_text())
+        self.assertTrue(
+            any("transcript changed" in reason for reason in gate["reasons"]),
+            gate["reasons"],
+        )
+
+    def test_verifier_stop_without_claim_blocks_in_strict_mode(self):
+        self.run_script("sancai_state.py", "transition", "--to", "executing", check=True)
+        self.run_script("sancai_state.py", "add-wo", "--id", "WO-001",
+                        "--files", "a.txt", "--reversible", "true", check=True)
+        payload = json.dumps({
+            "cwd": self.tmp,
+            "session_id": "s1",
+            "agent_id": "agent-v",
+            "agent_type": "sancai-verifier",
+        })
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--subagent-stop"],
+            cwd=self.tmp, input=payload, capture_output=True, text=True,
+            env=self.env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn('"decision": "block"', proc.stdout)
+        self.assertIn("without an active claim", proc.stdout)
+        events = pathlib.Path(
+            self.tmp, ".sancai/runs/001-test/audit/events.jsonl"
+        ).read_text()
+        self.assertIn("verifier_stop_without_claim", events)
+
+    def test_verifier_stop_without_claim_is_advisory_when_not_strict(self):
+        self.run_script("sancai_state.py", "transition", "--to", "executing", check=True)
+        self.run_script("sancai_state.py", "add-wo", "--id", "WO-001",
+                        "--files", "a.txt", "--reversible", "true", check=True)
+        env = dict(self.env)
+        env["SANCAI_STRICT"] = "0"
+        payload = json.dumps({
+            "cwd": self.tmp,
+            "session_id": "s1",
+            "agent_id": "agent-v",
+            "agent_type": "sancai-verifier",
+        })
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPTS / "sancai_hook.py"), "--subagent-stop"],
+            cwd=self.tmp, input=payload, capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn('"decision"', proc.stdout)
+        self.assertIn("systemMessage", proc.stdout)
+        self.assertIn("without an active claim", proc.stdout)
 
     def test_gate_requires_science_audit(self):
         self.start_execution()

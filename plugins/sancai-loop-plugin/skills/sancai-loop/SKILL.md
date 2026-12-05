@@ -127,6 +127,10 @@ init → intent assess → alignment record → intent card → interactive conf
 `requirements select` is optional; when present, every `add-wo` must bind one
 of the selected `REQ-*` with `--req`.
 
+Keep the Work Order claim held until after the gate runs. `SubagentStop` writes
+the verifier attestation against the active claim; strict mode blocks a verifier
+that stops without one, and a verdict without attestation cannot pass G3.
+
 H1 default: run `sancai_intent.py assess --json`; for each signal, read project
 context, draft 2-3 grounded candidates with consequences, and ask one at a time
 through the native question UI (Other = the human writes their own). Record the

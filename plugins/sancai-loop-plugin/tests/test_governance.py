@@ -1,4 +1,5 @@
 """Expected-change and test-policy governance tests."""
+import hashlib
 import json
 import os
 import pathlib
@@ -269,6 +270,60 @@ class LegacyEvidenceTest(BaseGovernanceTest):
         ev = self.evidence()
         for key in ("tests", "coverage", "changed_files", "expected_changes"):
             self.assertNotIn(key, ev)
+
+
+class FreezeLifecycleTest(BaseGovernanceTest):
+    def manifest_path(self):
+        return pathlib.Path(
+            self.tmp, ".sancai/runs", RUN,
+            "L2-harness/expected-changes/WO-001/manifest.json",
+        )
+
+    def freeze(self):
+        pathlib.Path(self.tmp, "golden/expected.txt").write_text("new\n")
+        self.propose()
+        self.run_script("sancai_check_ac.py", "--run", RUN, "--wo", "WO-001", check=True)
+        return hashlib.sha256(self.manifest_path().read_bytes()).hexdigest()
+
+    def test_for_review_claim_preserves_the_frozen_manifest(self):
+        self.start_execution()
+        sha = self.freeze()
+        self.review()
+        self.run_script(
+            "sancai_state.py", "claim", "--wo", "WO-001", "--force", check=True,
+        )
+        self.assertEqual(
+            hashlib.sha256(self.manifest_path().read_bytes()).hexdigest(), sha,
+        )
+        self.assertEqual(list(self.manifest_path().parent.glob("manifest.json.superseded-*")), [])
+
+    def test_rework_claim_resets_the_frozen_manifest(self):
+        self.start_execution()
+        self.freeze()
+        self.review()
+        self.run_script(
+            "sancai_state.py", "wo-transition", "--wo", "WO-001",
+            "--to", "changes_requested", check=True,
+        )
+        self.run_script(
+            "sancai_state.py", "claim", "--wo", "WO-001", "--force", check=True,
+        )
+        self.assertFalse(self.manifest_path().exists())
+        self.assertTrue(list(self.manifest_path().parent.glob("manifest.json.superseded-*")))
+
+    def test_gate_reuses_stable_evidence(self):
+        self.start_execution()
+        self.freeze()
+        first = self.evidence()
+        self.review()
+        self.verify()
+        proc = self.run_script("sancai_gate.py", "--run", RUN, "--wo", "WO-001", "--apply")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        gate = self.gate_result()
+        second = self.evidence()
+        self.assertEqual(first["collected_at"], second["collected_at"])
+        self.assertEqual(gate["evidence_before_sha"], gate["evidence_after_sha"])
+        self.assertFalse(gate["evidence_changed_during_gate"])
 
 
 if __name__ == "__main__":

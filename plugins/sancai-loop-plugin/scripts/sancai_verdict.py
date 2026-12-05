@@ -30,12 +30,35 @@ import sancai_cards
 os.umask(0o077)
 
 SEVERITIES = {"blocker", "critical", "major", "minor", "info"}
-TOKEN_TTL_SECONDS = 600
+DEFAULT_TOKEN_TTL_SECONDS = 600
+TOKEN_TTL_MARGIN_SECONDS = 300
 
 
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _positive_int(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _token_ttl(intent):
+    override = _positive_int(os.environ.get("SANCAI_VERIFIER_TOKEN_TTL"))
+    if override is not None:
+        return override
+    test_policy = intent.get("test_policy")
+    timeout = (
+        _positive_int(test_policy.get("timeout_seconds"))
+        if isinstance(test_policy, dict) else None
+    )
+    if timeout is None:
+        return DEFAULT_TOKEN_TTL_SECONDS
+    return max(DEFAULT_TOKEN_TTL_SECONDS, timeout + TOKEN_TTL_MARGIN_SECONDS)
 
 
 def find_root():
@@ -54,18 +77,27 @@ def load(path):
         return json.load(f)
 
 
-def _expired(payload):
-    created = payload.get("created_at")
-    if not created:
-        return True
+def _parse_time(value):
+    if not value:
+        return None
     try:
-        started = datetime.datetime.fromisoformat(created)
+        parsed = datetime.datetime.fromisoformat(value)
     except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed
+
+
+def _expired(payload):
+    expires = _parse_time(payload.get("expires_at"))
+    if expires is not None:
+        return datetime.datetime.now(datetime.timezone.utc) > expires
+    created = _parse_time(payload.get("created_at"))
+    if created is None:
         return True
-    if started.tzinfo is None:
-        started = started.replace(tzinfo=datetime.timezone.utc)
-    age = (datetime.datetime.now(datetime.timezone.utc) - started).total_seconds()
-    return age > TOKEN_TTL_SECONDS
+    age = (datetime.datetime.now(datetime.timezone.utc) - created).total_seconds()
+    return age > DEFAULT_TOKEN_TTL_SECONDS
 
 
 def save(path, data):
@@ -152,11 +184,14 @@ def cmd_prepare(args):
     save(paths.run_path(root, args.run), run_data)
     token_id = "VT-" + uuid.uuid4().hex[:12]
     token_value = uuid.uuid4().hex + uuid.uuid4().hex
+    issued = datetime.datetime.now(datetime.timezone.utc)
+    ttl = _token_ttl(intent)
     payload = {
         "run": args.run,
         "wo": args.wo,
         "evidence_sha": _evidence_sha(root, args.run, args.wo),
-        "created_at": now(),
+        "created_at": issued.isoformat(),
+        "expires_at": (issued + datetime.timedelta(seconds=ttl)).isoformat(),
         "token_hash": hashlib.sha256(token_value.encode()).hexdigest(),
     }
     token = {"token_id": token_id, "payload": payload, "used_at": None}
@@ -185,7 +220,9 @@ def _consume_verifier_token(root, run, token_arg, wo, evidence_sha):
     if payload.get("evidence_sha") != evidence_sha:
         sys.exit("verifier token does not match the current evidence")
     if _expired(payload):
-        sys.exit(f"verifier token expired (TTL {TOKEN_TTL_SECONDS}s)")
+        if payload.get("expires_at"):
+            sys.exit(f"verifier token expired at {payload['expires_at']}")
+        sys.exit(f"verifier token expired (TTL {DEFAULT_TOKEN_TTL_SECONDS}s)")
     if token.get("used_at"):
         sys.exit("verifier token already used")
     marker = path + ".used"

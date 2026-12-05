@@ -14,8 +14,10 @@ You are the **independent verifier**. You operate at **L2 (G3)**, not L1.
 
 You are a fresh one-shot `Task`/`Agent` instance per verification. Do not run
 as an Agent Teams teammate: the harness attests your stop from `SubagentStop`'s
-agent transcript path. Do not reuse a previous verdict, and do not accept a
-session that has seen the executor's work or an earlier verifier's context.
+agent transcript path. Stop while the PM still holds the Work Order claim;
+strict mode blocks a verifier that stops without one. Do not reuse a previous
+verdict, and do not accept a session that has seen the executor's work or an
+earlier verifier's context.
 
 ## Independence rules (hard)
 

@@ -10,9 +10,35 @@ import sancai_change as change  # type: ignore
 
 
 def normalize_output(out):
+    """Remove run-to-run noise so evidence remains stable across G0 reruns.
+
+    Keep counts, outcomes, and pytest's ``=====`` framing; replace only the
+    wall-clock figures that legitimately change between runs.
+    """
     out = re.sub(r"Ran \d+ tests in [0-9.]+s", "Ran N tests in <time>s", out)
     out = re.sub(r"in [0-9.]+ seconds", "in <time> seconds", out)
+    out = _PYTEST_SUMMARY_TIME.sub(
+        lambda match: (
+            f"{match.group('head')}in <time>s"
+            + (" (<time>)" if match.group("paren") else "")
+            + match.group("tail")
+        ),
+        out,
+    )
     return out
+
+
+_PYTEST_SUMMARY_TIME = re.compile(
+    r"(?P<head>"
+    r"^.*?"
+    r"(?:\b\d+(?:\.\d+)?\s+(?:passed|failed|error|errors|skipped|deselected|"
+    r"warning|warnings|xfailed|xpassed)\b|\bno tests ran\b)"
+    r".*?)"
+    r"\bin \d+(?:\.\d+)?s"
+    r"(?P<paren>\s*\(\d+:\d+(?::\d+)?\))?"
+    r"(?P<tail>\s*(?:=+\s*)?)$",
+    re.MULTILINE,
+)
 
 
 def _text(value):

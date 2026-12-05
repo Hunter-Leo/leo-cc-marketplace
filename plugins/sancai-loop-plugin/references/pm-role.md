@@ -58,6 +58,9 @@ lane, output path, and stop condition. Subagents read
   freshness rules above. Verifier attestation comes from `SubagentStop`'s agent
   transcript path, so a verifier must be a one-shot `Task`/`Agent`, not a
   teammate.
+- Keep the Work Order claimed until the gate runs. `SubagentStop` writes the
+  verifier attestation against the active claim; strict mode blocks a verifier
+  that stops without one.
 
 ## Cannot delegate
 
