@@ -4,16 +4,74 @@ All notable changes to the Sancai Loop plugin are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.13.0-rc.5] - 2026-12-05
 
 ### Changed
 
-- `.sancai/` is development content and is now tracked: the project ledger and
-  the run record (intent, evidence, verdicts, audit) are committed at H3. The
-  only exclusion is one-time capability tokens under
-  `runs/<run>/L2-harness/tokens/`. Every evidence hash and the clean-tree check
-  still exclude `.sancai/`, so a live run's writes cannot pollute G0,
-  expected-change, or integration diffs.
+- Merge the `.sancai` tracking policy from `main`: `.sancai/` is development
+  content and is now tracked in full — project ledger plus per-run intent,
+  evidence, verdicts, and audit trail. The only exclusion is one-time
+  capability tokens under `runs/<run>/L2-harness/tokens/`. Evidence hashes and
+  the clean-tree check still exclude `.sancai/`, so a live run's writes cannot
+  pollute G0, expected-change, or integration diffs.
+
+## [0.13.0-rc.4] - 2026-12-05
+
+### Added
+
+- `references/visual-briefs.md`: the Decision Brief / Status Brief contract.
+  No Visual Brief, no decision and no completion claim. It covers H1/H2/H3,
+  status requests, HTML escalation, and anti-patterns.
+- `scripts/sancai_facts.py`: read-only acceptance, requirement, Work Order,
+  finding, gap, and non-goal facts shared by accept cards and status.
+- Accept cards now print per-AC status/command/evidence, requirement coverage,
+  Work Order gate/verdict/evidence, findings, gaps, and non-goals. The detail is
+  stored as non-signed `display` data, so card hashes and accept payloads do not
+  change.
+- `sancai_escalate.py new` accepts `--action`, `--target`, `--diff-sha`,
+  `--irreversible-effect`, and `--rollback`; the H2 card shows them, warns
+  when they are missing, and the signed card payload includes them when present.
+- Status cards and `sancai_view.py` status HTML include the same brief facts;
+  the HTML renders acceptance/requirement/Work Order/finding tables and escapes
+  finding text.
+
+### Changed
+
+- Human touchpoints now require a card plus the PM's Visual Brief, instead of
+  treating cards as optional explanations.
+- `status_object` adds an additive `brief` field; `sancai.status.v1` remains
+  compatible.
+
+## [0.13.0-rc.3] - 2026-12-05
+
+### Changed
+
+- The project ledger under `.sancai/project/` (`requirements.json`,
+  `backlog.json`, `blueprint.md`) is development content and is now tracked and
+  committed at H3. Only run-local state under `.sancai/runs/` stays gitignored.
+  Planning-time ledger edits are committed before the run branch is created.
+- Verifier token TTL now follows the Work Order test timeout
+  (`max(600, test_policy.timeout_seconds + 300)`), with
+  `SANCAI_VERIFIER_TOKEN_TTL` as a positive-integer override. Tokens record
+  `expires_at`; older tokens keep the 600-second fallback.
+- `SubagentStop` prefers the agent transcript over the parent session
+  transcript and records `transcript_kind`. G3 hard-checks only agent
+  transcripts, so a parent session that grows after the verifier stops no
+  longer invalidates the verdict.
+
+### Fixed
+
+- Pytest summary wall-clock figures are normalized on every line, including
+  `(0:07:57)` parenthetical durations, so rerunning the same suite no longer
+  changes evidence, `evidence_sha`, or `collected_at`.
+- A `claim` on a Work Order already in `for_review` preserves the frozen
+  expected-change manifest; only rework claims reset and archive it.
+- A verifier that stops without an active claim is blocked in strict mode and
+  recorded as `verifier_stop_without_claim`; advisory mode reports it instead
+  of silently allowing an unattestable verdict.
+- Gate records `evidence_before_sha`, `evidence_after_sha`, and
+  `evidence_changed_during_gate`, and explicitly blocks when the G0 rerun
+  changes evidence.
 
 ## [0.13.0-rc.2] - 2026-12-02
 

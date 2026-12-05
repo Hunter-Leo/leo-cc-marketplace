@@ -31,6 +31,15 @@ metadata:
 
 A spec-driven methodology for LLM agents to define, plan, and implement coding work with quality and consistency. Uses **round-based iterative execution** — when problems arise during implementation, they are logged and resolved in subsequent rounds rather than silently deviating from the plan. Includes automatic **task sizing** — trivial fixes skip document ceremony, while complex features get the full structured flow.
 
+## Resource Roots
+
+All skill resources live under `${CLAUDE_PLUGIN_ROOT}` and are referenced relative to this `SKILL.md`. Resolve them in this order:
+
+1. `${CLAUDE_PLUGIN_ROOT}/<path>` — canonical plugin install root.
+2. The path relative to this `SKILL.md` (for example `references/README.md`).
+
+Do not write install-layout paths such as `plugins/cache/...`, `plugins/marketplaces/...`, or `.agents/skills/...` into plans, tasks, or generated documents. Those paths describe one machine's install layout, not the resource identity. Project outputs always go under `.dev/` in the user's repository.
+
 ## STOP — Mandatory Startup Sequence
 
 > **Do each step in order. Do not skip any step. Each step is a hard gate — the next step depends on information from the previous one.**

@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sancai-loop-plugin 反馈修复计划 · 图解</title>
+<style>
+  :root{
+    --bg:#f6f4ef;
+    --paper:#fffdf9;
+    --ink:#20201d;
+    --muted:#6b6a63;
+    --line:#d9d4c8;
+    --red:#b42318;
+    --red-bg:#fef3f2;
+    --amber:#b54708;
+    --amber-bg:#fffaeb;
+    --green:#067647;
+    --green-bg:#ecfdf3;
+    --blue:#175cd3;
+    --blue-bg:#eff8ff;
+    --violet:#5925dc;
+    --violet-bg:#f4f3ff;
+    --shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.06);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",
+      "Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    line-height:1.65;
+  }
+  .page{max-width:1120px;margin:0 auto;padding:48px 28px 80px}
+  header{margin-bottom:34px}
+  .eyebrow{
+    display:inline-block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--muted);border:1px solid var(--line);border-radius:999px;
+    padding:4px 10px;background:var(--paper);margin-bottom:14px;
+  }
+  h1{font-size:clamp(30px,4vw,44px);line-height:1.15;margin:0 0 12px;letter-spacing:-.02em}
+  .sub{font-size:17px;color:var(--muted);max-width:820px;margin:0}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+  .badge{
+    font-size:12.5px;padding:5px 10px;border-radius:6px;background:var(--paper);
+    border:1px solid var(--line);color:var(--muted);
+  }
+  .badge b{color:var(--ink);font-weight:600}
+  .plugin-card{
+    display:flex;gap:22px;align-items:flex-start;justify-content:space-between;
+    background:var(--paper);border:1px solid #fecdca;border-left:5px solid var(--red);
+    border-radius:12px;padding:18px 20px;box-shadow:var(--shadow);margin:22px 0;
+  }
+  .plugin-card .kicker{
+    font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--red);
+    font-weight:700;margin-bottom:4px;
+  }
+  .plugin-name{font-size:22px;font-weight:750;letter-spacing:-.01em}
+  .plugin-path{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12.5px;color:var(--muted);margin-top:3px;
+  }
+  .plugin-files{font-size:13.5px;color:var(--muted);max-width:560px;text-align:right}
+  .plugin-files b{color:var(--ink)}
+  section{margin-top:46px}
+  h2{font-size:23px;margin:0 0 8px;letter-spacing:-.01em}
+  .section-kicker{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:8px}
+  .lead{color:var(--muted);margin:0 0 18px;max-width:880px}
+  .callout{
+    background:var(--paper);border:1px solid var(--line);border-left:4px solid var(--red);
+    border-radius:10px;padding:18px 20px;box-shadow:var(--shadow);margin:20px 0;
+  }
+  .callout strong{color:var(--red)}
+  .figure{
+    background:var(--paper);border:1px solid var(--line);border-radius:14px;
+    padding:14px;box-shadow:var(--shadow);overflow:hidden;
+  }
+  .figure svg{display:block;width:100%;height:auto}
+  .caption{font-size:13px;color:var(--muted);margin:12px 4px 0}
+  .grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .lane{
+    background:var(--paper);border:1px solid var(--line);border-radius:14px;
+    padding:18px;box-shadow:var(--shadow);position:relative;overflow:hidden;
+  }
+  .lane::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px}
+  .lane.evidence::before{background:var(--blue)}
+  .lane.attest::before{background:var(--violet)}
+  .lane.gate::before{background:var(--green)}
+  .lane h3{margin:0 0 4px;font-size:17px}
+  .lane .tag{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .lane ul{margin:12px 0 0;padding-left:18px}
+  .lane li{margin:7px 0;font-size:14px}
+  .lane .outcome{
+    margin-top:14px;padding:10px 12px;border-radius:8px;font-size:13.5px;
+    background:var(--green-bg);color:var(--green);border:1px solid #abefc6;
+  }
+  .timeline{display:flex;gap:0;align-items:stretch;overflow-x:auto;padding:6px 2px 12px}
+  .step{
+    min-width:170px;flex:1;background:var(--paper);border:1px solid var(--line);
+    border-radius:12px;padding:14px;box-shadow:var(--shadow);position:relative;
+  }
+  .step + .step{margin-left:26px}
+  .step + .step::before{
+    content:"→";position:absolute;left:-23px;top:50%;transform:translateY(-50%);
+    color:var(--muted);font-size:18px;
+  }
+  .step .num{font-size:11.5px;color:var(--muted);letter-spacing:.1em;text-transform:uppercase}
+  .step h4{margin:5px 0 6px;font-size:15px}
+  .step p{margin:0;font-size:13px;color:var(--muted)}
+  .step.hot{border-color:#fecdca;background:var(--red-bg)}
+  .step.hot h4{color:var(--red)}
+  .scenario{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .scene{
+    background:var(--paper);border:1px solid var(--line);border-radius:12px;
+    padding:15px 16px;box-shadow:var(--shadow);
+  }
+  .scene .idx{
+    display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
+    border-radius:50%;background:var(--ink);color:#fff;font-size:12px;margin-right:8px;
+  }
+  .scene h4{display:inline;font-size:15px;margin:0}
+  .scene p{margin:8px 0 0;font-size:13.5px;color:var(--muted)}
+  .scene .check{color:var(--green);font-weight:600}
+  .decisions{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .decision{
+    background:var(--paper);border:1px solid var(--line);border-radius:12px;
+    padding:16px;box-shadow:var(--shadow);
+  }
+  .decision h4{margin:0 0 6px;font-size:15px}
+  .decision .why{font-size:13px;color:var(--muted);margin:0}
+  .decision .why b{color:var(--ink)}
+  table{width:100%;border-collapse:separate;border-spacing:0;background:var(--paper);
+    border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:var(--shadow)}
+  th,td{padding:12px 14px;text-align:left;font-size:13.5px;vertical-align:top}
+  th{background:#f1eee7;color:var(--muted);font-weight:600;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+  tr + tr td{border-top:1px solid var(--line)}
+  .risk{color:var(--red);font-weight:600}
+  .file{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;
+    background:#f1eee7;padding:2px 5px;border-radius:4px;color:#3b3a35;
+  }
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+  @media(max-width:860px){
+    .plugin-card{flex-direction:column;gap:12px}
+    .plugin-files{text-align:left}
+    .grid-3,.decisions{grid-template-columns:1fr}
+    .scenario{grid-template-columns:1fr}
+    .timeline{flex-direction:column}
+    .step + .step{margin-left:0;margin-top:30px}
+    .step + .step::before{content:"↓";left:50%;top:-25px;transform:translateX(-50%)}
+  }
+  @media print{
+    body{background:#fff}
+    .page{max-width:none;padding:0}
+    .figure,.lane,.step,.scene,.decision,table{box-shadow:none}
+    section{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div class="eyebrow">sancai-loop-plugin · Remediation Plan</div>
+  <h1>sancai-loop-plugin 反馈修复计划图解</h1>
+  <p class="sub">
+    问题插件是 <b>sancai-loop-plugin</b>；protein-studio 的 run 115 只是它的宿主。
+    从 run 115 的死循环出发：先把证据变稳定，再让 attestation 不漂移，
+    最后用 gate 诊断锁住回归。计划正文在
+    <span class="file">docs/sancai/plans/plugin-feedback-remediation-2026-12.md</span>。
+  </p>
+  <div class="meta">
+    <span class="badge">状态 <b>proposed</b></span>
+    <span class="badge">范围 <b>sancai-loop-plugin</b></span>
+    <span class="badge">P0 <b>D1 · D4 · F1</b></span>
+    <span class="badge">P1 <b>D2 · D3 · F2</b></span>
+    <span class="badge">P2 <b>spec-coding</b></span>
+  </div>
+</header>
+
+<div class="plugin-card">
+  <div>
+    <div class="kicker">问题插件</div>
+    <div class="plugin-name">sancai-loop-plugin</div>
+    <div class="plugin-path">plugins/sancai-loop-plugin · v0.13.0-rc.2</div>
+  </div>
+  <div class="plugin-files">
+    涉及 <b>G0 证据链、verifier attestation、gate 判定</b>：<br>
+    <span class="file">sancai_check_ac.py</span>
+    <span class="file">sancai_tests.py</span>
+    <span class="file">sancai_state.py</span>
+    <span class="file">sancai_change.py</span>
+    <span class="file">sancai_verdict.py</span>
+    <span class="file">sancai_hook.py</span>
+    <span class="file">sancai_gate.py</span>
+  </div>
+</div>
+
+<div class="callout">
+  <strong>一句话：</strong>产品结论（accepted）是对的，失败的是 sancai-loop-plugin 的自动验收协议。
+  protein-studio 的 run 115 被 gate 人工重新说服了三次；这次计划的目标是让下一次真实 run
+  <strong>不需要人工补丁也能自洽</strong>。
+</div>
+
+<section>
+  <div class="section-kicker">01 · 故障环</div>
+  <h2>为什么“要 attestation”反而让 verdict 失效</h2>
+  <p class="lead">
+    这是一个由三个小缺陷咬合出来的闭环：D1 让 evidence 每次重跑都变，
+    D4 让验证用途的 claim 重置 freeze，D2 的 gate 又在验证前重跑 G0。
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1000 640" role="img" aria-label="run 115 故障环">
+      <defs>
+        <marker id="arrowRed" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L9,3 z" fill="#b42318"/>
+        </marker>
+        <marker id="arrowGray" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+          <path d="M0,0 L0,6 L9,3 z" fill="#6b6a63"/>
+        </marker>
+        <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+          <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#101828" flood-opacity=".08"/>
+        </filter>
+      </defs>
+
+      <!-- center -->
+      <text x="500" y="300" text-anchor="middle" font-size="20" font-weight="700" fill="#b42318">
+        要 attestation，就得让证据失效
+      </text>
+      <text x="500" y="328" text-anchor="middle" font-size="13" fill="#6b6a63">
+        run 115 的人工补丁只是绕开了这个环，没有拆掉它
+      </text>
+
+      <!-- arrows -->
+      <path d="M620,78 C700,78 760,120 820,166" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+      <path d="M840,252 L840,376" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+      <path d="M760,422 C700,422 650,500 620,548" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+      <path d="M380,555 C320,555 270,500 240,462" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+      <path d="M160,378 L160,254" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+      <path d="M280,210 C340,210 400,130 440,106" fill="none" stroke="#b42318" stroke-width="2.2" marker-end="url(#arrowRed)"/>
+
+      <!-- nodes -->
+      <g filter="url(#soft)">
+        <rect x="380" y="40" width="240" height="72" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+        <rect x="720" y="166" width="240" height="86" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+        <rect x="720" y="376" width="240" height="86" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+        <rect x="380" y="518" width="240" height="76" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+        <rect x="40" y="376" width="240" height="86" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+        <rect x="40" y="166" width="240" height="86" rx="12" fill="#fffdf9" stroke="#d9d4c8"/>
+      </g>
+
+      <g font-family="inherit" text-anchor="middle">
+        <text x="500" y="66" font-size="14" font-weight="700" fill="#20201d">① G0 产出 evidence</text>
+        <text x="500" y="88" font-size="12" fill="#6b6a63">output_sha 含 pytest 耗时</text>
+        <text x="500" y="103" font-size="11.5" fill="#b42318">D1：13 passed in 0.22s 未归一化</text>
+
+        <text x="840" y="194" font-size="14" font-weight="700" fill="#20201d">② verifier 写 verdict</text>
+        <text x="840" y="216" font-size="12" fill="#6b6a63">verdict 绑定 evidence_sha</text>
+
+        <text x="840" y="404" font-size="14" font-weight="700" fill="#20201d">③ 为 attestation claim</text>
+        <text x="840" y="426" font-size="12" fill="#6b6a63">hook 只有在 claim 存在时才写 attestation</text>
+
+        <text x="500" y="544" font-size="14" font-weight="700" fill="#20201d">④ claim 重置 freeze</text>
+        <text x="500" y="566" font-size="12" fill="#6b6a63">frozen_at 变 → manifest_sha 变</text>
+        <text x="500" y="581" font-size="11.5" fill="#b42318">D4：reset_freeze 无条件执行</text>
+
+        <text x="160" y="404" font-size="14" font-weight="700" fill="#20201d">⑤ 下次 G0</text>
+        <text x="160" y="426" font-size="12" fill="#6b6a63">evidence_sha 再次变化</text>
+
+        <text x="160" y="194" font-size="14" font-weight="700" fill="#20201d">⑥ gate 拒绝</text>
+        <text x="160" y="216" font-size="12" fill="#6b6a63">verdict 已失效</text>
+        <text x="160" y="231" font-size="11.5" fill="#b42318">D2：验证前无条件重跑 G0</text>
+      </g>
+
+      <!-- D3 side note -->
+      <g filter="url(#soft)">
+        <rect x="300" y="600" width="400" height="30" rx="8" fill="#fef3f2" stroke="#fecdca"/>
+      </g>
+      <text x="500" y="620" text-anchor="middle" font-size="12" fill="#b42318">
+        D3 是另一条漂移：父会话 transcript 在 verifier 停止后继续增长
+      </text>
+    </svg>
+    <p class="caption">
+      红色闭环是 run 115 的主故障链。D3 不在这个环上，但会让 gate 在最后一步单独失败。
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="section-kicker">02 · 修复映射</div>
+  <h2>三条 lane，各自闭环</h2>
+  <p class="lead">
+    计划不是“把 gate 放宽”，而是分别修证据、attestation 和 gate 诊断。
+    每条 lane 都有独立的回归测试和退出条件。
+  </p>
+  <div class="grid-3">
+    <div class="lane evidence">
+      <div class="tag">Lane A · P0</div>
+      <h3>证据稳定</h3>
+      <ul>
+        <li><b>D1</b> 归一化 pytest 汇总行，只替换耗时</li>
+        <li><b>D4</b> <span class="file">for_review</span> claim 不重置 freeze</li>
+        <li><b>F1</b> token TTL = max(600, test timeout + 300)</li>
+      </ul>
+      <div class="outcome">G0 重跑 → evidence_sha 与 collected_at 不变</div>
+    </div>
+    <div class="lane attest">
+      <div class="tag">Lane B · P1</div>
+      <h3>attestation 不漂移</h3>
+      <ul>
+        <li><b>D3</b> 优先 <span class="file">agent_transcript_path</span></li>
+        <li>父会话 transcript 只作辅助，不参与强校验</li>
+        <li><b>F2</b> 无 claim 时 SubagentStop 立即报错</li>
+      </ul>
+      <div class="outcome">父会话增长不阻断；缺 claim 不再静默</div>
+    </div>
+    <div class="lane gate">
+      <div class="tag">Lane C · P1</div>
+      <h3>gate 可诊断</h3>
+      <ul>
+        <li><b>D2</b> 保留 G0 重跑，不删 freshness 检查</li>
+        <li>记录 before/after evidence sha</li>
+        <li>证据变化时给出明确原因</li>
+      </ul>
+      <div class="outcome">同一 worktree 连续 apply 稳定；真变化仍 blocked</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="section-kicker">03 · 实施批次</div>
+  <h2>先解环，再修 attestation，最后发布</h2>
+  <div class="timeline">
+    <div class="step">
+      <div class="num">Batch 0</div>
+      <h4>基线</h4>
+      <p>git status + 全量测试，记录当前失败面。</p>
+    </div>
+    <div class="step hot">
+      <div class="num">Batch 1 · P0</div>
+      <h4>解环</h4>
+      <p>WP-1 D1、WP-2 D4、WP-3 F1。先补失败测试，再改实现。</p>
+    </div>
+    <div class="step">
+      <div class="num">Batch 2 · P1</div>
+      <h4>attestation</h4>
+      <p>WP-4 D3、WP-5 F2，同步 SKILL / pm-role / verifier 文档。</p>
+    </div>
+    <div class="step">
+      <div class="num">Batch 3</div>
+      <h4>gate + 发布</h4>
+      <p>WP-6 D2 诊断、CHANGELOG、版本 0.13.0-rc.3。</p>
+    </div>
+    <div class="step">
+      <div class="num">Batch 4 · P2</div>
+      <h4>spec-coding</h4>
+      <p>路径根统一、tasks.md 测试分层，独立 PR。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="section-kicker">04 · 验收剧本</div>
+  <h2>run-115-shaped 复现</h2>
+  <p class="lead">
+    不依赖 protein-studio 的真实 run，构造一个最小复现：
+    变化耗时、父会话增长、<span class="file">for_review</span> claim、长测试 token，一次走完。
+  </p>
+  <div class="scenario">
+    <div class="scene">
+      <span class="idx">1</span><h4>G0 #1</h4>
+      <p>测试命令输出 <span class="file">13 passed in &lt;变化耗时&gt;s</span>，JSON report 固定。记录 evidence_sha、collected_at、manifest_sha。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">2</span><h4>准备 token</h4>
+      <p>intent 的 test timeout 设为 1200s，token 的 expires_at 至少 +1500s。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">3</span><h4>写 verdict</h4>
+      <p>verifier 绑定当前 evidence_sha，写 pass。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">4</span><h4>SubagentStop</h4>
+      <p>payload 同时带父会话和 agent transcript，attestation 记录 <b>kind=agent</b>。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">5</span><h4>父会话增长</h4>
+      <p>向父会话 JSONL 追加 500 行，模拟 verifier 停止后的主会话继续对话。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">6</span><h4>for_review claim</h4>
+      <p>release 后重新 claim，<span class="check">manifest_sha 必须不变</span>，没有新的 .superseded-*。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">7</span><h4>G0 #2</h4>
+      <p><span class="check">evidence_sha 与 collected_at 必须不变</span>，证明 D1 生效。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">8</span><h4>gate apply</h4>
+      <p>结果必须是 <span class="check">verified</span>，reasons 为空。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">9</span><h4>真变化</h4>
+      <p>修改 a.txt 后再 gate，必须 blocked，原因指向 evidence changed，而不是含糊的 verdict 失效。</p>
+    </div>
+    <div class="scene">
+      <span class="idx">10</span><h4>回滚检查</h4>
+      <p>旧 attestation 没有 transcript_kind 时按 session 处理，旧 run 仍可读。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="section-kicker">05 · 关键决策</div>
+  <h2>四个“不这么做”的理由</h2>
+  <div class="decisions">
+    <div class="decision">
+      <h4>保留 gate 的 G0 重跑</h4>
+      <p class="why"><b>为什么：</b>重跑是 freshness 检查，删掉会让旧 evidence 也能通过。正确做法是让重跑幂等，而不是取消检查。</p>
+    </div>
+    <div class="decision">
+      <h4>父会话 transcript 只作辅助</h4>
+      <p class="why"><b>为什么：</b>verifier 停止后主会话还会继续增长，任何绑定它的 sha 都必然漂移。agent transcript 在 SubagentStop 后才是稳定产物。</p>
+    </div>
+    <div class="decision">
+      <h4>要求 claim，不从 verdict 反推 WO</h4>
+      <p class="why"><b>为什么：</b>多 Work Order 场景下反推有歧义。显式要求 claim 是 fail-closed，且把错误前移到 SubagentStop。</p>
+    </div>
+    <div class="decision">
+      <h4>TTL 跟随 test timeout</h4>
+      <p class="why"><b>为什么：</b>全局把 600s 调大只会放大重放窗口。按 test_policy 计算，短测试仍保持紧窗口。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="section-kicker">06 · 风险</div>
+  <h2>每个修复都要有反向测试</h2>
+  <table>
+    <thead>
+      <tr><th>风险</th><th>缓解</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="risk">归一化过宽</span>，掩盖真实输出变化</td>
+        <td>只替换耗时，保留计数/状态；用“12 passed vs 13 passed 必须不相等”的反向测试锁住。</td>
+      </tr>
+      <tr>
+        <td><span class="risk">父会话改 advisory</span>，削弱篡改证据</td>
+        <td><span class="file">verdict_sha</span> + <span class="file">evidence_sha</span> 仍是硬约束；agent transcript 仍强校验。</td>
+      </tr>
+      <tr>
+        <td><span class="risk">for_review 不重置 freeze</span>，rework 用旧 manifest</td>
+        <td>rework 仍走 <span class="file">changes_requested → in_progress → claim</span>，并加 rework 回归。</td>
+      </tr>
+      <tr>
+        <td><span class="risk">TTL 放大重放窗口</span></td>
+        <td>token 仍一次性、绑定 evidence；只按 test timeout + 余量放大。</td>
+      </tr>
+      <tr>
+        <td><span class="risk">旧 attestation 没有 transcript_kind</span></td>
+        <td>缺失时按 session 处理，保持可读；新 attestation 才启用 agent 强校验。</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<footer>
+  <p>
+    计划正文：<span class="file">docs/sancai/plans/plugin-feedback-remediation-2026-12.md</span><br>
+    分析报告：<span class="file">docs/sancai/research/plugin-feedback-analysis-2026-12.html</span><br>
+    现场报告：<span class="file">docs/sancai/research/run-115-gate-field-report-2026-12.md</span>（主 checkout）
+  </p>
+  <p>本图解只描述计划，不代表代码已修改或测试已通过。</p>
+</footer>
+
+</div>
+</body>
+</html>

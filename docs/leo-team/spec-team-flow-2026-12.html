@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>leo-team-plugin /spec-team 当前流程</title>
+<style>
+  :root{
+    --bg:#0b1020; --panel:#121a2e; --panel2:#17213a; --line:#2b3856;
+    --text:#e8eefc; --muted:#9aa8c7; --dim:#6f7f9f;
+    --pm:#6ea8fe; --exec:#f6b45c; --review:#7dd3a8; --science:#c792ea;
+    --gate:#ff6b81; --ok:#5ee2a0; --warn:#ffd166;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:radial-gradient(1200px 600px at 15% -10%,#172b52 0,transparent 55%),
+                        radial-gradient(900px 500px at 100% 0,#241a3d 0,transparent 50%),var(--bg);
+    color:var(--text); font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC",sans-serif;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:44px 24px 80px}
+  .eyebrow{font:600 12px/1 var(--mono);letter-spacing:.18em;color:var(--pm);text-transform:uppercase}
+  h1{font-size:34px;line-height:1.2;margin:14px 0 10px;letter-spacing:-.02em}
+  h1 span{color:var(--dim);font-weight:500}
+  h2{font-size:21px;margin:0 0 6px;letter-spacing:-.01em}
+  h3{font-size:15px;margin:0 0 8px}
+  p{margin:8px 0}
+  .sub{color:var(--muted);max-width:850px}
+  .badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  .badge{border:1px solid var(--line);background:#0f1729;color:var(--muted);
+    padding:5px 10px;border-radius:999px;font:12px/1 var(--mono)}
+  .badge b{color:var(--text);font-weight:600}
+  section{margin-top:46px}
+  .sec-head{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:18px}
+  .sec-head .n{font:700 12px/1 var(--mono);color:var(--pm)}
+  .lede{color:var(--muted);margin:0}
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);
+    border-radius:14px;padding:18px}
+  .grid{display:grid;gap:14px}
+  .g3{grid-template-columns:repeat(3,1fr)}
+  .g4{grid-template-columns:repeat(4,1fr)}
+  .g2{grid-template-columns:repeat(2,1fr)}
+  @media(max-width:900px){.g3,.g4{grid-template-columns:repeat(2,1fr)}}
+  @media(max-width:620px){.g3,.g4,.g2{grid-template-columns:1fr}.wrap{padding:28px 16px 60px}h1{font-size:27px}}
+
+  /* N0–N6 flow */
+  .flow{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;align-items:stretch}
+  @media(max-width:900px){.flow{grid-template-columns:repeat(2,1fr)}}
+  .step{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 12px;min-height:132px}
+  .step .id{font:700 11px/1 var(--mono);color:var(--dim)}
+  .step .name{font-weight:700;margin:7px 0 5px;font-size:14px}
+  .step .desc{font-size:12px;color:var(--muted);line-height:1.45}
+  .step .gate{position:absolute;top:-8px;right:8px;font:700 10px/1 var(--mono);
+    background:var(--gate);color:#240610;padding:4px 7px;border-radius:999px}
+  .step.human{border-color:#5d3a4a;box-shadow:inset 0 0 0 1px #5d3a4a}
+  .step.exec{border-color:#5b4527}
+  .step.done{border-color:#2f6b52}
+  .step::after{content:"";position:absolute;right:-8px;top:50%;width:8px;height:1px;background:var(--line)}
+  .step:last-child::after{display:none}
+  @media(max-width:900px){.step::after{display:none}}
+
+  /* swimlane */
+  .lane{display:grid;grid-template-columns:150px 1fr;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .lane + .lane{border-top:0}
+  .lane .who{padding:16px 14px;background:#0e1628;border-right:1px solid var(--line)}
+  .lane .who b{display:block;font-size:14px}
+  .lane .who small{display:block;color:var(--dim);font:11px/1.4 var(--mono);margin-top:5px}
+  .lane .track{display:flex;gap:0;flex-wrap:wrap;padding:14px}
+  .chip{border:1px solid var(--line);background:#101a2f;border-radius:9px;padding:9px 11px;margin:3px 0;
+    font-size:12px;color:var(--muted);flex:1 1 150px;min-width:140px;position:relative}
+  .chip b{display:block;color:var(--text);font-size:12.5px;margin-bottom:2px}
+  .chip.pm{border-color:#2c4c7e}.chip.exec{border-color:#6b512c}.chip.rev{border-color:#2f6b52}.chip.sci{border-color:#5b3f70}
+  .chip + .chip{margin-left:8px}
+  .arrow{align-self:center;color:var(--dim);font:12px var(--mono);padding:0 2px}
+  @media(max-width:700px){.lane{grid-template-columns:1fr}.lane .who{border-right:0;border-bottom:1px solid var(--line)}.chip + .chip{margin-left:0}}
+
+  /* state machine */
+  .states{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:800px){.states{grid-template-columns:1fr}}
+  .statebox{background:#0e1628;border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto}
+  .statebox h3{color:var(--muted);font:600 11px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase}
+  svg{max-width:100%;height:auto;display:block}
+
+  /* gates */
+  .gate-card{border-left:3px solid var(--gate);background:#151326;border-radius:0 12px 12px 0;padding:14px 16px}
+  .gate-card b{color:#ffb3bd}
+  .gate-card code{color:#ffd6dc}
+
+  /* roles */
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;border-bottom:1px solid var(--line);padding:10px 8px;vertical-align:top}
+  th{color:var(--dim);font:600 11px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase}
+  td b{color:var(--text)}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 7px;font:11px/1.4 var(--mono);color:var(--muted)}
+  .pill.r{color:var(--review);border-color:#2f6b52}.pill.e{color:var(--exec);border-color:#6b512c}
+  .pill.s{color:var(--science);border-color:#5b3f70}.pill.p{color:var(--pm);border-color:#2c4c7e}
+
+  /* rework */
+  .rework{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .node{border:1px solid var(--line);background:#101a2f;border-radius:9px;padding:8px 10px;font:12px/1.4 var(--mono);color:var(--muted)}
+  .node.hot{border-color:#7a3c48;color:#ffc2cb}
+  .node.ok{border-color:#2f6b52;color:#a9efcd}
+  .link{color:var(--dim);font:12px var(--mono)}
+
+  /* disk tree */
+  pre{background:#0a1120;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;
+    font:12.5px/1.7 var(--mono);color:#c8d5ef;margin:0}
+  pre .c{color:var(--dim)}
+  pre .f{color:#8fc1ff}
+  pre .h{color:#ffd166}
+
+  .note{color:var(--dim);font-size:12.5px;margin-top:10px}
+  .kbd{font:11px/1.4 var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--muted)}
+  .quote{border-left:3px solid var(--pm);padding:10px 14px;background:#0e1628;border-radius:0 10px 10px 0;color:var(--muted)}
+  .footer{margin-top:56px;color:var(--dim);font-size:12px;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="eyebrow">leo-team-plugin · /spec-team · v0.4.0</div>
+  <h1>Spec Team 当前流程 <span>— PM 主导、单写锁、N0→N6</span></h1>
+  <p class="sub">
+    这是 <b>leo-team-plugin</b> 里的经典多智能体流程，不是 sancai-loop。PM 始终在主会话；
+    teammate 是独立的 <code>Task/Agent</code> 会话。代码写入全局串行，只有只读分析可以并行。
+  </p>
+  <div class="badges">
+    <span class="badge">入口 <b>/spec-team</b></span>
+    <span class="badge">PM <b>main session</b></span>
+    <span class="badge">写锁 <b>1 个 global claim</b></span>
+    <span class="badge">角色上限 <b>4</b></span>
+    <span class="badge">检查点 <b>每 3 个 unit</b></span>
+    <span class="badge">用户硬门 <b>N2 / N3</b></span>
+    <span class="badge">完成判定 <b>check-team-complete = OK</b></span>
+  </div>
+
+  <!-- 1 -->
+  <section>
+    <div class="sec-head"><span class="n">01</span><h2>一屏总览：N0 → N6</h2></div>
+    <p class="lede">先判断“该不该组队”，再写规格、等用户确认、编队、串行执行、轮次评审、三态验收。</p>
+    <div class="flow">
+      <div class="step">
+        <div class="id">N0</div><div class="name">Precheck</div>
+        <div class="desc">规模评级 XS/S/M/L；四触发器 T1–T4；science gate A/B/C/D；写 init.md。XS/S 直接退回单 agent。</div>
+      </div>
+      <div class="step">
+        <div class="id">N1</div><div class="name">Phase A</div>
+        <div class="desc">PM 写 init / plan / tasks / decisions；最多 3 个只读角色并行：explorer、architect、researcher。</div>
+      </div>
+      <div class="step human"><span class="gate">HUMAN</span>
+        <div class="id">N2</div><div class="name">Hard Gate</div>
+        <div class="desc">PM 一次性提交计划；只有用户自己的 <code>confirmed</code> 才算数。确认后才建分支。</div>
+      </div>
+      <div class="step human"><span class="gate">HUMAN</span>
+        <div class="id">N3</div><div class="name">Formation</div>
+        <div class="desc">按 owned_files 拆 unit；跑 check-lanes 查重；写 team-plan 和每个 unit 的启动 prompt；再次 confirmed。</div>
+      </div>
+      <div class="step exec">
+        <div class="id">N4</div><div class="name">Execution</div>
+        <div class="desc">PM claim → executor 串行实现 → PM 亲自跑 acceptance → for_review；每 3 个 unit 一个 checkpoint。</div>
+      </div>
+      <div class="step">
+        <div class="id">N5</div><div class="name">Round Review</div>
+        <div class="desc">reviewer 双轴评审；science gate 开启时 auditor 必须参与；按 B/C/M/A 机械聚合。</div>
+      </div>
+      <div class="step done">
+        <div class="id">N6</div><div class="name">Verification</div>
+        <div class="desc">approved → merged → verified；逐条 AC 证据；合并后全量测试；check-team-complete 输出 OK。</div>
+      </div>
+    </div>
+    <p class="note">红线：N0→N6 不能跳；N2 前不建分支；N3 前不 spawn；N4→N5 时不能有 pending / in_progress / claim。</p>
+  </section>
+
+  <!-- 2 -->
+  <section>
+    <div class="sec-head"><span class="n">02</span><h2>谁在做什么：PM 与三条工作泳道</h2></div>
+    <p class="lede">PM 只做判断、拆解、调度、仲裁、验收；teammate 不继承 PM 的对话历史，靠磁盘产物和启动 prompt 工作。</p>
+
+    <div class="lane">
+      <div class="who"><b style="color:var(--pm)">PM</b><small>main session<br>not a teammate</small></div>
+      <div class="track">
+        <div class="chip pm"><b>N0–N1</b>定规模、问 science gate、写规格</div>
+        <div class="chip pm"><b>N2</b>提交 A→B 硬门，等 confirmed</div>
+        <div class="chip pm"><b>N3</b>拆 unit、查 lane 冲突、编队</div>
+        <div class="chip pm"><b>N4</b>claim、派单、跑 acceptance、推进状态</div>
+        <div class="chip pm"><b>N5–N6</b>聚合 severity、验收证据、合并/收尾</div>
+      </div>
+    </div>
+
+    <div class="lane">
+      <div class="who"><b style="color:var(--exec)">Executor</b><small>1 instance<br>sole code writer</small></div>
+      <div class="track">
+        <div class="chip exec"><b>U-01</b>claim → in_progress → 实现 + 测试</div>
+        <div class="arrow">→</div>
+        <div class="chip exec"><b>U-02</b>同一 executor 串行处理下一个 unit</div>
+        <div class="arrow">→</div>
+        <div class="chip exec"><b>for_review</b>提交 artifacts / verdict</div>
+      </div>
+    </div>
+
+    <div class="lane">
+      <div class="who"><b style="color:var(--review)">Reviewer</b><small>read-only<br>from first checkpoint</small></div>
+      <div class="track">
+        <div class="chip rev"><b>CP-1</b>review 固定 commit，不 review 变动中的工作树</div>
+        <div class="chip rev"><b>Axis 1</b>标准 / OOP / 可维护性</div>
+        <div class="chip rev"><b>Axis 2</b>spec / AC 覆盖</div>
+        <div class="chip rev"><b>verdict</b>PASS / FAIL + findings.md 自己的 section</div>
+      </div>
+    </div>
+
+    <div class="lane">
+      <div class="who"><b style="color:var(--science)">Science</b><small>optional lane<br>A/B/C/D</small></div>
+      <div class="track">
+        <div class="chip sci"><b>researcher</b>N1 写 research.md + fixtures/</div>
+        <div class="chip sci"><b>auditor</b>独立审科学结论，写 science-audit.md</div>
+        <div class="chip sci"><b>FAIL</b>不得进 N6；UNVERIFIABLE 只能由用户裁决关闭</div>
+      </div>
+    </div>
+
+    <p class="note">
+      N1 的 explorer / architect / researcher 是只读并行；N4 的 executor 写代码时，reviewer / auditor 可以只读重叠，
+      但所有代码写入仍然排在同一个 global claim 后面。
+    </p>
+  </section>
+
+  <!-- 3 -->
+  <section>
+    <div class="sec-head"><span class="n">03</span><h2>两层状态机</h2></div>
+    <p class="lede">mission 管整个 run，unit 管单个工作单元；两者都由 <code>flow.sh</code> 校验，不能手改 flow.json 绕过。</p>
+    <div class="states">
+      <div class="statebox">
+        <h3>Mission</h3>
+        <svg viewBox="0 0 520 230" role="img" aria-label="mission state machine">
+          <defs>
+            <marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="#6f7f9f"/>
+            </marker>
+            <marker id="a2" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="#ff6b81"/>
+            </marker>
+          </defs>
+          <g font-family="SFMono-Regular,Consolas,monospace" font-size="12" text-anchor="middle">
+            <g fill="#101a2f" stroke="#2b3856">
+              <rect x="8" y="70" width="86" height="38" rx="8"/>
+              <rect x="116" y="70" width="70" height="38" rx="8"/>
+              <rect x="208" y="70" width="92" height="38" rx="8"/>
+              <rect x="322" y="70" width="86" height="38" rx="8"/>
+              <rect x="430" y="70" width="80" height="38" rx="8"/>
+            </g>
+            <g fill="#e8eefc">
+              <text x="51" y="94">planning</text>
+              <text x="151" y="94">gate</text>
+              <text x="254" y="94">executing</text>
+              <text x="365" y="94">reviewing</text>
+              <text x="470" y="94">verified</text>
+            </g>
+            <g stroke="#6f7f9f" stroke-width="1.5" fill="none" marker-end="url(#a1)">
+              <path d="M94,89 L114,89"/>
+              <path d="M186,89 L206,89"/>
+              <path d="M300,89 L320,89"/>
+              <path d="M408,89 L428,89"/>
+            </g>
+            <g fill="#9aa8c7" font-size="10">
+              <text x="104" y="80">submit</text>
+              <text x="196" y="80">confirmed</text>
+              <text x="310" y="80">all for_review</text>
+              <text x="418" y="80">evidence OK</text>
+            </g>
+            <rect x="208" y="150" width="92" height="34" rx="8" fill="#241420" stroke="#7a3c48"/>
+            <text x="254" y="172" fill="#ffc2cb">blocked</text>
+            <g stroke="#ff6b81" stroke-width="1.3" fill="none" marker-end="url(#a2)" stroke-dasharray="4 3">
+              <path d="M151,108 C151,140 190,160 206,164"/>
+              <path d="M254,108 L254,148"/>
+            </g>
+            <text x="188" y="142" fill="#ff9aa8" font-size="9">human terminal</text>
+            <text x="365" y="195" fill="#9aa8c7" font-size="10">verified 后仍需 check-team-complete = OK</text>
+          </g>
+        </svg>
+      </div>
+      <div class="statebox">
+        <h3>Unit</h3>
+        <svg viewBox="0 0 520 300" role="img" aria-label="unit state machine">
+          <defs>
+            <marker id="a3" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="#6f7f9f"/>
+            </marker>
+            <marker id="a4" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="#ff6b81"/>
+            </marker>
+            <marker id="a5" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" fill="#ffd166"/>
+            </marker>
+          </defs>
+          <g font-family="SFMono-Regular,Consolas,monospace" font-size="11" text-anchor="middle">
+            <g fill="#101a2f" stroke="#2b3856">
+              <rect x="6" y="26" width="78" height="34" rx="8"/>
+              <rect x="112" y="26" width="92" height="34" rx="8"/>
+              <rect x="232" y="26" width="88" height="34" rx="8"/>
+              <rect x="348" y="26" width="78" height="34" rx="8"/>
+              <rect x="348" y="112" width="78" height="34" rx="8"/>
+              <rect x="348" y="198" width="86" height="34" rx="8"/>
+            </g>
+            <g fill="#e8eefc">
+              <text x="45" y="47">pending</text>
+              <text x="158" y="47">in_progress</text>
+              <text x="276" y="47">for_review</text>
+              <text x="387" y="47">approved</text>
+              <text x="387" y="133">merged</text>
+              <text x="391" y="219">verified</text>
+            </g>
+            <g stroke="#6f7f9f" stroke-width="1.4" fill="none" marker-end="url(#a3)">
+              <path d="M84,43 L110,43"/>
+              <path d="M204,43 L230,43"/>
+              <path d="M320,43 L346,43"/>
+              <path d="M387,60 L387,110"/>
+              <path d="M387,146 L387,196"/>
+            </g>
+            <rect x="112" y="112" width="92" height="34" rx="8" fill="#241a12" stroke="#8a5a26"/>
+            <text x="158" y="133" fill="#ffd39b">changes_requested</text>
+            <g stroke="#ffd166" stroke-width="1.3" fill="none" marker-end="url(#a5)" stroke-dasharray="4 3">
+              <path d="M276,60 C276,95 220,100 206,112"/>
+              <path d="M112,129 C75,129 75,75 110,60"/>
+            </g>
+            <text x="286" y="92" fill="#ffd166" font-size="9">FAIL · failures++</text>
+            <text x="82" y="104" fill="#ffd166" font-size="9">fix &lt; 3</text>
+            <rect x="112" y="198" width="92" height="34" rx="8" fill="#241420" stroke="#7a3c48"/>
+            <text x="158" y="219" fill="#ffc2cb">blocked</text>
+            <g stroke="#ff6b81" stroke-width="1.3" fill="none" marker-end="url(#a4)" stroke-dasharray="4 3">
+              <path d="M158,146 L158,196"/>
+            </g>
+            <text x="196" y="174" fill="#ff9aa8" font-size="9">failures ≥ 3</text>
+            <text x="260" y="270" fill="#9aa8c7" font-size="10">approved ≠ merged ≠ verified</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section>
+    <div class="sec-head"><span class="n">04</span><h2>硬门与校验点</h2></div>
+    <div class="grid g2">
+      <div class="gate-card">
+        <h3>N0 · 该不该组队</h3>
+        <p><code>T1 && (T2 || T3 || T4)</code> 才进团队。T1 = M/L；T2 = 并行收益；T3 = 独立验证需求；T4 = 用户明确要团队。</p>
+        <p>XS/S 或触发器不足 → 明确询问后切回 single-agent；不允许静默降级。</p>
+      </div>
+      <div class="gate-card">
+        <h3>N2 · A→B 用户确认</h3>
+        <p>必须由 PM 亲自提交；只认用户自己消息里的 <code>confirmed</code> / “confirm execution” / “approve execution”。</p>
+        <p>“okay / looks good / 应该可以”都不算；计划、分支、science gate 有实质变化 → 确认作废。</p>
+      </div>
+      <div class="gate-card">
+        <h3>N3 · 编队与写集</h3>
+        <p>每个 unit 有唯一 owner、唯一 owned_files、唯一 acceptance；同一文件只能有一个 owner。</p>
+        <p><code>check-lanes.sh</code> exit 1 = 确定重叠，必须重拆；unit 注册后不能复用 ID。</p>
+      </div>
+      <div class="gate-card">
+        <h3>N4 · 验收与检查点</h3>
+        <p>PM 必须亲自跑 acceptance，不能只看 executor 的 PASS；每 3 个 unit 让 executor 先 commit，再让 reviewer 看固定 diff。</p>
+        <p>同一个 unit 失败 3 次 → blocked；不允许第 4 次重试。</p>
+      </div>
+      <div class="gate-card">
+        <h3>N5 · 聚合公式</h3>
+        <p><code>blocker == 0 && critical == 0 && unaccepted_major == 0</code>，且 science audit 不是 FAIL。</p>
+        <p>UNVERIFIABLE 永远不能直接 verified；只能由用户裁决并在 decisions.md 留痕。</p>
+      </div>
+      <div class="gate-card">
+        <h3>N6 · 三态证据</h3>
+        <p>approved（reviewer PASS）→ merged（真正进目标分支 + 合并后测试）→ verified（逐条 AC 证据 + 全量测试 + 工作树干净）。</p>
+        <p><code>check-team-complete.sh</code> 输出 <code>OK</code> 才允许宣布完成。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section>
+    <div class="sec-head"><span class="n">05</span><h2>Hook 防火墙：状态不是建议，是拦截点</h2></div>
+    <p class="lede"><code>validate-lane-write.sh</code> 在写工具、Bash、SubagentStop、Stop、PreCompact 五个位置介入。</p>
+    <div class="grid g4">
+      <div class="card">
+        <h3>PreToolUse · Write/Edit</h3>
+        <p>没有 claim → 代码/测试写入被拒；有 claim → 只能写 <code>claim.files</code> 内的路径。</p>
+        <p class="note">PM 的 plan / tasks / decisions 属于运行产物，始终可写。</p>
+      </div>
+      <div class="card">
+        <h3>PreToolUse · Bash</h3>
+        <p>按 shell 语法拆命令；push / merge / force_push 按 branch tier 查 <code>policy.json</code>。</p>
+        <p class="note">保护分支需要一次性 grant；teammate 不能申请 grant。</p>
+      </div>
+      <div class="card">
+        <h3>SubagentStop</h3>
+        <p>claim 活着时，teammate 没有 verdict / 没按 R-10 回报 → 拒绝停止并叫回。</p>
+        <p class="note">PM 不轮询；结束回合，等这个 hook 唤醒。</p>
+      </div>
+      <div class="card">
+        <h3>Stop / PreCompact</h3>
+        <p>Stop 按“谁能清障”分流：人能解决的写 <code>WAITING.json</code> 放行；agent 还能做的拒绝结束。</p>
+        <p class="note">PreCompact 要求 executing/reviewing 有 30 分钟内的 checkpoint。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section>
+    <div class="sec-head"><span class="n">06</span><h2>失败的回路：重做、轮次、阻塞</h2></div>
+    <div class="rework">
+      <span class="node">unit for_review</span><span class="link">─ FAIL ─→</span>
+      <span class="node hot">changes_requested</span><span class="link">─ failures++ ─→</span>
+      <span class="node">in_progress</span><span class="link">─ 修复 ─→</span>
+      <span class="node">for_review</span>
+    </div>
+    <div class="rework" style="margin-top:10px">
+      <span class="node hot">failures ≥ 3</span><span class="link">─→</span>
+      <span class="node hot">blocked</span><span class="link">─ 用户裁决 ─→</span>
+      <span class="node ok">recover / 拆新 unit</span>
+    </div>
+    <div class="rework" style="margin-top:10px">
+      <span class="node">N5 有 blocker/critical/major</span><span class="link">─→</span>
+      <span class="node hot">Round N+1（mission 仍 reviewing）</span><span class="link">─→</span>
+      <span class="node">reopen 受影响 unit / 追加 R&lt;N&gt;-U&lt;k&gt;</span>
+    </div>
+    <p class="note">
+      轮次上限：round ≥ 3 且 B+C 没下降 → 停止自动循环；同一 finding 连续两轮出现 → 停止并报告；
+      只剩 nit → 判定为 gold-plating，强制收尾进 N6。
+    </p>
+  </section>
+
+  <!-- 7 -->
+  <section>
+    <div class="sec-head"><span class="n">07</span><h2>Science Gate 四个档位</h2></div>
+    <div class="grid g4">
+      <div class="card"><h3>A · 默认</h3><p><span class="pill s">researcher=false</span> <span class="pill s">auditor=false</span></p><p>普通工程需求，不涉及外部事实或科学结论。</p></div>
+      <div class="card"><h3>B · 只研究</h3><p><span class="pill s">researcher=true</span> <span class="pill s">auditor=false</span></p><p>需要文献结论、语料或 benchmark；实现结果不需要科学审。</p></div>
+      <div class="card"><h3>C · 只审计</h3><p><span class="pill s">researcher=false</span> <span class="pill s">auditor=true</span></p><p>已有外部共识可比对，不需要专门研究。</p></div>
+      <div class="card"><h3>D · 全开</h3><p><span class="pill s">researcher=true</span><span class="pill s">auditor=true</span></p><p>科学计算、算法实现、论文复现、指标声明。</p></div>
+    </div>
+    <p class="note">auditor=true 时 auditor 不可裁；A/C 下禁止 spawn researcher。关闭或降级必须写 decisions.md 并让用户 confirmed。</p>
+  </section>
+
+  <!-- 8 -->
+  <section>
+    <div class="sec-head"><span class="n">08</span><h2>磁盘上的事实来源</h2></div>
+    <div class="grid g2">
+      <pre><span class="c"># 需求与运行产物</span>
+.dev/&lt;NNN&gt;-&lt;req&gt;/
+  init.md            <span class="c"># N0 判定 + AC</span>
+  generated/
+    plan.md          <span class="c"># PM</span>
+    tasks.md         <span class="c"># PM</span>
+    decisions.md     <span class="c"># PM，append-only</span>
+    team-plan.md     <span class="c"># PM，N3</span>
+    primer.md        <span class="c"># PM，注入 spawn prompt</span>
+    inspect.md       <span class="c"># explorer</span>
+    architecture-review.md <span class="c"># architect</span>
+    research.md      <span class="c"># researcher</span>
+    science-audit.md <span class="c"># auditor</span>
+    findings.md      <span class="c"># 各角色自己的 section</span>
+    progress.md      <span class="c"># 全员 append</span>
+    handoff.md       <span class="c"># PM，恢复用</span>
+</pre>
+      <pre><span class="c"># 运行状态（harness-owned）</span>
+.team/&lt;run&gt;/
+  flow.json          <span class="h"># mission / round / units / claim</span>
+  events.jsonl       <span class="h"># 审计事件</span>
+  prompts/&lt;unit&gt;.md  <span class="c"># PM 写，spawn 必读</span>
+  verdicts/          <span class="c"># teammate 回报落盘</span>
+  snapshots/         <span class="c"># checkpoint</span>
+  WAITING.json       <span class="c"># 等人类决策时由 Stop hook 写</span>
+
+<span class="c"># 唯一权威策略</span>
+<span class="f">${CLAUDE_PLUGIN_ROOT}</span>/scripts/policy.json
+  <span class="c"># branch tier / grant TTL / lease / stop budget</span>
+</pre>
+    </div>
+    <p class="note">flow.json、events.jsonl、snapshots 等 harness-owned 文件只能由 flow.sh 写；手改 digest 会让 verify-state 报错。</p>
+  </section>
+
+  <!-- 9 -->
+  <section>
+    <div class="sec-head"><span class="n">09</span><h2>一次典型 run 的时间线</h2></div>
+    <div class="grid g3">
+      <div class="card">
+        <h3>1 · 判断与规格</h3>
+        <p>N0 评 M，T1+T2 成立；science gate 选 A；PM 写 init / plan / tasks / decisions。</p>
+        <p class="note">此时还没有分支、没有 teammate、没有业务代码。</p>
+      </div>
+      <div class="card">
+        <h3>2 · 两次人工确认</h3>
+        <p>N2 用户回 <code>confirmed</code> → 建 <code>feat/&lt;run&gt;</code>；N3 用户再确认 team-plan → 注册 U-01/U-02，进入 executing。</p>
+        <p class="note">任何角色数或 science gate 变化都要重新确认。</p>
+      </div>
+      <div class="card">
+        <h3>3 · 串行实现</h3>
+        <p>claim U-01 → executor 写代码和测试 → PM 跑 acceptance → for_review；再 claim U-02。</p>
+        <p class="note">两个 unit 不会同时写；check-lanes 只保证可调度，不是并行许可。</p>
+      </div>
+      <div class="card">
+        <h3>4 · 检查点</h3>
+        <p>每 3 个 unit：executor commit → PM checkpoint → reviewer 看固定 diff → findings.md 写 interim 结论。</p>
+        <p class="note">blocker/critical 会停掉该批次后续 unit。</p>
+      </div>
+      <div class="card">
+        <h3>5 · 轮次评审</h3>
+        <p>所有 unit 到 for_review → mission=reviewing；reviewer 双轴；auditor 若开启则出 PASS/FAIL。</p>
+        <p class="note">有未解决项 → 同 session 开 Round N+1，不回 executing。</p>
+      </div>
+      <div class="card">
+        <h3>6 · 三态验收</h3>
+        <p>approved → merged（真正合并 + 合并后全量测试）→ verified（AC 逐条证据 + check-team-complete OK）。</p>
+        <p class="note">PM 不能把“测试通过”当成“AC 逐条覆盖”。</p>
+      </div>
+    </div>
+    <div class="quote" style="margin-top:16px">
+      一句话：<b>N0 决定要不要组队，N2/N3 决定人是否授权，N4 用单写锁把实现串起来，N5 用独立上下文决定能不能收，N6 用可复现证据决定敢不敢说完成。</b>
+    </div>
+  </section>
+
+  <div class="footer">
+    leo-team-plugin v0.4.0 · /spec-team · 依据 <code>skills/spec-coding-team-skill/SKILL.md</code>、
+    <code>phases/00–06</code>、<code>scripts/flow.sh</code>、<code>scripts/validate-lane-write.sh</code>、
+    <code>scripts/policy.json</code> 当前实现整理。生成日期 2026-12-05。
+  </div>
+</div>
+</body>
+</html>

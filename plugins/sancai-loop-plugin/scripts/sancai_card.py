@@ -32,6 +32,7 @@ sys.path.insert(0, HERE)
 
 import sancai_cards  # type: ignore
 import sancai_closeout as closeout  # type: ignore
+import sancai_facts as facts  # type: ignore
 from sancai_graph import (  # type: ignore
     active_run,
     build_graph,
@@ -65,8 +66,25 @@ def _escalation(graph, esc_id=None):
     return escs[0] if escs else None
 
 
-def _what_from_escalation(esc):
+def _what_from_escalation(esc, require_operation=False):
     what = []
+    fields = (
+        ("Action", "action"),
+        ("Target", "target"),
+        ("Diff", "diff_sha"),
+        ("Irreversible effect", "irreversible_effect"),
+        ("Rollback", "rollback"),
+    )
+    for label, key in fields:
+        if esc.get(key):
+            what.append(f"{label}: {esc[key]}")
+    if require_operation:
+        missing = [label for label, key in fields if not esc.get(key)]
+        if missing:
+            what.append(
+                "Missing: " + ", ".join(missing)
+                + " — paste the raw executor report before approving"
+            )
     if esc.get("what_i_tried"):
         what.append("Tried: " + "; ".join(str(x) for x in esc["what_i_tried"]))
     if esc.get("evidence"):
@@ -106,7 +124,7 @@ def detect_kind(graph):
     return "status", None, None
 
 
-def build_card(graph, kind, esc_id=None, wo_id=None):
+def build_card(graph, kind, esc_id=None, wo_id=None, root=None):
     pos = position(graph)
     card = {
         "type": kind,
@@ -176,7 +194,11 @@ def build_card(graph, kind, esc_id=None, wo_id=None):
             return card
 
         card["trigger"] = esc["id"]
-        card["what"] = _what_from_escalation(esc)
+        card["what"] = _what_from_escalation(esc, require_operation=(kind == "approve"))
+        card["operation"] = {
+            key: esc.get(key) or ""
+            for key in ("action", "target", "diff_sha", "irreversible_effect", "rollback")
+        }
 
         if kind == "approve":
             card["title"] = "Approve: irreversible action"
@@ -238,25 +260,20 @@ def build_card(graph, kind, esc_id=None, wo_id=None):
         gates = [n for n in graph["nodes"] if n.get("type") == "gate"]
         gate_text = ", ".join(f"{g['id']}={g.get('result')}" for g in gates) or "—"
         card["title"] = "Acceptance: outcome pending"
-        selected = graph.get("intent", {}).get("requirements") or []
-        coverage = []
-        for req_id in selected:
-            wos = [
-                n["id"] for n in graph["nodes"]
-                if n.get("type") == "work_order"
-                and n.get("req") == req_id
-                and n.get("state") in ("verified", "merged")
-            ]
-            coverage.append(f"{req_id}: {', '.join(wos) or 'uncovered'}")
-        captured = graph.get("captured_todos") or []
+        accept = facts.accept_facts(root, graph["run"], graph) if root else {}
+        ac = accept.get("acceptance") or []
+        ac_passed = sum(1 for row in ac if row.get("status") == "passed")
         card["what"] = [
             f"{metrics['wo_verified']}/{metrics['wo_total']} Work Orders verified",
+            f"Acceptance checks: {ac_passed}/{len(ac)} passed" if ac else "Acceptance checks: —",
             f"Gate: {gate_text}",
             f"verifier findings：{findings}",
             f"Rework: {metrics['rework']} times; escalations: {metrics['escalations']}",
         ]
-        if selected:
-            card["what"].append("Requirement coverage: " + "; ".join(coverage))
+        gaps = accept.get("gaps") or []
+        if gaps:
+            card["what"].append("Still open: " + "; ".join(gaps))
+        captured = graph.get("captured_todos") or []
         if captured:
             card["what"].append(
                 "Out-of-scope captured: "
@@ -269,6 +286,8 @@ def build_card(graph, kind, esc_id=None, wo_id=None):
             {"n": 2, "label": "Show evidence", "consequence": "Show gate / evidence / findings"},
             {"n": 3, "label": "Abandon", "consequence": "Close this request without acceptance"},
         ]
+        if accept:
+            card["display"] = accept
         return card
 
     if kind == "blocked":
@@ -352,7 +371,7 @@ def _intent_payload(root, run):
 
 
 def _escalation_payload(esc):
-    return {
+    payload = {
         "esc": esc.get("id"),
         "wo": esc.get("wo"),
         "esc_type": esc.get("esc_type"),
@@ -361,6 +380,10 @@ def _escalation_payload(esc):
         "evidence": esc.get("evidence", []),
         "options": esc.get("options", []),
     }
+    for key in ("action", "target", "diff_sha", "irreversible_effect", "rollback"):
+        if esc.get(key):
+            payload[key] = esc[key]
+    return payload
 
 
 def _accept_payload(root, run, graph):
@@ -507,6 +530,69 @@ def _value_lines(value, indent=0):
     return [f"{pad}{value}"]
 
 
+def _display_lines(display):
+    out = []
+    acceptance = display.get("acceptance") or []
+    if acceptance:
+        out.append("Acceptance checks")
+        for row in acceptance:
+            tail = f"  ({row['evidence']})" if row.get("evidence") else ""
+            out.append(
+                f"  - {row.get('id')} {row.get('status')}"
+                f" · {row.get('command') or '—'}{tail}"
+            )
+    requirements = display.get("requirements") or []
+    if requirements:
+        out.append("Requirements")
+        for row in requirements:
+            wos = ", ".join(
+                f"{wo['id']} ({wo['state']})" for wo in row.get("wos") or []
+            ) or "no work order"
+            out.append(f"  - {row.get('id')} {row.get('status')} · {wos}")
+    work_orders = display.get("work_orders") or []
+    if work_orders:
+        out.append("Work Orders")
+        for row in work_orders:
+            bits = [f"{row.get('id')} {row.get('state')}"]
+            if row.get("gate"):
+                bits.append(f"gate {row['gate']}")
+            if row.get("verdict"):
+                bits.append(f"verdict {row['verdict']}")
+            if row.get("evidence"):
+                bits.append(row["evidence"])
+            out.append("  - " + " · ".join(bits))
+    findings = display.get("findings") or []
+    if findings:
+        out.append("Findings")
+        for item in findings:
+            out.append(
+                f"  - {item.get('severity')} {item.get('wo') or ''}: "
+                f"{item.get('summary')}"
+            )
+        if display.get("findings_total", 0) > len(findings):
+            out.append(
+                f"  - … {display['findings_total'] - len(findings)} more"
+            )
+    gaps = display.get("gaps") or []
+    if gaps:
+        out.append("Still open")
+        for item in gaps:
+            out.append(f"  - {item}")
+    non_goals = display.get("non_goals") or []
+    if non_goals:
+        out.append("Non-goals")
+        out.append("  - " + "; ".join(non_goals))
+    captured = display.get("captured") or []
+    if captured:
+        out.append("Captured out of scope")
+        out.append(
+            "  - " + ", ".join(
+                f"{item.get('id')} ({item.get('relation')})" for item in captured
+            )
+        )
+    return out
+
+
 def render(card):
     lines = []
     lines.append(f"【{card['title']}】  {card['run']}")
@@ -532,6 +618,10 @@ def render(card):
     lines.append("What happened")
     for item in card["what"]:
         lines.append(f"  - {item}")
+    display = card.get("display") or {}
+    if display:
+        lines.append("")
+        lines.extend(_display_lines(display))
     lines.append("")
     lines.append("Why you are needed")
     lines.append(f"  {card['why']}")
@@ -589,6 +679,10 @@ def cmd_progress_card(root, run, as_json):
     print(f"  claim          : {(status.get('claim') or {}).get('wo') or '-'}")
     print(f"  next           : {status['next']['action']} — {status['next']['reason']}")
     print(f"  open esc       : {', '.join(status['open_escalations']) or '-'}")
+    brief = status.get("brief") or {}
+    if brief:
+        for entry in _display_lines(brief):
+            print("  " + entry)
     if recent:
         print("  recent events  :")
         for entry in recent:
@@ -687,12 +781,13 @@ def main():
     if kind in ("status", "done"):
         sys.exit(cmd_progress_card(root, run, args.json))
 
-    card = build_card(graph, kind, esc_id, wo_id)
+    card = build_card(graph, kind, esc_id, wo_id, root=root)
     if kind in sancai_cards.CARD_KINDS:
         payload = card_payload(root, run, graph, kind, esc_id, wo_id)
         if payload is not None:
             saved = sancai_cards.make_card(
-                root, run, kind, payload, card.get("options", []), tier=args.tier
+                root, run, kind, payload, card.get("options", []), tier=args.tier,
+                display=card.get("display"),
             )
             for key in (
                 "card_id", "card_code", "card_hash", "tier",

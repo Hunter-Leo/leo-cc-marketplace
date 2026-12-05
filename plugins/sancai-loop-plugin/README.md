@@ -243,7 +243,7 @@ for every WO when `required=true`.
 
 ## Human touchpoints
 
-Render the card when it helps the human see the decision:
+Render the card before every human decision and status answer:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" current --run <run>
@@ -253,13 +253,13 @@ The card opens with an ASCII flow map of the three layers, with the current
 decision marked `▶ … ◀`, then shows the stage, current layer (L3/L2/L1),
 progress, trigger, what happened, why the human is needed, impact, and numbered
 options. The flow map comes from `graph.json`; the model must output the card
-verbatim. Before asking, the model also draws its own ASCII diagram of the
-material under review (intent at H1, operation at H2, implementation and evidence
-at H3); that diagram has no fixed format and must be grounded in the artifacts.
+verbatim. Before asking, the model also draws its own ASCII brief from
+`references/visual-briefs.md` (intent at H1, operation at H2, implementation and
+evidence at H3, AC/REQ/WO/gaps for status). **No Visual Brief, no decision and no
+completion claim.**
 
-The human's explicit reply is the gate. A card is an optional explanation and
-audit artifact, not a requirement; the agent may record the decision directly
-after a clear conversational confirmation.
+The human's explicit reply is the gate. A card is the harness position report and
+audit artifact; the Visual Brief is still required on top of it.
 
 ## Card binding (optional)
 
@@ -472,7 +472,9 @@ Residual trust boundaries (read this before relying on it):
 
 What exists:
 
-- Every human touchpoint shows the three-layer position (L3/L2/L1), trigger, what happened, why you are needed, impact, and numbered options; the model adds an ASCII diagram of the exact material being confirmed (intent, operation, or implementation evidence).
+- Every human touchpoint shows the three-layer position (L3/L2/L1), trigger, what happened, why you are needed, impact, and numbered options. Before H1/H2/H3 and every status answer, the model must add the Visual Brief from `references/visual-briefs.md`; no brief means no decision and no completion claim.
+- The accept card prints per-AC status, commands, evidence paths, requirement coverage, Work Order gate/verdict/evidence, findings, gaps, and non-goals from `sancai_facts`; status cards expose the same facts as `status["brief"]`.
+- Status requests ("做到哪了" / "实现情况" / "请把需求实现情况图解说明给我") require the full Status Brief, not a prose recap.
 - One decision at a time; queue numbers; the human does not memorize `ESC-*` ids.
 - H1/H3 require explicit phrases. A bare `1`, `ok`, or `whatever` is not approval; `reject` requires a concrete reason.
 - Irreversible actions cannot be batch-approved. A one-time token is optional; when used it is bound to the exact action, diff hash, and TTL, and a changed diff invalidates it.

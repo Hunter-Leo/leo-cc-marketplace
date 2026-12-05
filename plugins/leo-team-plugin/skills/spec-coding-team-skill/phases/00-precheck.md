@@ -40,9 +40,27 @@ Line count is estimated as "net added + net modified", excluding generated files
 
 ## science_gate four options
 
-Use `AskUserQuestion` to ask one question (when unavailable, use an equivalent inline four-option prompt), ask only once:
+Before asking, send the Decision Brief required by `references/visual-briefs.md`. At minimum:
+
+```text
+N0 [YOU ARE HERE] -> N1 -> N2 -> N3 -> N4 -> N5 -> N6
+
+Science lane:
+  A: implement only                    (default, no extra role)
+  B: research -> implement             (+ researcher)
+  C: implement -> independent audit    (+ auditor)
+  D: research -> implement -> audit    (+ researcher + auditor)
+
+Decide: which fact-checking lane this requirement needs.
+```
+
+Recommendation: **A** for routine engineering. Choose B/C/D only when the requirement makes external-fact, corpus, benchmark, or numeric-effect claims; B/C/D add cost and roles that cannot be silently removed later.
+
+Then use `AskUserQuestion` to ask one question (when unavailable, use an equivalent inline four-option prompt), ask only once:
 
 > Does this requirement involve scientific algorithms, formulas, numerical conclusions, corpora/benchmark data, or a need to back user-claimed effects (e.g. "improves X%")?
+
+Do not ask the bare four-option question without the position and cost context above.
 
 | Option | researcher | auditor | Applicable | Written into `flow.json` |
 |---|---|---|---|---|

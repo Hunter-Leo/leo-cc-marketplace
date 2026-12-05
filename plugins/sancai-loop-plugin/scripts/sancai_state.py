@@ -834,7 +834,11 @@ def cmd_claim(args):
             data["updated_at"] = now()
             save(path, data)
             sys.exit(reason)
-    change.reset_freeze(root, run, args.wo)
+    if wo["state"] == "for_review":
+        append_event(root, run, "freeze_preserved", {"wo": args.wo})
+    else:
+        change.reset_freeze(root, run, args.wo)
+        append_event(root, run, "freeze_reset", {"wo": args.wo})
     data["claim"] = {
         "wo": args.wo,
         "by": args.by,

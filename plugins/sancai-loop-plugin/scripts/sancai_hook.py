@@ -733,9 +733,6 @@ def main():
         allow()
 
     if args.subagent_stop:
-        claim = run_data.get("claim")
-        if not claim:
-            allow()
         agent_type = str(
             payload.get("agent_type")
             or payload.get("subagent_type")
@@ -744,6 +741,28 @@ def main():
         ).lower()
         if "verifier" not in agent_type:
             allow()
+        claim = run_data.get("claim")
+        if not claim:
+            try:
+                target = paths.events_path(root, run)
+                os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+                with open(target, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({
+                        "ts": now(),
+                        "run": run,
+                        "event": "verifier_stop_without_claim",
+                        "actor": "harness",
+                        "meta": {"agent_type": agent_type},
+                    }, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            block(
+                "Sancai: verifier stopped without an active claim; "
+                "attestation cannot be written and the verdict will be rejected. "
+                "Claim the Work Order before spawning the verifier.",
+                level=adv.STRONG,
+                policy_id="hook.verifier_no_claim",
+            )
         wo = claim.get("wo") or "UNKNOWN"
         verdict = os.path.join(paths.verdicts_dir(root, run), f"{wo}.json")
         if not os.path.isfile(verdict):
@@ -774,12 +793,20 @@ def main():
                 level=adv.STRONG,
                 policy_id="hook.verifier_no_verdict",
             )
-        transcript = (
-            payload.get("transcript_path")
-            or payload.get("agent_transcript_path")
-            or payload.get("transcriptPath")
-        )
-        if not transcript or not os.path.isfile(str(transcript)):
+        transcript = None
+        transcript_kind = None
+        for key, kind in (
+            ("agent_transcript_path", "agent"),
+            ("agentTranscriptPath", "agent"),
+            ("transcript_path", "session"),
+            ("transcriptPath", "session"),
+        ):
+            candidate = payload.get(key)
+            if candidate and os.path.isfile(str(candidate)):
+                transcript = str(candidate)
+                transcript_kind = kind
+                break
+        if not transcript:
             if os.environ.get("SANCAI_ALLOW_UNATTESTED_VERDICT") == "1":
                 allow()
             block(
@@ -788,8 +815,9 @@ def main():
                 level=adv.STRONG,
                 policy_id="hook.verifier_no_transcript",
             )
+        assert transcript is not None
         verdict_sha = hashlib.sha256(open(verdict, "rb").read()).hexdigest()
-        transcript_sha = hashlib.sha256(open(str(transcript), "rb").read()).hexdigest()
+        transcript_sha = hashlib.sha256(open(transcript, "rb").read()).hexdigest()
         try:
             verdict_data = json.load(open(verdict, encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -804,8 +832,9 @@ def main():
             "session_id": payload.get("session_id"),
             "evidence_sha": verdict_data.get("evidence_sha"),
             "verdict_sha": verdict_sha,
+            "transcript_kind": transcript_kind,
             "transcript_sha": transcript_sha,
-            "transcript": str(transcript),
+            "transcript": transcript,
             "stopped_at": now(),
         }
         _write_status_last(os.path.join(attest_dir, f"{wo}.attest.json"), attest)

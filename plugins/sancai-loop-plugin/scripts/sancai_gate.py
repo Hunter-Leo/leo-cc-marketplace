@@ -149,8 +149,11 @@ def validate_attestation(root, run, wo, verdict):
     if attest.get("evidence_sha") != verdict.get("evidence_sha"):
         problems.append("verifier attestation does not match the verdict evidence")
     transcript = attest.get("transcript")
-    if transcript and os.path.isfile(str(transcript)):
-        if _file_sha(str(transcript)) != attest.get("transcript_sha"):
+    transcript_kind = attest.get("transcript_kind") or "session"
+    if transcript_kind not in ("agent", "session"):
+        problems.append("verifier attestation has an invalid transcript_kind")
+    elif transcript and os.path.isfile(str(transcript)):
+        if transcript_kind == "agent" and _file_sha(str(transcript)) != attest.get("transcript_sha"):
             problems.append("verifier transcript changed after attestation")
     return problems
 
@@ -200,6 +203,7 @@ def main():
     proc = None
     post_problems = []
     evidence = load(evidence_path) if os.path.isfile(evidence_path) else None
+    evidence_before_sha = evidence_sha(evidence) if evidence else None
     if not pre_problems:
         started = time.time()
         proc = subprocess.run(
@@ -221,6 +225,18 @@ def main():
             evidence.get("run") != args.run or evidence.get("work_order") != args.wo
         ):
             post_problems.append("G0 evidence belongs to another run/work order")
+
+    evidence_after_sha = evidence_sha(evidence) if evidence else None
+    evidence_changed = bool(
+        not pre_problems
+        and evidence_before_sha
+        and evidence_after_sha
+        and evidence_before_sha != evidence_after_sha
+    )
+    if evidence_changed:
+        post_problems.append(
+            "G0 evidence changed during gate; re-run G0 and re-verify before accepting"
+        )
 
     if not pre_problems:
         intent = load(intent_path)
@@ -334,6 +350,9 @@ def main():
         "g0_exit_code": proc.returncode if proc is not None else None,
         "evidence": os.path.relpath(evidence_path, root) if evidence else None,
         "verifier": os.path.relpath(verifier_path, root) if verifier else None,
+        "evidence_before_sha": evidence_before_sha,
+        "evidence_after_sha": evidence_after_sha,
+        "evidence_changed_during_gate": evidence_changed,
         "evidence_sha": evidence_sha(evidence) if evidence else None,
         "evidence_file_sha": _file_sha(evidence_path) if os.path.isfile(evidence_path) else None,
         "verdict_file_sha": _file_sha(verifier_path) if os.path.isfile(verifier_path) else None,

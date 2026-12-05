@@ -58,6 +58,9 @@ lane, output path, and stop condition. Subagents read
   freshness rules above. Verifier attestation comes from `SubagentStop`'s agent
   transcript path, so a verifier must be a one-shot `Task`/`Agent`, not a
   teammate.
+- Keep the Work Order claimed until the gate runs. `SubagentStop` writes the
+  verifier attestation against the active claim; strict mode blocks a verifier
+  that stops without one.
 
 ## Cannot delegate
 
@@ -90,13 +93,32 @@ must spawn `sancai-science-auditor` even when the intent detector was quiet.
   executor, G0, and G3 path.
 - Only fresh passing evidence opens `reviewing`.
 
+## H2 escalation
+
+- PM presents a Visual Brief before asking: operation, target, affected
+  surface/diff, irreversible effect, rollback, and options. If the card reports
+  missing fields, stop and paste the raw executor report.
+- PM never treats an escalation summary as approval material; the human decides
+  from the operation and its consequence.
+- PM records the human's explicit word and, when a card was used, its id/code.
+
 ## H3 closeout
 
+- PM presents a Visual Brief before asking for acceptance: per-AC status and
+  evidence, requirement coverage, Work Order gate/verdict/evidence, findings,
+  still-open gaps, non-goals, and what acceptance publishes.
 - PM presents closeout contents before asking for acceptance: staged TODOs,
   REQs that will move to `verified`, integration evidence, and findings.
 - PM does not publish project files. If accept dies mid-closeout, PM runs
   `sancai_closeout.py status` and `resume`; it does not re-run accept.
 - An abandoned run leaves staged updates run-local.
+
+## Status requests
+
+- On "做到哪了" / "实现情况" / "请把需求实现情况图解说明给我", PM runs
+  `sancai_card.py status --run <run>` and presents the full Status Brief.
+- PM never answers with a prose recap or "almost there" when the brief has AC,
+  WO, gate, verdict, finding, or gap facts to show.
 
 ## Test governance
 

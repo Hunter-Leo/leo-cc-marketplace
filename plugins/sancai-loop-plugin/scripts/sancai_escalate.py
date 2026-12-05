@@ -121,6 +121,11 @@ def cmd_new(args):
         "type": args.type,
         "what_i_tried": args.what_tried,
         "evidence": args.evidence,
+        "action": args.action or "",
+        "target": args.target or "",
+        "diff_sha": args.diff_sha or "",
+        "irreversible_effect": args.irreversible_effect or "",
+        "rollback": args.rollback or "",
         "options": args.option,
         "recommendation": args.recommendation,
         "confidence": args.confidence,
@@ -159,7 +164,7 @@ def cmd_list(args):
 
 def esc_card_payload(e):
     """Mirror sancai_card._escalation_payload using the on-disk escalation."""
-    return {
+    payload = {
         "esc": e.get("id"),
         "wo": e.get("wo"),
         "esc_type": e.get("type"),
@@ -168,6 +173,10 @@ def esc_card_payload(e):
         "evidence": e.get("evidence", []),
         "options": e.get("options", []),
     }
+    for key in ("action", "target", "diff_sha", "irreversible_effect", "rollback"):
+        if e.get(key):
+            payload[key] = e[key]
+    return payload
 
 
 def consume_bound_card(root, e, card_id, card_code):
@@ -278,6 +287,11 @@ def main():
     p.add_argument("--type", required=True, choices=["irreversible", "out_of_scope", "spec_ambiguous"])
     p.add_argument("--what-tried", action="append", default=[])
     p.add_argument("--evidence", action="append", default=[])
+    p.add_argument("--action", default="")
+    p.add_argument("--target", default="")
+    p.add_argument("--diff-sha", default="")
+    p.add_argument("--irreversible-effect", default="")
+    p.add_argument("--rollback", default="")
     p.add_argument("--option", action="append", default=[])
     p.add_argument("--recommendation", default="")
     p.add_argument("--confidence", type=float, default=0.0)

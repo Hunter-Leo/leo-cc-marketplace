@@ -140,21 +140,67 @@ Write `.team/<run>/prompts/<unit>.md` for each unit; content must include: role 
 
 ## Step 6 — Present, confirm, import state
 
-PM submits the following summary (also giving the full `team-plan.md` path):
+PM submits the following brief (also giving the full `team-plan.md` path). It must open with the Decision Brief required by `references/visual-briefs.md`; the unit table is the detail appendix, not a substitute for the decision context.
 
 ```markdown
 ## N3 Team Plan — [NNN] <requirement name>
 
-- Team: <spec-role ×n, ...> (<2–4> roles total)
-- Units: <n> (all serialized); read-only overlap: <n>
-- Write lock: 1 at a time (the flow script's single claim)
-- Checkpoints: every 3 units
-- High risk: none | <listed one by one>
-- science gate: researcher=<bool> / auditor=<bool>
-- Detailed plan: .dev/<run>/generated/team-plan.md
+### Where we are
+N0 -> N1 -> N2 confirmed -> [N3: YOU ARE HERE] -> N4 -> N5 -> N6
+                                      ^
+                                      waiting for: approve this split and scheduling shape
+
+### What you are deciding
+Approve the unit split, role set, and serial execution shape so I can register the units and enter N4.
+
+### Execution shape
+U-01 [ ] -> CP-1 -> U-02 [ ] -> CP-2 -> U-03 [ ] -> V-01 [ ] -> V-02 [ ]
+All writes are serial (one global claim); reviewer reads a fixed commit at each checkpoint.
+
+### Team
+| Role | Count | Responsibility |
+|---|---|---|
+| spec-executor | 1 | all implementation units, serially |
+| spec-reviewer | 1 | dual-axis review at each checkpoint |
+| spec-science-auditor | <0/1> | <science audit / not enabled> |
+
+### Units
+| Unit | Owner | owned_files | Depends on | Acceptance |
+|---|---|---|---|---|
+| U-01 | spec-executor | `src/a.ts`, `tests/a.test.ts` | none | `npm test -- a` |
+| U-02 | spec-executor | `src/b.ts`, `tests/b.test.ts` | U-01 | `npm test -- b` |
+
+### Checkpoints
+- CP-1 after U-02: <what is checked>; failure -> <action>
+- CP-2 after U-03: <what is checked>; failure -> <action>
+
+### Lane and risk check
+- `check-lanes.sh`: <OK / WARN with items / exit 1>
+- High risk: none | <serial/shared-file risk, one line each>
+- Read-only overlap: <none | which roles overlap which units>
+
+### What `confirmed` authorizes
+- register these implementation units in `flow.json`
+- transition to `executing`
+- spawn the executor and reviewer
+
+It does **not** authorize: changing scope or acceptance, adding roles, changing the science gate, or merging to a protected branch. Any of those needs a new confirmation.
+
+### Options
+| Reply | Meaning | What happens next |
+|---|---|---|
+| `confirmed` | approve this split | register units, transition to N4 |
+| "change X" | revise roles/units/scheduling | stay at `gate`, resubmit |
+| "stop" | do not start execution | no units registered, no spawn |
+
+Recommendation: **confirm** when the unit boundaries and role count match the plan; otherwise name the unit or role to change.
+
+Detailed plan: .dev/<run>/generated/team-plan.md
 
 Reply `confirmed` to start N4; to change roles or units, say directly what to change.
 ```
+
+When the plan has more than 5 units or any high-risk scheduling item, also write `.dev/<run>/generated/brief-n3.html` and mention its path in the brief. ASCII remains mandatory in chat; the HTML is a supplement.
 
 Confirmation semantics are the same as N2: only accept `confirmed` / "confirm execution" / "approve execution" in the user's own message; "okay" and "looks good" do not count. After confirmation:
 
@@ -246,6 +292,7 @@ If the user requests role/unit changes → modify `team-plan.md` and resubmit fo
 ## Completion criteria
 
 - All `§` sections of `team-plan.md` and the five required fields of each unit are complete.
+- The N3 message contains a Decision Brief with the N0–N6 position, execution-shape diagram, unit table, options with consequences, and what `confirmed` authorizes.
 - All units' `owned_files` are pairwise disjoint; overlapping items have been merged/uniquified/serialized and recorded.
 - Role count 2–4; each role has ≥1 task (implementation unit or verification arrangement); the roles corresponding to the science gate are present.
 - The user's `confirmed` has been written into `team-plan.md § Confirmation`.

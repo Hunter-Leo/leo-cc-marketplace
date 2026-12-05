@@ -6,7 +6,7 @@ description: "This skill should be used when the user asks to run a multi-agent,
 # Startup order (STOP)
 
 1. Read `references/essence.md`: the six invariants are the single source of truth; when conflicts arise, they take precedence.
-2. Read `references/rails.md`: R-1–R-11 apply to all members; role files only reference the numbers.
+2. Read `references/rails.md`: R-1–R-11 apply to all members; R-12 is the PM's visual-brief rule. Read `references/visual-briefs.md` before the first user gate.
 3. Detect Agent Teams: `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` and the current session is interactive terminal Claude Code. If not satisfied → present options A/B/C per `references/degradation.md`; silently switching to subagents is forbidden.
 4. Run the N0 precheck gate: read `phases/00-precheck.md`. If rated XS/S → stop this skill and switch to `spec-coding-skill`.
 5. After N0 passes, create the working directory, write `init.md`, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" init --run <run>`; only then enter N1.
@@ -36,6 +36,9 @@ description: "This skill should be used when the user asks to run a multi-agent,
 7. **Never degrade silently.**
    Any degradation must be written to `decisions.md` and explicitly `confirmed` by the user. Degradation includes: cutting roles, disabling the science channel, removing read-only overlap, downgrading major to minor, falling back from team to single agent/subagent.
    ❌ Counterexample: running low on tokens, PM quietly stops spawning science-auditor.
+8. **Never ask for a decision, or report completion, without a visual brief.**
+   Every user gate (N0 science gate, N0 fallback, mode choice, N2, N3, degradation, grant, scope, blocked, round cap) and every implementation-status report must carry the context defined in `references/visual-briefs.md`: an ASCII diagram, the current position, what is being decided, options with consequences, a recommendation, what `confirmed` authorizes, and artifact paths. When the user asks `请把需求实现情况图解/可视化说明给我` (or equivalent), answer with the full Status Brief: AC coverage, unit board, evidence, gaps, and next action. `AskUserQuestion` must never be the user's first exposure to the decision.
+   ❌ Counterexample: PM sends only `确认吗？` or a bare A/B/C list after finishing the plan.
 
 # Phase overview and mission mapping
 
@@ -248,6 +251,7 @@ Paths within this skill are relative to the skill directory (`${CLAUDE_PLUGIN_RO
 
 1. `references/essence.md`
 2. `references/rails.md`
-3. Read `phases/00-precheck.md` → `01` → `02` → `03` → `04` → `05` → `06` by phase
-4. The current role reads `${CLAUDE_PLUGIN_ROOT}/agents/spec-<role>.md`
-5. As needed, read `references/science-gate.md` / `degradation.md` / `team-invariants.md`
+3. `references/visual-briefs.md` (PM; before the first user gate and before the N6 completion report)
+4. Read `phases/00-precheck.md` → `01` → `02` → `03` → `04` → `05` → `06` by phase
+5. The current role reads `${CLAUDE_PLUGIN_ROOT}/agents/spec-<role>.md`
+6. As needed, read `references/science-gate.md` / `degradation.md` / `team-invariants.md`

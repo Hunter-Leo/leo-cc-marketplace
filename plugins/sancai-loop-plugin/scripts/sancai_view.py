@@ -97,7 +97,63 @@ def table(rows, headers=()):
     return ["  ".join(_pad(cell, widths[i]) for i, cell in enumerate(row)).rstrip() for row in rows]
 
 
-def _status_lines(data):
+def _brief_lines(brief):
+    lines = []
+    acceptance = brief.get("acceptance") or []
+    if acceptance:
+        lines.append(
+            "Acceptance: "
+            + ", ".join(
+                f"{row.get('id')} {row.get('status')}" for row in acceptance
+            )
+        )
+    requirements = brief.get("requirements") or []
+    if requirements:
+        lines.append(
+            "Requirements: "
+            + ", ".join(
+                f"{row.get('id')} {row.get('status')}" for row in requirements
+            )
+        )
+    work_orders = brief.get("work_orders") or []
+    if work_orders:
+        bits = []
+        for row in work_orders:
+            detail = f"{row.get('id')} {row.get('state')}"
+            if row.get("gate"):
+                detail += f" gate={row['gate']}"
+            if row.get("verdict"):
+                detail += f" verdict={row['verdict']}"
+            if row.get("evidence"):
+                detail += f" evidence={row['evidence']}"
+            bits.append(detail)
+        lines.append("Work Orders: " + "; ".join(bits))
+    findings = brief.get("findings") or []
+    if findings:
+        lines.append(
+            f"Findings: {brief.get('findings_total', len(findings))} "
+            + "(" + ", ".join(
+                f"{item.get('severity')} {item.get('wo') or '?'}"
+                for item in findings
+            ) + ")"
+        )
+    gaps = brief.get("gaps") or []
+    if gaps:
+        lines.append("Open: " + "; ".join(gaps))
+    non_goals = brief.get("non_goals") or []
+    if non_goals:
+        lines.append("Non-goals: " + "; ".join(non_goals))
+    captured = brief.get("captured") or []
+    if captured:
+        lines.append(
+            "Captured: " + ", ".join(
+                f"{item.get('id')} ({item.get('relation')})" for item in captured
+            )
+        )
+    return lines
+
+
+def _status_lines(data, include_brief=True):
     lines = [
         f"Run: {data.get('run') or '-'}    State: {data.get('state') or '-'}",
         f"Stage: {data.get('stage') or '-'}    Progress: {data.get('progress') or '-'}",
@@ -111,6 +167,9 @@ def _status_lines(data):
         lines.append(f"Next: {nxt.get('action') or '-'}  {nxt.get('detail') or ''}".rstrip())
     if data.get("open_escalations"):
         lines.append("Open escalations: " + ", ".join(map(str, data["open_escalations"])))
+    brief = data.get("brief") or {}
+    if include_brief and brief:
+        lines.extend(_brief_lines(brief))
     adv = data.get("advisories") or {}
     if adv:
         lines.append(
@@ -124,6 +183,107 @@ def _status_lines(data):
             )
         )
     return lines
+
+
+def _html_table(headers, rows):
+    out = ["<table><tr>"]
+    out.extend(f"<th>{html.escape(str(h))}</th>" for h in headers)
+    out.append("</tr>")
+    for row in rows:
+        out.append("<tr>")
+        out.extend(f"<td>{html.escape(str(cell))}</td>" for cell in row)
+        out.append("</tr>")
+    out.append("</table>")
+    return "".join(out)
+
+
+def _brief_html(brief):
+    parts = []
+    acceptance = brief.get("acceptance") or []
+    if acceptance:
+        parts.append("<h2>Acceptance checks</h2>")
+        parts.append(_html_table(
+            ("ID", "Status", "Command", "Evidence"),
+            [
+                (
+                    row.get("id") or "-",
+                    row.get("status") or "-",
+                    row.get("command") or "-",
+                    row.get("evidence") or "-",
+                )
+                for row in acceptance
+            ],
+        ))
+    requirements = brief.get("requirements") or []
+    if requirements:
+        parts.append("<h2>Requirements</h2>")
+        parts.append(_html_table(
+            ("REQ", "Status", "Work Orders"),
+            [
+                (
+                    row.get("id") or "-",
+                    row.get("status") or "-",
+                    ", ".join(
+                        f"{wo.get('id')} ({wo.get('state')})"
+                        for wo in row.get("wos") or []
+                    ) or "-",
+                )
+                for row in requirements
+            ],
+        ))
+    work_orders = brief.get("work_orders") or []
+    if work_orders:
+        parts.append("<h2>Work Orders</h2>")
+        parts.append(_html_table(
+            ("WO", "State", "Gate", "Verdict", "Evidence"),
+            [
+                (
+                    row.get("id") or "-",
+                    row.get("state") or "-",
+                    row.get("gate") or "-",
+                    row.get("verdict") or "-",
+                    row.get("evidence") or "-",
+                )
+                for row in work_orders
+            ],
+        ))
+    findings = brief.get("findings") or []
+    if findings:
+        parts.append("<h2>Findings</h2>")
+        parts.append(_html_table(
+            ("Severity", "WO", "Summary"),
+            [
+                (
+                    item.get("severity") or "unknown",
+                    item.get("wo") or "-",
+                    item.get("summary") or "(no summary)",
+                )
+                for item in findings
+            ],
+        ))
+        total = brief.get("findings_total", len(findings))
+        if total > len(findings):
+            parts.append(f"<p>… {total - len(findings)} more</p>")
+    gaps = brief.get("gaps") or []
+    if gaps:
+        parts.append("<h2>Still open</h2><ul>")
+        parts.extend(f"<li>{html.escape(str(item))}</li>" for item in gaps)
+        parts.append("</ul>")
+    non_goals = brief.get("non_goals") or []
+    if non_goals:
+        parts.append("<h2>Non-goals</h2><ul>")
+        parts.extend(f"<li>{html.escape(str(item))}</li>" for item in non_goals)
+        parts.append("</ul>")
+    captured = brief.get("captured") or []
+    if captured:
+        parts.append("<h2>Captured out of scope</h2><ul>")
+        parts.extend(
+            f"<li>{html.escape(str(item.get('id')))} "
+            f"({html.escape(str(item.get('relation') or '-'))})</li>"
+            for item in captured
+        )
+        parts.append("</ul>")
+    return "".join(parts)
 
 
 def _advisory_lines(rows):
@@ -242,9 +402,11 @@ def render_html(kind, data):
         except Exception:
             body = "<h2>Card</h2><p>Card view unavailable.</p>"
     elif kind == "status":
+        brief = (data or {}).get("brief") or {}
         body = "<h2>Status</h2><ul>" + "".join(
-            f"<li>{html.escape(line)}</li>" for line in _status_lines(data or {})
-        ) + "</ul>"
+            f"<li>{html.escape(line)}</li>"
+            for line in _status_lines(data or {}, include_brief=False)
+        ) + "</ul>" + _brief_html(brief)
     elif kind == "advisory":
         rows = data.get("events", data) if isinstance(data, dict) else data
         body = "<h2>Advisories</h2><ul>" + "".join(
