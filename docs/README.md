@@ -38,6 +38,7 @@ docs/
 | [research/harness-vibe-coding-research-2026-11.html](sancai/research/harness-vibe-coding-research-2026-11.html) | 2026-11 | 上述研究的可视化版本 |
 | [research/hitl-to-aitl-research-2026-11.html](sancai/research/hitl-to-aitl-research-2026-11.html) | 2026-11 | HITL → AITL 范式迁移调研 |
 | [research/hookify-proofloop-reference-report.md](sancai/research/hookify-proofloop-reference-report.md) | 2026-11-24 | Hookify / Proofloop 对标与借鉴评估 |
+| [research/run-115-gate-field-report-2026-12.md](sancai/research/run-115-gate-field-report-2026-12.md) | 2026-12-05 | run 115 实地运行反馈：gate 四处结构缺陷、复现材料与建议回归测试 |
 | [eval/phase-minus-1-eval.md](sancai/eval/phase-minus-1-eval.md) | Draft | AITL Phase -1 可执行评估方案 |
 
 ## Sancai 设计之书
