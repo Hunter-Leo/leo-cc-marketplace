@@ -43,5 +43,3 @@ __pycache__/
 !plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.dev/**
 !plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.team/
 !plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.team/**
-!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.sancai/
-!plugins/sancai-loop-plugin/evals/handoff/scenarios/*/fixture/.sancai/**
