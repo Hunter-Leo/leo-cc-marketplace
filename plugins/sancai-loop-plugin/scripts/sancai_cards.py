@@ -92,7 +92,7 @@ def _signed_object(card):
     }
 
 
-def make_card(root, run, kind, payload, options, tier="T2"):
+def make_card(root, run, kind, payload, options, tier="T2", display=None):
     if kind not in CARD_KINDS:
         raise CardError(f"invalid card kind: {kind!r}")
     if tier not in DWELL_SECONDS:
@@ -130,6 +130,8 @@ def make_card(root, run, kind, payload, options, tier="T2"):
         "card_code": card_code,
         "used_at": None,
     }
+    if display is not None:
+        card["display"] = display
     _atomic_save(card_path(root, run, card_id), card)
     return card
 

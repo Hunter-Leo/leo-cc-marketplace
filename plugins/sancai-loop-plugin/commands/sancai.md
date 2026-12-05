@@ -40,7 +40,8 @@ active run, state=accepted/abandoned→ status
 
 **Do not ask the human to type `run` or `check`.** Those are internal.
 
-When a run is active, render the card when it helps the human see the decision:
+When a run is active, render the card **before every human decision** and before
+every status request:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" current --run <run>
@@ -53,6 +54,11 @@ Every card opens with an ASCII flow map of the three layers. The current
 decision is marked `▶ … ◀`, so the human sees both the upstream steps already
 done and the downstream steps still ahead. Render the card verbatim; do not
 redraw or paraphrase the map.
+
+The card is the harness-owned position report, not the whole decision. **No
+Visual Brief, no decision**: before H1/H2/H3 or any status answer, add the PM's
+own ASCII brief required by `references/visual-briefs.md`. The human must be able
+to check the thing in front of them without opening files.
 
 A card may carry a **card binding**:
 
@@ -382,14 +388,15 @@ recording `aligned` with choices that do not cover every signal.
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" intent --run <run>
 ```
 
-Card creation needs no secret. A card is an optional, integrity-hashed
-explanation; the human's explicit reply is the gate.
+Card creation needs no secret. A card is an integrity-hashed position report;
+the human's explicit reply is the gate. The PM's Visual Brief is required in
+addition to the card (see `references/visual-briefs.md`).
 
 The card lists each acceptance command and its expected result. Those commands
 are what G0 will execute with a shell; the human is approving the exact commands
 shown, not just a count.
 
-Present the card when useful, then use the interactive question UI
+Render the card, add the H1 intent diagram, then use the interactive question UI
 (Start / Edit / Cancel).
 
 - If the human chooses **Start**, record the exact choice:
@@ -591,6 +598,10 @@ operation → target → affected surface / diff → irreversible effect → opt
 their consequences. Ground every node in the escalation payload or the diff, and
 choose the shape that makes the trade-off legible.
 
+If the card says `Missing: Action, Target, ...`, the executor did not record the
+operation fields. Stop and paste the raw executor report; do not approve from the
+escalation summary alone.
+
 2. Show the **raw operation**: exact action, arguments, target, diff hash, why it is irreversible, what cannot be undone.
 3. Require an explicit confirmation word (`confirmed` / `approved` / `yes`) in
    the human's reply. If a card is used, pass its id/code; the human does not
@@ -633,7 +644,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_decide.py" mint \
 
 ## accept (H3)
 
-Render the acceptance card when it helps the human see the outcome:
+Render the acceptance card before asking for acceptance:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" accept --run <run>
@@ -645,6 +656,11 @@ your own ASCII diagram of what was implemented: changed surface → checks and
 evidence → gate/verifier verdicts → what was intentionally left out
 (non-goals). This is the "show the finished work" diagram; there is no fixed
 format, but every node must trace to a file, command, gate result, or verdict.
+
+The card now prints the evidence detail itself: per-AC status and command, the
+evidence file, requirement coverage, Work Order gate/verdict/evidence, findings,
+still-open gaps, and non-goals. If any of those lines are missing from your
+answer, the acceptance brief is incomplete; do not ask for acceptance.
 
 Preconditions (advisory in default mode, enforced in strict): run is
 `reviewing`; integration evidence passed (when the policy requires it); all Work
@@ -723,6 +739,7 @@ Merge/deploy is a separate irreversible action; use `/sancai approve` if needed.
 Read-only:
 
 ```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" status --run <run>
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_state.py" status
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_graph.py" position --run <run>
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_graph.py" show --run <run>
@@ -736,9 +753,18 @@ Run: <run>   State: <state>   Layer: <L3/L2/L1>   Progress: <verified>/<total>
 Trigger: <ESC-ID or ->
 Open escalations: <n>
 
-Work Orders
-  WO-001  verified   reversible=true   files=2   evidence=yes gate=verified
+Acceptance: AC-1 passed, AC-2 failed
+Requirements: REQ-001 covered
+Work Orders: WO-001 verified gate=verified verdict=pass evidence=...
+Findings: 1 (major WO-001)
+Open: AC-2 failed
+Next: ...
 ```
+
+When the human says "做到哪了", "实现情况", or "请把需求实现情况图解说明给我",
+this is a full **Status Brief**, not a prose recap. Use
+`references/visual-briefs.md` and the card/status facts above; include AC, REQ,
+WO/gate/verdict/evidence, findings, gaps, non-goals, and next action.
 
 ---
 

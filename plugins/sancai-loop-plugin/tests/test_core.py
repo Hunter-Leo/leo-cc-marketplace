@@ -1281,5 +1281,140 @@ class SancaiCoreTest(unittest.TestCase):
         self.assertIn("Sancai 001-test", reason)
 
 
+    def test_accept_card_shows_acceptance_evidence_and_non_goals(self):
+        self._verified_wo()
+        card = self.bind_card("accept", "--run", "001-test")
+        display = card["display"]
+        self.assertEqual(display["acceptance"][0]["id"], "AC-1")
+        self.assertEqual(display["acceptance"][0]["status"], "passed")
+        self.assertIn("evidence/WO-001.json", display["acceptance"][0]["evidence"])
+        self.assertEqual(display["work_orders"][0]["gate"], "verified")
+        self.assertEqual(display["non_goals"], ["b.txt"])
+        self.assertEqual(display["gaps"], [])
+        rendered = self.run_script(
+            "sancai_card.py", "accept", "--run", "001-test", "--tier", "T0"
+        ).stdout
+        self.assertIn("Acceptance checks", rendered)
+        self.assertIn("AC-1 passed", rendered)
+        self.assertIn("Non-goals", rendered)
+
+    def test_accept_card_display_is_not_part_of_the_signature(self):
+        self._verified_wo()
+        card = self.bind_card("accept", "--run", "001-test")
+        path = (
+            pathlib.Path(self.tmp) / ".sancai" / "runs" / "001-test"
+            / "L3-intent" / "decisions" / "cards" / f"{card['card_id']}.json"
+        )
+        persisted = json.loads(path.read_text())
+        persisted["display"]["non_goals"] = ["tampered"]
+        path.write_text(json.dumps(persisted))
+        proc = self.run_script(
+            "sancai_card.py", "verify", "--run", "001-test",
+            "--card-id", card["card_id"], "--json"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["verification"]["ok"])
+
+    def test_status_brief_exposes_acceptance_and_gaps(self):
+        self._verified_wo()
+        status = json.loads(self.run_script(
+            "sancai_state.py", "status", "--run", "001-test", "--json"
+        ).stdout)
+        brief = status["brief"]
+        self.assertEqual(brief["acceptance"][0]["status"], "passed")
+        self.assertEqual(brief["work_orders"][0]["state"], "verified")
+        self.assertEqual(brief["gaps"], [])
+        self.assertEqual(brief["next"], status["next"])
+
+    def test_status_brief_lists_open_escalations_as_gaps(self):
+        self._verified_wo()
+        self.run_script(
+            "sancai_escalate.py", "new", "--run", "001-test", "--wo", "WO-001",
+            "--type", "out_of_scope", check=True
+        )
+        status = json.loads(self.run_script(
+            "sancai_state.py", "status", "--run", "001-test", "--json"
+        ).stdout)
+        self.assertTrue(any(
+            "ESC-001 is open" in item for item in status["brief"]["gaps"]
+        ))
+
+    def test_status_html_contains_evidence_brief(self):
+        self._verified_wo()
+        out = pathlib.Path(self.tmp) / "status.html"
+        self.run_script(
+            "sancai_view.py", "html", "--kind", "status",
+            "--run", "001-test", "--out", str(out), check=True
+        )
+        html = out.read_text()
+        self.assertIn("<table>", html)
+        self.assertIn("Acceptance checks", html)
+        self.assertIn("AC-1", html)
+        self.assertIn("evidence/WO-001.json", html)
+        self.assertIn("WO-001", html)
+
+    def test_status_html_escapes_finding_text(self):
+        self._verified_wo()
+        verdict_path = (
+            pathlib.Path(self.tmp) / ".sancai" / "runs" / "001-test"
+            / "L2-harness" / "verdicts" / "WO-001.json"
+        )
+        verdict = json.loads(verdict_path.read_text())
+        verdict["findings"] = [{
+            "severity": "minor",
+            "summary": "<script>alert(1)</script>",
+        }]
+        verdict_path.write_text(json.dumps(verdict))
+        out = pathlib.Path(self.tmp) / "status.html"
+        self.run_script(
+            "sancai_view.py", "html", "--kind", "status",
+            "--run", "001-test", "--out", str(out), check=True
+        )
+        html = out.read_text()
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
+    def test_approve_card_shows_irreversible_operation_fields(self):
+        self.start_execution()
+        self.run_script(
+            "sancai_escalate.py", "new", "--run", "001-test", "--wo", "WO-001",
+            "--type", "irreversible", "--action", "rm -rf build",
+            "--target", "build/", "--diff-sha", "sha256:deadbeef",
+            "--irreversible-effect", "deletes build output",
+            "--rollback", "restore from cache", check=True
+        )
+        card = self.bind_card(
+            "approve", "--run", "001-test", "--esc", "ESC-001"
+        )
+        raw = "\n".join(card["what"])
+        self.assertIn("Action: rm -rf build", raw)
+        self.assertIn("Target: build/", raw)
+        self.assertIn("Diff: sha256:deadbeef", raw)
+        self.assertIn("Irreversible effect: deletes build output", raw)
+        self.assertIn("Rollback: restore from cache", raw)
+        self.assertEqual(card["operation"]["action"], "rm -rf build")
+        path = (
+            pathlib.Path(self.tmp) / ".sancai" / "runs" / "001-test"
+            / "L3-intent" / "decisions" / "cards" / f"{card['card_id']}.json"
+        )
+        payload = json.loads(path.read_text())["payload"]
+        self.assertEqual(payload["action"], "rm -rf build")
+        self.assertEqual(payload["target"], "build/")
+
+    def test_approve_card_warns_when_operation_fields_are_missing(self):
+        self.start_execution()
+        self.run_script(
+            "sancai_escalate.py", "new", "--run", "001-test", "--wo", "WO-001",
+            "--type", "irreversible", check=True
+        )
+        card = self.bind_card(
+            "approve", "--run", "001-test", "--esc", "ESC-001"
+        )
+        self.assertTrue(any(
+            "Missing: Action, Target, Diff, Irreversible effect, Rollback" in item
+            for item in card["what"]
+        ))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 
+import sancai_facts as facts  # type: ignore
 import sancai_integration as integration  # type: ignore
 import sancai_paths as paths  # type: ignore
 import sancai_control as control  # type: ignore  # noqa: E402
@@ -298,6 +299,11 @@ def build_graph(root, run):
             "blocking": esc.get("blocking"),
             "what_i_tried": esc.get("what_i_tried", []),
             "evidence": esc.get("evidence", []),
+            "action": esc.get("action", ""),
+            "target": esc.get("target", ""),
+            "diff_sha": esc.get("diff_sha", ""),
+            "irreversible_effect": esc.get("irreversible_effect", ""),
+            "rollback": esc.get("rollback", ""),
             "options": esc.get("options", []),
             "recommendation": esc.get("recommendation"),
             "confidence": esc.get("confidence"),
@@ -721,6 +727,8 @@ def status_object(root, run=None):
     status["work_orders"] = run_data.get("work_orders", {})
     status["acceptance"] = run_data.get("acceptance")
     status["outcome"] = run_data.get("outcome")
+    status["brief"] = facts.status_brief(root, run, graph)
+    status["brief"]["next"] = status.get("next")
     metrics = graph.get("metrics") or {}
     if metrics.get("advisories"):
         status["advisories"] = {

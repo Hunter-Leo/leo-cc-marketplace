@@ -82,6 +82,20 @@ Symbols:
 - `⏸` waiting (human / dependency)
 - `✗` failed / blocked
 
+## PM status brief
+
+`progress.md` is the executor's working log; it is not the human-facing status
+report. On "做到哪了" / "实现情况" / "请把需求实现情况图解说明给我", PM runs:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sancai_card.py" status --run <run>
+```
+
+The status card reads `sancai_facts.status_brief` and prints acceptance,
+requirements, work orders, findings, gaps, non-goals, captured TODOs, and the
+next action. PM presents all of it as a Status Brief; see
+`references/visual-briefs.md`.
+
 ## Forbidden
 
 - Updating only `run.json` without `progress.md` (humans cannot see it)

@@ -55,6 +55,10 @@ If the ambiguity cannot be resolved before execution, record `deferred` with a
 reason. `deferred` is explicit debt, not silent approval; the reason is stored
 and shown in the card payload.
 
+The H1 brief still follows `references/visual-briefs.md`: no Visual Brief, no
+decision. The card map is the position; the intent diagram plus the consequence
+of each choice is the decision material.
+
 ## Narrating the intent
 
 A goal and acceptance commands describe *what passes*, not *why the run exists*.

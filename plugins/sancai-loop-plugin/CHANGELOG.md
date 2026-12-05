@@ -4,6 +4,33 @@ All notable changes to the Sancai Loop plugin are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.13.0-rc.4] - 2026-12-05
+
+### Added
+
+- `references/visual-briefs.md`: the Decision Brief / Status Brief contract.
+  No Visual Brief, no decision and no completion claim. It covers H1/H2/H3,
+  status requests, HTML escalation, and anti-patterns.
+- `scripts/sancai_facts.py`: read-only acceptance, requirement, Work Order,
+  finding, gap, and non-goal facts shared by accept cards and status.
+- Accept cards now print per-AC status/command/evidence, requirement coverage,
+  Work Order gate/verdict/evidence, findings, gaps, and non-goals. The detail is
+  stored as non-signed `display` data, so card hashes and accept payloads do not
+  change.
+- `sancai_escalate.py new` accepts `--action`, `--target`, `--diff-sha`,
+  `--irreversible-effect`, and `--rollback`; the H2 card shows them, warns
+  when they are missing, and the signed card payload includes them when present.
+- Status cards and `sancai_view.py` status HTML include the same brief facts;
+  the HTML renders acceptance/requirement/Work Order/finding tables and escapes
+  finding text.
+
+### Changed
+
+- Human touchpoints now require a card plus the PM's Visual Brief, instead of
+  treating cards as optional explanations.
+- `status_object` adds an additive `brief` field; `sancai.status.v1` remains
+  compatible.
+
 ## [0.13.0-rc.3] - 2026-12-05
 
 ### Changed
