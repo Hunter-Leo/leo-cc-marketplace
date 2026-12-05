@@ -6,10 +6,34 @@
 
 ## 1. One-shot submission template
 
-PM submits the following to the user as **a single message**, and must not split it across multiple rounds in dribs and drabs:
+PM submits the following to the user as **a single message**, and must not split it across multiple rounds in dribs and drabs. The message must open with the Decision Brief required by `references/visual-briefs.md`; the template below is the detail appendix. If the PM cannot state the decision in one sentence and draw the N0–N6 position, the submission is not ready.
 
 ```markdown
 ## Phase A→B Submission — [NNN] <requirement name>
+
+### Where we are
+N0 -> N1 -> [N2: YOU ARE HERE] -> N3 -> N4 -> N5 -> N6
+             ^
+             waiting for: approve this plan snapshot
+
+### What you are deciding
+Approve the Phase A snapshot so I can create `feat/<run>` from `<base>` and form the N3 team. This is **not** a merge authorization.
+
+### What `confirmed` authorizes
+- create the branch from base
+- write `primer.md`
+- enter N3 and split work units
+
+It does **not** authorize: merging or pushing to a protected branch, expanding scope, adding roles, or changing the science gate. Any of those needs a new confirmation.
+
+### Options
+| Reply | Meaning | What happens next |
+|---|---|---|
+| `confirmed` | approve this snapshot | create branch, write primer, enter N3 |
+| "change X" | revise this submission | stay at `gate`, resubmit |
+| "stop" | do not start Phase B | no branch, no team, record the decision |
+
+Recommendation: **confirm** when the scope and role count match what you expect; otherwise name the change.
 
 ### Document summary
 - Goal: <one sentence>
@@ -148,6 +172,8 @@ Prohibitions:
 Confirm each item before entering N3; stop if any is false:
 
 - [ ] All fields of the submission template are non-empty.
+- [ ] The message opens with a Decision Brief: N0–N6 position, one-sentence decision, options with consequences, recommendation, and what `confirmed` authorizes.
+- [ ] No bare `confirm?` / option-only message was sent; `AskUserQuestion`, if used, came after the brief.
 - [ ] The user's own words contain `confirmed` / "confirm execution" / "approve execution".
 - [ ] `decisions.md` records the original text, timestamp, and snapshot hash.
 - [ ] The branch was created from base and no same-named branch was overwritten.

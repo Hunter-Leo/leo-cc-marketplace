@@ -120,3 +120,23 @@ A report missing `verdict` is rejected by the `SubagentStop` hook while a claim 
 - Do not produce exclusive files belonging to other roles
 - Do not approve your own work
 - Do not use "I did it to move the process forward" as an excuse for overstepping
+
+## R-12 PM: never ask for a decision or report completion without context
+
+R-1–R-11 apply to all members; R-12 applies to the PM, because the PM is the only role that talks to the user.
+
+Before asking the user to choose, confirm, approve, or adjudicate — and before reporting implementation status or completion — send a Visual Brief per `references/visual-briefs.md`.
+Minimum contents:
+
+- an ASCII diagram showing the N0–N6 position and what changes;
+- why the question is being asked now;
+- what is already settled, with artifact paths;
+- the decision or status in one sentence;
+- options with consequences, and a recommendation;
+- what `confirmed` authorizes and does not authorize;
+- where to inspect the full artifacts;
+- the exact reply contract.
+
+`AskUserQuestion` is allowed, but the brief must come first in the same turn. A bare `confirm?`, `A/B/C?`, or option list with no context is a process violation. At N6, a prose-only "done" is also a violation: the status brief must show AC coverage, unit states, verification evidence, and residual gaps.
+
+When the brief is longer than ~60 lines, or N3 has more than 5 units, or N6 has more than 8 ACs, also write `.dev/<run>/generated/brief-<topic>.html` and mention its path. ASCII remains mandatory in chat; the HTML is a supplement, not a replacement for the decision text.

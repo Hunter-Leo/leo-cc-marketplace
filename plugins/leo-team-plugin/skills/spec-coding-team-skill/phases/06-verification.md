@@ -164,7 +164,43 @@ The PreCompact hook requires a checkpoint no older than 30 minutes during `execu
 6. Each merged implementation unit → `verified`.
 7. All implementation units verified → `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" transition --to verified`.
 8. Run `check-team-complete.sh`; only when it outputs `OK` may you wrap up.
-9. Report to the user: branch, merge commit, test summary, AC coverage count, evidence paths.
+9. Report using the Status Brief required by `references/visual-briefs.md`. A prose-only "done" is not a completion report.
+
+```markdown
+## N6 Completion — [NNN] <requirement name>
+
+### Where we are
+N0 -> N1 -> N2 -> N3 -> N4 -> N5 -> [N6: DONE]
+                                      ^
+                                      verified + check-team-complete OK
+
+### Requirement coverage
+| AC | Status | Evidence | Note |
+|---|---|---|---|
+| AC-1 | PASS | tests/auth/refresh.test.ts:42, `npm test -- refresh` exit 0 | automated |
+| AC-2 | PASS | findings.md#ac-2 (five elements) | manual |
+
+### Unit status
+U-01 [x] verified   U-02 [x] verified   U-03 [x] verified
+
+### Verification
+- Full tests on merged HEAD: <command> -> <pass count> / exit 0
+- Merge: <branch> -> <target> @ <sha>
+- check-team-complete: OK
+- Science audit: PASS / N/A
+
+### Gaps and accepted debt
+- none
+- or: <finding id> <severity> <why accepted> <decision path>
+
+### Evidence
+- <absolute paths>
+
+### Next action
+none — complete
+```
+
+When there are more than 8 ACs or more than 5 units, also write `.dev/<run>/generated/brief-n6.html` and mention its path. ASCII remains mandatory in chat; the HTML is a supplement.
 
 ## Completion criteria
 
@@ -172,4 +208,5 @@ The PreCompact hook requires a checkpoint no older than 30 minutes during `execu
 - AC row count in `findings.md § PM — Verification Summary` == AC count in `init.md`.
 - `check-team-complete.sh` outputs `OK`, and the output is saved.
 - `flow.json.mission == verified`.
+- The completion message is a Status Brief with AC coverage, unit states, verification evidence, gaps, and absolute evidence paths; it is not a prose-only "done".
 - The report to the user contains absolute paths to all evidence.

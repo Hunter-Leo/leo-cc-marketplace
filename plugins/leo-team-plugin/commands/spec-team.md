@@ -20,9 +20,10 @@ Complete in order; stop at the first failure, and do not create a branch or spaw
 
 1. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/SKILL.md` and follow its "Startup order".
 2. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/references/essence.md` (six invariants, the single source of truth).
-3. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/references/rails.md` (R-1–R-11, discipline for all members).
-4. Detect Agent Teams capability (see the next section).
-5. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/phases/00-precheck.md` and execute N0.
+3. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/references/rails.md` (R-1–R-11 apply to all members; R-12 is the PM's visual-brief rule).
+4. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/references/visual-briefs.md` (context format for every user gate and the N6 report).
+5. Detect Agent Teams capability (see the next section).
+6. Read `${CLAUDE_PLUGIN_ROOT}/skills/spec-coding-team-skill/phases/00-precheck.md` and execute N0.
 
 ## 2. Agent Teams detection
 
@@ -45,6 +46,11 @@ Agent Teams is detected as not enabled. The following capabilities are unavailab
 - ❌ no collaboration tools such as SendMessage / TaskCreate
 - ❌ teammate context is not persistent; every work unit must be re-initialized
 - ✅ shared-file discipline, state machine, hooks, and acceptance flow still apply
+
+Where the modes differ:
+Team mode:      PM -> teammates (persistent, direct messages, one serial write lock)
+Subagent mode:  PM -> subagent -> result -> PM (context rebuilt per unit)
+Single-agent:   PM does all work (no team state machine)
 
 Please choose:
 [A] Enable Agent Teams and restart the session (recommended)
@@ -70,13 +76,13 @@ Execute every step according to the corresponding phase document in SKILL.md; do
 
 | Phase | Action | Corresponding document |
 |-------|--------|------------------------|
-| N0 | Task Sizing, four trigger conditions, science_gate inquiry, write `init.md` | `phases/00-precheck.md` |
+| N0 | Task Sizing, four trigger conditions, science_gate inquiry with a Decision Brief, write `init.md` | `phases/00-precheck.md` |
 | N1 | PM writes `init.md` / `plan.md` / `tasks.md` / `decisions.md`; spawn explorer / architect / science-researcher as needed | `phases/01-phase-a.md` |
-| N2 | **The PM personally presents the A→B hard gate to the user**; only after explicit `confirmed` may a branch be created | `phases/02-hard-gate.md` |
-| N3 | Split work units by `owned_files`, write `team-plan.md` and startup prompts, obtain user `confirmed` | `phases/03-formation.md` |
+| N2 | **The PM personally presents the A→B hard gate** with a Decision Brief; only after explicit `confirmed` may a branch be created | `phases/02-hard-gate.md` |
+| N3 | Split work units by `owned_files`, write `team-plan.md` and startup prompts, present the plan with a Decision Brief, obtain user `confirmed` | `phases/03-formation.md` |
 | N4 | Claim units, spawn executors, set a checkpoint every 3 units | `phases/04-execution.md` |
 | N5 | Reviewer dual-axis review; when `science_gate` is on, science-auditor participation is mandatory | `phases/05-round-review.md` |
-| N6 | Only wrap up after the `approved → merged → verified` three-stage evidence is complete | `phases/06-verification.md` |
+| N6 | Only wrap up after the `approved → merged → verified` three-stage evidence is complete; report with a Status Brief | `phases/06-verification.md` |
 
 Initialize the run directory (execute after N0 sizes the task as M/L and enters the team flow):
 
@@ -105,6 +111,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/check-team-complete.sh"
 6. **Pass paths only, not content**. Teammate replies follow the rails R-10 format, listing only artifact paths and a one-sentence conclusion.
 7. **Branch authority is data, not a judgement call**. `scripts/policy.json` decides `push`/`merge`/`force_push` per branch tier. The PM may push its own `feat/<run>` freely; `main`/`master`/`prod/*` need a one-time, 15-minute grant the user approves (`grant request` → `grant approve`). Teammates never request or use grants.
 8. **Do not wait by polling**. End the turn and let the `SubagentStop` hook wake you, or use one bounded `flow.sh await`. `sleep` loops are forbidden.
+9. **Never ask for a decision or report completion without a visual brief**. Every user gate (N0 science gate, mode choice, N2, N3, degradation, grant, scope, blocked, round cap) must open with the Decision Brief in `references/visual-briefs.md`: ASCII position diagram, why now, what is settled, options with consequences, recommendation, what `confirmed` authorizes, and artifact paths. N6 must use the Status Brief with AC coverage and evidence. `AskUserQuestion` must not be the user's first exposure; a bare `confirm?` or option list is a process violation.
 
 ## 5. Resuming an existing run
 

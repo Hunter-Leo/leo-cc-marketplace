@@ -93,6 +93,7 @@ Every 3 completed units (or at the end when there are fewer than 3 units in tota
 4. reviewer writes an interim conclusion in the `## Round N — spec-reviewer — <unit-id>` section of `findings.md`.
 5. If there is a blocker/critical → stop subsequent units in that batch and follow the deviation path in section 5.
 6. Checkpoint conclusions do not replace N5's full-round review.
+7. When reporting progress to the user, use the Status Brief in `references/visual-briefs.md`: ASCII position, unit board, AC coverage so far, current evidence, gaps, and next action. A prose-only progress note is not enough.
 
 The PreCompact hook requires a checkpoint no older than 30 minutes during `executing`/`reviewing`; for long tasks run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/flow.sh" checkpoint` at least every 30 minutes.
 
