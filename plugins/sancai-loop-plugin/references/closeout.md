@@ -20,6 +20,9 @@ run-locally.
   closeout/lock                            O_EXCL closeout lock
 ```
 
+The published ledger and the run record are committed at H3; only
+`L2-harness/tokens/` is never committed.
+
 ## Ledger freeze
 
 | Run state | Project ledger |

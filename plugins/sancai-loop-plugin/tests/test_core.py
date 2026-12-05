@@ -141,6 +141,16 @@ class SancaiCoreTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("uncommitted tracked changes", proc.stderr + proc.stdout)
 
+    def test_transition_ignores_sancai_changes(self):
+        ledger = pathlib.Path(self.tmp) / ".sancai" / "project" / "backlog.json"
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text("{}\n")
+        self.git("add", ".sancai/project/backlog.json")
+        self.git("commit", "-qm", "ledger")
+        ledger.write_text('{"new": "todo"}\n')
+        self.run_script("sancai_state.py", "transition", "--to", "executing",
+                        check=True)
+
     def test_overlap_rejected(self):
         self.run_script("sancai_state.py", "transition", "--to", "executing", check=True)
         self.run_script("sancai_state.py", "add-wo", "--id", "WO-001",

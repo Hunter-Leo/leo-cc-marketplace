@@ -16,7 +16,8 @@ The JSON files are the source of truth. The Markdown blueprint is derived by
 `sancai_requirements.py blueprint`.
 
 This directory is development content, not run state: it belongs in version
-control and is committed at H3 closeout. Only `.sancai/runs/` is gitignored.
+control and is committed at H3 closeout, together with the run record. Only
+`.sancai/runs/<run>/L2-harness/tokens/` is never committed.
 
 ### TODO (raw capture)
 

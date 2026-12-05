@@ -319,8 +319,9 @@ Everything else (style, naming, normal test failures, reversible refactors) is t
 └── audit/{events.jsonl,graph.json}
 ```
 
-`project/` is the committed development ledger. `runs/` is per-run state and is
-gitignored; never commit evidence, cards, tokens, or scratch.
+`.sancai/` is development content and is tracked; it is committed at H3,
+project ledger and run record together. The only exception is one-time
+capability tokens under `runs/<run>/L2-harness/tokens/`, which never enter git.
 
 ## Subagents (MVP)
 

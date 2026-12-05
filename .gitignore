@@ -21,10 +21,10 @@ Thumbs.db
 .omc/
 .cache/
 
-# Sancai per-run state and audit artifacts (tokens, evidence, scratch).
-# The project ledger under .sancai/project/ is development content and stays
-# tracked; only run-local state is ignored.
-.sancai/runs/
+# Sancai state (.sancai/) is development content and stays tracked:
+# project ledger plus per-run intent, evidence, verdicts, and audit trail.
+# Only capability tokens are local secrets and are never committed.
+.sancai/runs/*/L2-harness/tokens/
 
 # Evaluation raw output
 evals/results/

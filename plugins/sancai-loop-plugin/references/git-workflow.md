@@ -30,13 +30,15 @@ H1 approved
   `git diff HEAD` and are not staged unless named explicitly.
 - If it is dirty, commit or stash the existing work on its own branch, or ask
   the human how to proceed. Do not carry unrelated changes into the run branch.
-- H1 run artifacts (`intent.json`, alignment, cards, evidence, verdicts) stay
-  in `.sancai/runs/`, which is gitignored. Do not commit them. The project
-  ledger in `.sancai/project/` is development content, not a run artifact:
-  track and commit it.
-- Planning writes to `.sancai/project/` (captured TODOs, accepted REQs). Commit
-  those ledger edits before creating the run branch, otherwise the tree is no
-  longer clean. Use `chore(sancai): update project ledger before <run-id>`.
+- `.sancai/` is development content and is tracked: the project ledger, the
+  intent, evidence, verdicts, and the audit trail all belong in history. Only
+  one-time capability tokens under
+  `.sancai/runs/<run>/L2-harness/tokens/` stay out of git.
+- Run state is written continuously, so `.sancai/` is expected to be dirty
+  during a run. That is safe: every evidence hash (G0, expected-change,
+  integration) excludes `.sancai/`, and so does the clean-tree check in
+  `transition --to executing`. Unrelated tracked changes elsewhere still block
+  the transition.
 
 ## Branches
 
@@ -59,13 +61,13 @@ Allowed types for the optional prefix: `feat`, `fix`, `refactor`, `test`,
   human then creates one commit per Work Order, or one commit for the run,
   using the evidence and verdict hashes below.
 - Do not commit unverified attempts; their evidence stays in `.sancai/runs/`.
-- Do not commit `.sancai/runs/` runtime artifacts, tokens, evidence, or
-  verdicts.
-- Do commit `.sancai/project/` at H3. `requirements.json`, `backlog.json`, and
-  the regenerated `blueprint.md` are the durable development ledger and are the
-  only `.sancai/` content that belongs in history. Make it one dedicated commit
-  after the code commits, e.g.
-  `chore(sancai): publish project ledger for <run-id>`.
+- Do commit `.sancai/` at H3: the run record (intent, evidence, verdicts,
+  audit) plus the project ledger (`requirements.json`, `backlog.json`,
+  `blueprint.md`). It is the durable history of what the run decided and what
+  it proved. Make it one dedicated commit after the code commits, e.g.
+  `chore(sancai): publish run record and project ledger for <run-id>`.
+- Never commit `.sancai/runs/<run>/L2-harness/tokens/`; capability tokens are
+  local secrets.
 - If the human needs a commit before acceptance, they run it themselves outside
   the agent loop and accept that G0 will no longer see those changes.
 

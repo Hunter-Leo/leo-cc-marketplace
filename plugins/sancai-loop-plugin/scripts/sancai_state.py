@@ -627,10 +627,12 @@ def cmd_activate(args):
 
 
 def _dirty_files(root):
-    """Return uncommitted tracked changes; empty when the tree is clean.
+    """Return uncommitted tracked changes outside `.sancai/`.
 
-    Untracked files are ignored: they never appear in `git diff HEAD`, so they
-    cannot pollute G0 evidence. The check targets tracked modifications that
+    `.sancai/` is tracked development content, and a live run keeps writing
+    intent, evidence, verdicts, and audit events there. Those paths are
+    excluded from every evidence hash (G0, expected-change, integration), so
+    they cannot pollute `git diff HEAD`; only changes elsewhere in the tree
     would leak unrelated work into the run branch.
     """
     try:
@@ -642,7 +644,15 @@ def _dirty_files(root):
         return []
     if proc.returncode != 0:
         return []
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    dirty = []
+    for line in proc.stdout.splitlines():
+        if not line.strip():
+            continue
+        path = line[3:] if len(line) > 3 else ""
+        if path == ".sancai" or path.startswith(".sancai/"):
+            continue
+        dirty.append(line.strip())
+    return dirty
 
 
 def cmd_transition(args):

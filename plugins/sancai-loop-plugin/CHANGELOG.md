@@ -8,10 +8,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- The project ledger under `.sancai/project/` (`requirements.json`,
-  `backlog.json`, `blueprint.md`) is development content and is now tracked and
-  committed at H3. Only run-local state under `.sancai/runs/` stays gitignored.
-  Planning-time ledger edits are committed before the run branch is created.
+- `.sancai/` is development content and is now tracked: the project ledger and
+  the run record (intent, evidence, verdicts, audit) are committed at H3. The
+  only exclusion is one-time capability tokens under
+  `runs/<run>/L2-harness/tokens/`. Every evidence hash and the clean-tree check
+  still exclude `.sancai/`, so a live run's writes cannot pollute G0,
+  expected-change, or integration diffs.
 
 ## [0.13.0-rc.2] - 2026-12-02
 

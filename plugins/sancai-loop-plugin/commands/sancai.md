@@ -434,19 +434,19 @@ to `claim`. The same file can be regenerated at any time with
 
 ### 5. Run the loop automatically
 
-After H1 approval, verify the working tree is clean, then create the run branch
-once:
+After H1 approval, verify the working tree is clean outside `.sancai/`, then
+create the run branch once:
 
 ```bash
-git status --porcelain --untracked-files=no   # must print nothing
+git status --porcelain --untracked-files=no -- . ':(exclude).sancai'
 git switch -c "sancai/<run>"
 ```
 
 If it prints anything, stop: commit or stash the existing tracked work on its
 own branch, or ask the human how to proceed. Never carry unrelated changes into
-the run branch. The intent and alignment artifacts stay in `.sancai/runs/`
-(gitignored) and are not committed. The project ledger `.sancai/project/` is
-development content: it is committed at H3, not ignored.
+the run branch. `.sancai/` is expected to change during a run; it is excluded
+from this check and from every evidence hash, and it is committed at H3. Only
+`L2-harness/tokens/` is never committed.
 
 Then run the loop without asking the human to type commands:
 

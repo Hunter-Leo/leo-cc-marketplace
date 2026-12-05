@@ -75,8 +75,8 @@ Additional rules:
 - Do not store secrets; redact environment values before writing evidence.
 - `events.jsonl` is append-only; one JSON object per line.
 - `graph.json` is derived; it may be rebuilt from `events.jsonl` and `run.json`.
-- Do not commit `.sancai/runs/`; commit the project ledger `.sancai/project/`
-  and distilled docs under `docs/`.
+- `.sancai/` is committed at H3 (run record and project ledger); never commit
+  `L2-harness/tokens/`.
 
 ## Migration and compatibility
 
