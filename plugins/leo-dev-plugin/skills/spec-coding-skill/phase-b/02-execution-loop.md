@@ -121,7 +121,12 @@ Repeat for each task in `generated/rounds/round-[NNN]/tasks.md` — never skip s
       [ ] Edge cases covered
       [ ] Error/exception cases covered
 
-8.  Run all tests — existing + new — all must pass
+8.  Run verification in two tiers:
+      a. Run `Targeted Verification`; if it fails, fix it and do not start the full suite.
+      b. Run `Full Regression` before commit. If it fails, record in `tasks.md` or
+         `issues.md` whether the failure is related to this change.
+      c. If a task has no explicit `Full Regression`, run the project's standard
+         suite or record why the task is isolated from it.
 
 9.  Update tasks.md:
       a. Set status to `done`

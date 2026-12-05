@@ -1,5 +1,15 @@
 # References
 
+## Resource Paths
+
+Every link below is relative to this directory and resolves under `${CLAUDE_PLUGIN_ROOT}`. Do not rewrite them as `plugins/cache/...`, `plugins/marketplaces/...`, or `.agents/skills/...`; those describe install layouts and break when the plugin updates or moves. Project outputs belong under `.dev/` in the user's repository.
+
+Pre-release check (must return no matches):
+
+```bash
+grep -rnE 'plugins/(cache|marketplaces)|\.agents/skills' plugins/leo-dev-plugin/skills/spec-coding-skill --exclude=SKILL.md --exclude=README.md
+```
+
 ## Shared — Must-read before execution
 
 Always read before writing any code. Located in `shared/`:

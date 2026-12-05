@@ -167,6 +167,8 @@ Before marking a task `done`, verify:
 - [ ] Code follows the Constitution defined in `init.md`
 - [ ] All new public functions, classes, and files have complete documentation comments
 - [ ] Existing tests still pass (no regressions)
+- [ ] `targeted_verification` passed before running the full suite
+- [ ] `full_regression` run before commit, or explicitly deferred with a reason in `tasks.md`
 - [ ] New unit tests written and cover: normal cases, edge cases, error/exception cases
 - [ ] All tests pass — do not proceed to the next task if any test fails
 - [ ] No hardcoded secrets or environment-specific values

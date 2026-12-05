@@ -38,6 +38,10 @@
 
 **References:** `plan.md § Implementation Path`, `src/module_a/service.py`
 
+**Targeted Verification:** *(optional)* Minimum command and scope for this task — for example `pytest tests/test_x.py -q`. Run this first; if it fails, fix it before running the full suite.
+
+**Full Regression:** *(optional)* Command required before commit or merge and its expected duration — for example `pytest -q` (~8 min). Do not substitute it with targeted tests when the task touches shared code.
+
 **Implementation Summary:** *(filled in when task reaches `done`)*
 
 ## Granularity Rules
